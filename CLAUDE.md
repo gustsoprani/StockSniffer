@@ -19,7 +19,8 @@ O contexto completo, as decisões e o plano em etapas estão em `docs/PROJETO.md
 ## Regras do código
 
 - Dinheiro sempre em centavos inteiros.
-- Datas gravadas em UTC e exibidas em `America/Sao_Paulo`.
+- Datas gravadas em UTC, como milissegundos desde a época Unix (`INTEGER`, igual a `Date.now()`), e exibidas em `America/Sao_Paulo`.
+- Funções que dependem da hora recebem `now` como parâmetro, para os testes controlarem o tempo.
 - Toda requisição às lojas passa por `fetchPage` (`src/fetcher.ts`).
 - O parse de cada loja é uma função pura (HTML para snapshot), testada com fixtures.
 

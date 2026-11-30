@@ -1,0 +1,127 @@
+/**
+ * Tipos de domínio do banco. As linhas do D1 vêm em snake_case, com 0/1 para
+ * booleanos; os mapeadores de cada arquivo convertem para estes tipos.
+ * Datas são milissegundos desde a época Unix (UTC) e dinheiro é centavos.
+ */
+
+/** Resultado de uma checagem (seção 7.4 do PROJETO.md). */
+export const OUTCOMES = [
+	'ok',
+	'store_closed',
+	'product_removed',
+	'blocked',
+	'module_broken',
+	'unknown_page',
+	'network_error',
+] as const;
+export type Outcome = (typeof OUTCOMES)[number];
+
+export const ALERT_TYPES = [
+	'target_price',
+	'price_drop',
+	'promo',
+	'restock',
+	'low_stock',
+	'cheapest_source',
+	'source_failing',
+	'store_closed',
+	'store_reopened',
+] as const;
+export type AlertType = (typeof ALERT_TYPES)[number];
+
+export type AlertSubjectType = 'source' | 'product' | 'store';
+export type StoreStatus = 'open' | 'closed';
+
+export interface Product {
+	id: number;
+	name: string;
+	desiredSize: string;
+	targetPriceCents: number | null;
+	active: boolean;
+	createdAt: number;
+}
+
+export interface Store {
+	id: number;
+	domain: string;
+	adapterId: string;
+	name: string;
+	status: StoreStatus;
+	statusSince: number;
+	closedUrl: string | null;
+	homeFinalUrl: string | null;
+	homeTitle: string | null;
+	homeLinkCount: number | null;
+	homeCheckedAt: number | null;
+	nextCheckAt: number | null;
+	lastCheckedAt: number | null;
+	createdAt: number;
+}
+
+/** Detalhes gravados em sources.last_error (JSON). */
+export interface LastError {
+	message: string;
+	status?: number;
+	finalUrl?: string;
+	title?: string;
+}
+
+export interface Source {
+	id: number;
+	productId: number;
+	storeId: number;
+	url: string;
+	sizeLabel: string;
+	active: boolean;
+	nextCheckAt: number;
+	lastCheckedAt: number | null;
+	failCount: number;
+	lastOutcome: Outcome | null;
+	lastError: LastError | null;
+	priceCents: number | null;
+	pixPriceCents: number | null;
+	listPriceCents: number | null;
+	available: boolean | null;
+	stock: number | null;
+	createdAt: number;
+}
+
+export interface SizeState {
+	label: string;
+	available: boolean;
+	stock?: number;
+	variantId?: string;
+}
+
+export interface Snapshot {
+	id: number;
+	sourceId: number;
+	checkedAt: number;
+	priceCents: number;
+	pixPriceCents: number | null;
+	listPriceCents: number | null;
+	available: boolean;
+	stock: number | null;
+	sizes: SizeState[];
+}
+
+export interface Alert {
+	id: number;
+	subjectType: AlertSubjectType;
+	subjectId: number;
+	type: AlertType;
+	value: string | null;
+	sentAt: number;
+	clearedAt: number | null;
+}
+
+export function parseOutcome(value: string | null): Outcome | null {
+	if (value === null) return null;
+	if ((OUTCOMES as readonly string[]).includes(value)) return value as Outcome;
+	throw new Error(`last_outcome desconhecido no banco: ${value}`);
+}
+
+export function parseAlertType(value: string): AlertType {
+	if ((ALERT_TYPES as readonly string[]).includes(value)) return value as AlertType;
+	throw new Error(`tipo de alerta desconhecido no banco: ${value}`);
+}
