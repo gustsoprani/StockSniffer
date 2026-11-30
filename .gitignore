@@ -165,3 +165,11 @@ dist
 .env*
 !.env.example
 .wrangler/
+
+# StockSniffer
+
+# documento de contexto local (não vai para o repositório público)
+docs/PROJETO.md
+
+# HTML completo das lojas, só para depuração (tem dados de clientes)
+test/fixtures/raw/

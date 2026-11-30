@@ -1,19 +1,21 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "stock-sniffer",
-  "main": "src/index.ts",
-  "compatibility_date": "2026-06-29",
-  "observability": {
-    "enabled": true
-  },
-  "upload_source_maps": true,
-  "compatibility_flags": [
-    "nodejs_compat"
-  ],
-  "kv_namespaces": [
-    {
-      "binding": "MEU_BANCO",
-      "id": "35401aa3cc1d4fb894bd751240eadb1b"
-    }
-  ]
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "stock-sniffer",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-06-29",
+	"observability": {
+		"enabled": true
+	},
+	"upload_source_maps": true,
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "stock-sniffer",
+			"database_id": "99aca142-190a-40a7-bf08-8acb0578bace",
+			"migrations_dir": "migrations"
+		}
+	]
 }

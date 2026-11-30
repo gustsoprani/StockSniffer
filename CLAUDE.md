@@ -1,0 +1,37 @@
+# StockSniffer
+
+Monitor pessoal de preço e estoque de roupas, rodando num Cloudflare Worker (plano grátis) com D1 e alertas no Telegram.
+
+O contexto completo, as decisões e o plano em etapas estão em `docs/PROJETO.md`. O arquivo é local e fica fora do Git. Leia antes de começar qualquer tarefa e atualize quando uma decisão mudar algo nele.
+
+## Como trabalhar
+
+- Uma etapa por vez. Não avance sem o OK do dono do projeto.
+- Antes de entregar uma etapa, `npm run typecheck` e `npm test` precisam passar.
+- No fim de cada etapa, entregue o resumo do que mudou, como testar e uma mensagem de commit (Conventional Commits, em português). Não faça o commit.
+- Comandos que publicam ou mexem em produção ficam com o dono: `git push`, `wrangler deploy`, `wrangler secret put`, `wrangler d1 create`, `setWebhook` e qualquer comando do Wrangler com `--remote` (como `d1 execute` e `d1 migrations apply`). Mostre o comando, não rode.
+- Segredos ficam no `.dev.vars` (local) e nos secrets do Worker. Nunca em código, teste, log ou commit.
+- Fixtures commitadas são versões reduzidas do HTML, sem nomes de clientes. O HTML completo fica em `test/fixtures/raw/`, que é ignorada.
+- Código e identificadores em inglês. Mensagens do bot, commits e documentação em português, exceto o README, que é em inglês.
+- Textos em português passam pela skill `humanizers:humanizer-ptbr`. O README passa pela `humanizers:humanizer`.
+- Nunca commite dados reais do monitoramento (produtos cadastrados, preços-alvo, SQL de cadastro manual). Fixtures e testes podem usar qualquer produto da loja, não precisa ser um monitorado.
+
+## Regras do código
+
+- Dinheiro sempre em centavos inteiros.
+- Datas gravadas em UTC e exibidas em `America/Sao_Paulo`.
+- Toda requisição às lojas passa por `fetchPage` (`src/fetcher.ts`).
+- O parse de cada loja é uma função pura (HTML para snapshot), testada com fixtures.
+
+## Comandos
+
+```sh
+npm run dev               # wrangler dev
+npm run dev:cron          # wrangler dev --test-scheduled
+npm test                  # vitest run (Workers runtime local)
+npm run typecheck         # tsc em src/ e test/
+npm run db:migrate:local  # aplica migrações no D1 local
+npm run cf-typegen        # regenera worker-configuration.d.ts
+```
+
+Rode `npm run cf-typegen` depois de mudar o `wrangler.jsonc` ou os nomes de variáveis no `.dev.vars`.
