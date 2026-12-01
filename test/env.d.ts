@@ -4,3 +4,9 @@ declare namespace Cloudflare {
 		TEST_MIGRATIONS: import('cloudflare:test').D1Migration[];
 	}
 }
+
+/** Fixtures HTML importadas como texto pelo Vite (`import html from './x.html?raw'`). */
+declare module '*.html?raw' {
+	const content: string;
+	export default content;
+}

@@ -1,0 +1,56 @@
+/**
+ * Contrato dos módulos de loja. Cada loja (ou plataforma) tem um módulo que
+ * sabe reconhecer a página de produto e extrair preço e estoque dela.
+ */
+
+/** Uma página buscada por fetchPage (Etapa 3). */
+export interface FetchedPage {
+	requestedUrl: string;
+	/** URL depois dos redirecionamentos. */
+	finalUrl: string;
+	status: number;
+	headers: Headers;
+	html: string;
+}
+
+export interface SizeState {
+	/** Rótulo como a loja mostra: "42", "M". */
+	label: string;
+	available: boolean;
+	/** Quantidade exata, quando a loja expõe. */
+	stock?: number;
+	variantId?: string;
+}
+
+export interface ProductSnapshot {
+	title: string;
+	/** Preço de vitrine (cartão), em centavos. */
+	priceCents: number;
+	pixPriceCents?: number;
+	/** Preço "De:", quando há promoção. */
+	listPriceCents?: number;
+	sizes: SizeState[];
+}
+
+export interface StoreAdapter {
+	id: string;
+	/** Domínios normalizados (sem "www."). */
+	domains: string[];
+	/** Marcadores do módulo: dá para afirmar que é a página de um produto. */
+	isProductPage(html: string): boolean;
+	/** Extrai o snapshot. Lança ParseError dizendo qual dado faltou. */
+	parse(html: string): ProductSnapshot;
+	/** Detecção própria de loja fechada (opcional). */
+	detectClosed?(page: FetchedPage): boolean;
+}
+
+/** O HTML é de um produto, mas falta ou está estranho algum dado. */
+export class ParseError extends Error {
+	constructor(
+		readonly field: string,
+		detail: string,
+	) {
+		super(`${field}: ${detail}`);
+		this.name = 'ParseError';
+	}
+}

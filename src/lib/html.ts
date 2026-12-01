@@ -1,0 +1,72 @@
+/**
+ * Utilitários para ler pedaços de HTML sem montar a árvore inteira.
+ * As páginas têm ~600 KB e o Worker tem 10 ms de CPU, então os módulos
+ * procuram só os blocos que interessam, por índice e expressão regular.
+ */
+
+/**
+ * Devolve o JSON (objeto ou array) que começa em `start`, até o fechamento
+ * correspondente. Ignora chaves e colchetes dentro de strings.
+ */
+export function readBalancedJson(src: string, start: number): string {
+	const open = src[start];
+	if (open !== '{' && open !== '[') throw new Error(`esperava { ou [ na posição ${start}`);
+	const close = open === '{' ? '}' : ']';
+	let depth = 0;
+	let inString = false;
+	for (let i = start; i < src.length; i++) {
+		const c = src[i];
+		if (inString) {
+			if (c === '\\') i++;
+			else if (c === '"') inString = false;
+			continue;
+		}
+		if (c === '"') inString = true;
+		else if (c === open) depth++;
+		else if (c === close && --depth === 0) return src.slice(start, i + 1);
+	}
+	throw new Error(`JSON sem fechamento a partir da posição ${start}`);
+}
+
+/** Devolve o elemento <div> que abre em `start`, com o conteúdo, até o </div> correspondente. */
+export function readBalancedDiv(src: string, start: number): string {
+	const tags = /<div\b|<\/div>/g;
+	tags.lastIndex = start;
+	let depth = 0;
+	let m: RegExpExecArray | null;
+	while ((m = tags.exec(src))) {
+		depth += m[0] === '</div>' ? -1 : 1;
+		if (depth === 0) return src.slice(start, m.index + m[0].length);
+	}
+	throw new Error(`<div> sem fechamento a partir da posição ${start}`);
+}
+
+/** Todos os blocos <script type="application/ld+json"> que são JSON válido. */
+export function jsonLdBlocks(html: string): unknown[] {
+	const blocks: unknown[] = [];
+	for (const m of html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+		try {
+			blocks.push(JSON.parse(m[1]));
+		} catch {
+			// Bloco quebrado não impede de olhar os outros.
+		}
+	}
+	return blocks;
+}
+
+/** O primeiro objeto JSON-LD com @type "Product", inclusive dentro de arrays e @graph. */
+export function findJsonLdProduct(html: string): Record<string, unknown> | null {
+	const pending = jsonLdBlocks(html);
+	while (pending.length) {
+		const item = pending.shift();
+		if (Array.isArray(item)) {
+			pending.push(...item);
+		} else if (item && typeof item === 'object') {
+			const obj = item as Record<string, unknown>;
+			const type = obj['@type'];
+			if (type === 'Product' || (Array.isArray(type) && type.includes('Product'))) return obj;
+			if (Array.isArray(obj['@graph'])) pending.push(...obj['@graph']);
+		}
+	}
+	return null;
+}
