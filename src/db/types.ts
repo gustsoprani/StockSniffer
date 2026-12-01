@@ -4,6 +4,10 @@
  * Datas são milissegundos desde a época Unix (UTC) e dinheiro é centavos.
  */
 
+import type { SizeState } from '../stores/types';
+
+export type { SizeState };
+
 /** Resultado de uma checagem (seção 7.4 do PROJETO.md). */
 export const OUTCOMES = [
 	'ok',
@@ -84,13 +88,6 @@ export interface Source {
 	available: boolean | null;
 	stock: number | null;
 	createdAt: number;
-}
-
-export interface SizeState {
-	label: string;
-	available: boolean;
-	stock?: number;
-	variantId?: string;
 }
 
 export interface Snapshot {

@@ -7,6 +7,7 @@ O contexto completo, as decisões e o plano em etapas estão em `docs/PROJETO.md
 ## Como trabalhar
 
 - Uma etapa por vez. Não avance sem o OK do dono do projeto.
+- Siga as preferências de trabalho e de explicação da seção 2 do docs/PROJETO.md.
 - Antes de entregar uma etapa, `npm run typecheck` e `npm test` precisam passar.
 - No fim de cada etapa, entregue o resumo do que mudou, como testar e uma mensagem de commit (Conventional Commits, em português). Não faça o commit.
 - Comandos que publicam ou mexem em produção ficam com o dono: `git push`, `wrangler deploy`, `wrangler secret put`, `wrangler d1 create`, `setWebhook` e qualquer comando do Wrangler com `--remote` (como `d1 execute` e `d1 migrations apply`). Mostre o comando, não rode.
