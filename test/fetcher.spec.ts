@@ -99,4 +99,14 @@ describe('fetchPage', () => {
 		);
 		await expectFetchError(fetchPage(URL_PRODUTO, 20), 'timeout');
 	});
+
+	it('cancela o timeout quando a busca termina', async () => {
+		const spy = mockFetch(() => new Response('ok'));
+		await fetchPage(URL_PRODUTO, 20);
+		const { signal } = spy.mock.calls[0][1] ?? {};
+		expect(signal).toBeInstanceOf(AbortSignal);
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		// Num Durable Object, um timer pendente segura o evento até disparar.
+		expect(signal?.aborted).toBe(false);
+	});
 });

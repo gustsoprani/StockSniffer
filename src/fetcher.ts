@@ -38,40 +38,48 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
  * redirecionamentos demais ou `Location` inválido.
  */
 export async function fetchPage(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<FetchedPage> {
-	const signal = AbortSignal.timeout(timeoutMs);
+	// Sem AbortSignal.timeout: aquele timer não pode ser cancelado, e num Durable Object o
+	// evento só termina quando ele dispara (15 s a mais por checagem, visto em produção).
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	const { signal } = controller;
 	const fail = (e: unknown) =>
 		signal.aborted
 			? new FetchError('timeout', `sem resposta em ${timeoutMs} ms`)
 			: new FetchError('network', e instanceof Error ? e.message : String(e));
 
-	let current = url;
-	for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-		let response: Response;
-		try {
-			response = await fetch(current, { redirect: 'manual', signal, headers: REQUEST_HEADERS });
-		} catch (e) {
-			throw fail(e);
-		}
-
-		const location = response.headers.get('Location');
-		if (REDIRECT_STATUSES.has(response.status) && location) {
-			// Corpo não lido segura a conexão até o fim da execução.
-			await response.body?.cancel();
+	try {
+		let current = url;
+		for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+			let response: Response;
 			try {
-				current = new URL(location, current).toString();
-			} catch {
-				throw new FetchError('redirect', `Location inválido: ${location}`);
+				response = await fetch(current, { redirect: 'manual', signal, headers: REQUEST_HEADERS });
+			} catch (e) {
+				throw fail(e);
 			}
-			continue;
-		}
 
-		let html: string;
-		try {
-			html = await response.text();
-		} catch (e) {
-			throw fail(e);
+			const location = response.headers.get('Location');
+			if (REDIRECT_STATUSES.has(response.status) && location) {
+				// Corpo não lido segura a conexão até o fim da execução.
+				await response.body?.cancel();
+				try {
+					current = new URL(location, current).toString();
+				} catch {
+					throw new FetchError('redirect', `Location inválido: ${location}`);
+				}
+				continue;
+			}
+
+			let html: string;
+			try {
+				html = await response.text();
+			} catch (e) {
+				throw fail(e);
+			}
+			return { requestedUrl: url, finalUrl: current, status: response.status, headers: response.headers, html };
 		}
-		return { requestedUrl: url, finalUrl: current, status: response.status, headers: response.headers, html };
+		throw new FetchError('redirect', `mais de ${MAX_REDIRECTS} redirecionamentos a partir de ${url}`);
+	} finally {
+		clearTimeout(timer);
 	}
-	throw new FetchError('redirect', `mais de ${MAX_REDIRECTS} redirecionamentos a partir de ${url}`);
 }
