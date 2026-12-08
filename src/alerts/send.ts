@@ -1,0 +1,129 @@
+/**
+ * Decide e manda os alertas de uma checagem. A mensagem sai antes de qualquer
+ * gravação: se o Telegram falhar, nada é dado como avisado e a próxima
+ * checagem tenta de novo.
+ */
+import { SOURCE_FAILING_ALERT_AT } from '../config';
+import { type AlertChanges, clearAlert, listActiveAlertTypes, openAlert } from '../db/alerts';
+import { getProduct } from '../db/products';
+import { getPriceHistory } from '../db/snapshots';
+import type { AlertType, LastError, Outcome, Product, Source, SourceState, Store } from '../db/types';
+import type { Notifier, TelegramMessage } from '../telegram/client';
+import { sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from './messages';
+import { planSourceAlerts } from './rules';
+
+/** O que uma checagem mandou, ou tentou mandar, para o Telegram. */
+export interface AlertReport {
+	types: AlertType[];
+	/** Só quando a mensagem não saiu. */
+	error?: string;
+}
+
+async function deliver(notify: Notifier, message: TelegramMessage, types: AlertType[]): Promise<AlertReport> {
+	try {
+		await notify(message);
+		return { types };
+	} catch (e) {
+		return { types, error: e instanceof Error ? e.message : String(e) };
+	}
+}
+
+async function requireProduct(db: D1Database, source: Source): Promise<Product> {
+	const product = await getProduct(db, source.productId);
+	if (!product) throw new Error(`produto ${source.productId} da fonte ${source.id} não existe`);
+	return product;
+}
+
+/** O estado gravado na fonte; null se ela nunca deu ok. */
+export function previousState(source: Source): SourceState | null {
+	if (source.priceCents === null) return null;
+	const { priceCents, pixPriceCents, listPriceCents, stock } = source;
+	return { priceCents, pixPriceCents, listPriceCents, available: source.available ?? false, stock };
+}
+
+export interface SourceAlertResult {
+	/** Mudanças na tabela `alerts`. Quem chama grava junto com a checagem, e só se a mensagem saiu. */
+	changes: AlertChanges;
+	/** Ausente quando não havia nada a mandar. */
+	report?: AlertReport;
+}
+
+/** Alertas de preço e estoque de uma checagem ok. `source` é a fonte antes de gravar a checagem. */
+export async function sendSourceAlerts(
+	db: D1Database,
+	source: Source,
+	store: Store,
+	state: SourceState,
+	notify: Notifier,
+): Promise<SourceAlertResult> {
+	const [product, history, active] = await Promise.all([
+		requireProduct(db, source),
+		getPriceHistory(db, source.id),
+		listActiveAlertTypes(db, 'source', source.id),
+	]);
+	const plan = planSourceAlerts({
+		previous: previousState(source),
+		current: state,
+		targetPriceCents: product.targetPriceCents,
+		history,
+		active,
+	});
+	const changes = { open: plan.open, clear: plan.clear };
+	if (plan.notify.length === 0) return { changes };
+	const message = sourceAlertMessage({ product, store, source }, state, plan.notify);
+	return {
+		changes,
+		report: await deliver(
+			notify,
+			message,
+			plan.notify.map((t) => t.type),
+		),
+	};
+}
+
+/** Fonte que chegou a SOURCE_FAILING_ALERT_AT falhas seguidas, sem alerta ativo. O alerta encerra quando ela volta a dar ok. */
+export async function sendSourceFailingAlert(
+	db: D1Database,
+	source: Source,
+	store: Store,
+	failure: { outcome: Exclude<Outcome, 'ok' | 'store_closed'>; error: LastError; failCount: number },
+	notify: Notifier,
+	now: number,
+): Promise<AlertReport | undefined> {
+	if (failure.failCount < SOURCE_FAILING_ALERT_AT) return undefined;
+	if ((await listActiveAlertTypes(db, 'source', source.id)).has('source_failing')) return undefined;
+	const product = await requireProduct(db, source);
+	const report = await deliver(notify, sourceFailingMessage({ product, store, source }, failure), ['source_failing']);
+	if (!report.error) await openAlert(db, { subjectType: 'source', subjectId: source.id, type: 'source_failing' }, failure.outcome, now);
+	return report;
+}
+
+/** Loja fechada sem alerta ativo. Se a mensagem não sair, a próxima checagem da home (15 min) tenta de novo. */
+export async function sendStoreClosedAlert(
+	db: D1Database,
+	store: Pick<Store, 'id' | 'name' | 'domain'>,
+	closure: { closedUrl: string; since: number },
+	notify: Notifier,
+	now: number,
+): Promise<AlertReport | undefined> {
+	if ((await listActiveAlertTypes(db, 'store', store.id)).has('store_closed')) return undefined;
+	const report = await deliver(notify, storeClosedMessage(store, closure), ['store_closed']);
+	if (!report.error) await openAlert(db, { subjectType: 'store', subjectId: store.id, type: 'store_closed' }, closure.closedUrl, now);
+	return report;
+}
+
+/**
+ * A loja reabriu: encerra o alerta de loja fechada e avisa. É o único alerta
+ * que se perde se o Telegram falhar; as fontes, checadas logo em seguida,
+ * mandam os delas normalmente.
+ */
+export async function sendStoreReopenedAlert(
+	db: D1Database,
+	store: Pick<Store, 'id' | 'name' | 'domain'>,
+	closedSince: number,
+	notify: Notifier,
+	now: number,
+): Promise<AlertReport> {
+	await clearAlert(db, { subjectType: 'store', subjectId: store.id, type: 'store_closed' }, now);
+	return deliver(notify, storeReopenedMessage(store, now - closedSince), ['store_reopened']);
+}

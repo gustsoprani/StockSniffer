@@ -8,6 +8,8 @@ import { getSource } from '../db/sources';
 import { getStore } from '../db/stores';
 import type { Checker } from '../scheduler/checker';
 import type { RunReport } from '../scheduler/run';
+import type { Notifier } from '../telegram/client';
+import { sampleMessages } from './dev-samples';
 
 export interface DevEnv {
 	DB: D1Database;
@@ -15,6 +17,8 @@ export interface DevEnv {
 	// Opcionais porque, em produção, só existem durante um teste.
 	DEV_ROUTES?: string;
 	DEV_TOKEN?: string;
+	TELEGRAM_TOKEN?: string;
+	TELEGRAM_CHAT_ID?: string;
 }
 
 /** O que as rotas usam do Checker. Os testes trocam por uma versão que roda no próprio teste. */
@@ -27,6 +31,7 @@ export interface CheckerApi {
 export interface DevDeps {
 	checker: CheckerApi;
 	now: () => number;
+	notify: Notifier;
 }
 
 /** Token curto é recusado, para um valor de exemplo não abrir a rota. */
@@ -35,7 +40,8 @@ const MIN_TOKEN_LENGTH = 32;
 /**
  * POST /dev/check/:id checa a fonte na hora; POST /dev/store/:id checa a home
  * da loja e aplica o resultado; POST /dev/run roda uma execução do agendador,
- * como o Cron. Todas devolvem o resultado em JSON.
+ * como o Cron; POST /dev/telegram manda as mensagens de exemplo de cada alerta.
+ * Todas devolvem o resultado em JSON.
  * Com DEV_ROUTES diferente de "1", toda rota /dev/* responde 404; sem o header
  * `Authorization: Bearer <DEV_TOKEN>`, 401.
  */
@@ -48,6 +54,10 @@ export async function handleDev(request: Request, env: DevEnv, pathname: string,
 	if (pathname === '/dev/run') {
 		if (request.method !== 'POST') return methodNotAllowed();
 		return Response.json(await deps.checker.runDue(deps.now()));
+	}
+	if (pathname === '/dev/telegram') {
+		if (request.method !== 'POST') return methodNotAllowed();
+		return sendSamples(deps);
 	}
 
 	const match = /^\/dev\/(check|store)\/(\d+)$/.exec(pathname);
@@ -75,6 +85,19 @@ async function isAuthorized(request: Request, token: string | undefined): Promis
 
 function sha256(text: string): Promise<ArrayBuffer> {
 	return crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+}
+
+/** Uma de cada vez, para chegarem na ordem. Para na primeira que falhar. */
+async function sendSamples(deps: DevDeps): Promise<Response> {
+	const messages = sampleMessages(deps.now());
+	for (const [index, message] of messages.entries()) {
+		try {
+			await deps.notify(message);
+		} catch (e) {
+			return Response.json({ sent: index, error: e instanceof Error ? e.message : String(e) }, { status: 502 });
+		}
+	}
+	return Response.json({ sent: messages.length });
 }
 
 function notFound(): Response {

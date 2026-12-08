@@ -8,7 +8,10 @@ export default defineConfig({
 			const migrations = await readD1Migrations('./migrations');
 			return {
 				wrangler: { configPath: './wrangler.jsonc' },
-				miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
+				miniflare: {
+					// Os do .dev.vars são de verdade; com estes, nenhum teste fala com o bot real.
+					bindings: { TEST_MIGRATIONS: migrations, TELEGRAM_TOKEN: 'telegram-token-de-teste', TELEGRAM_CHAT_ID: '0' },
+				},
 			};
 		}),
 	],

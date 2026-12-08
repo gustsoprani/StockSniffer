@@ -43,6 +43,25 @@ describe('Checker (Durable Object)', () => {
 		);
 	});
 
+	it('os alertas saem pelo Telegram com os secrets do Worker; o envio que falha vai para o log de erro', async () => {
+		// Preço-alvo acima do preço: avisa já na primeira checagem.
+		await env.DB.prepare('UPDATE products SET target_price_cents = 30000').run();
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		await getChecker(env).runDue(NOW);
+
+		// Os testes usam um token falso (vitest.config.mts), e o fetch falso devolve HTML em vez do JSON do Telegram.
+		expect(fetchSpy).toHaveBeenCalledWith('https://api.telegram.org/bottelegram-token-de-teste/sendMessage', expect.anything());
+		expect(error).toHaveBeenCalledWith(
+			expect.objectContaining({
+				message: 'alerta',
+				sourceId: source.id,
+				types: ['target_price'],
+				error: expect.stringContaining('recusou'),
+			}),
+		);
+	});
+
 	it('runDue sem fonte vencida não checa nada', async () => {
 		expect(await getChecker(env).runDue(NOW - 1)).toEqual({ stores: [], checked: [], errors: [] });
 		expect(fetchSpy).not.toHaveBeenCalled();

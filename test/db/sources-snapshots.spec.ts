@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { getLatestSnapshot, insertSnapshot } from '../../src/db/snapshots';
+import { getLatestSnapshot, getPriceHistory, insertSnapshot } from '../../src/db/snapshots';
 import { createSource, getSource, getSourceByUrl, listSourcesByProduct } from '../../src/db/sources';
 import { NOW, seed } from './helpers';
 
@@ -34,9 +34,9 @@ describe('sources', () => {
 
 	it('não aceita a mesma URL duas vezes', async () => {
 		const { source, product, store } = await seed(env.DB);
-		await expect(
-			createSource(env.DB, { productId: product.id, storeId: store.id, url: source.url, sizeLabel: '44' }, NOW),
-		).rejects.toThrow(/UNIQUE/);
+		await expect(createSource(env.DB, { productId: product.id, storeId: store.id, url: source.url, sizeLabel: '44' }, NOW)).rejects.toThrow(
+			/UNIQUE/,
+		);
 	});
 
 	it('lê last_outcome e last_error (JSON) gravados', async () => {
@@ -102,5 +102,33 @@ describe('snapshots', () => {
 		await env.DB.prepare('DELETE FROM products WHERE id = ?').bind(product.id).run();
 		expect(await getSource(env.DB, source.id)).toBeNull();
 		expect(await getLatestSnapshot(env.DB, source.id)).toBeNull();
+	});
+});
+
+describe('getPriceHistory', () => {
+	it('menor Pix, menor cartão e o último "De" visto, mesmo que a checagem mais recente não tenha', async () => {
+		const { source } = await seed(env.DB);
+		const snap = (minutes: number, priceCents: number, pixPriceCents: number | null, listPriceCents: number | null) =>
+			insertSnapshot(env.DB, {
+				sourceId: source.id,
+				checkedAt: NOW + minutes * 60_000,
+				priceCents,
+				pixPriceCents,
+				listPriceCents,
+				available: true,
+				stock: 1,
+				sizes: [],
+			});
+		await snap(0, 30000, 28500, 39990);
+		await snap(10, 27000, 25650, 34990);
+		// Esgotou inteiro: sem Pix e sem "De".
+		await snap(20, 29000, null, null);
+
+		expect(await getPriceHistory(env.DB, source.id)).toEqual({ lowestPixCents: 25650, lowestCardCents: 27000, lastListPriceCents: 34990 });
+	});
+
+	it('sem histórico, tudo null', async () => {
+		const { source } = await seed(env.DB);
+		expect(await getPriceHistory(env.DB, source.id)).toEqual({ lowestPixCents: null, lowestCardCents: null, lastListPriceCents: null });
 	});
 });
