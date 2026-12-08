@@ -2,19 +2,27 @@
  * Rotas /dev/*, para testar a checagem sem esperar o Cron. Ficam desligadas
  * por padrão; ligar só em teste, com DEV_ROUTES=1 e um DEV_TOKEN.
  */
-import { checkSource } from '../check/check-source';
+import type { CheckReport } from '../check/check-source';
 import { getSource } from '../db/sources';
-import type { PageFetcher } from '../fetcher';
+import type { Checker } from '../scheduler/checker';
+import type { RunReport } from '../scheduler/run';
 
-/** Opcionais porque, em produção, só existem durante um teste. */
 export interface DevEnv {
 	DB: D1Database;
+	CHECKER: DurableObjectNamespace<Checker>;
+	// Opcionais porque, em produção, só existem durante um teste.
 	DEV_ROUTES?: string;
 	DEV_TOKEN?: string;
 }
 
+/** O que as rotas usam do Checker. Os testes trocam por uma versão que roda no próprio teste. */
+export interface CheckerApi {
+	checkOne(sourceId: number, now: number): Promise<CheckReport>;
+	runDue(now: number): Promise<RunReport>;
+}
+
 export interface DevDeps {
-	fetcher: PageFetcher;
+	checker: CheckerApi;
 	now: () => number;
 }
 
@@ -22,7 +30,8 @@ export interface DevDeps {
 const MIN_TOKEN_LENGTH = 32;
 
 /**
- * POST /dev/check/:id checa a fonte na hora e devolve o resultado em JSON.
+ * POST /dev/check/:id checa a fonte na hora; POST /dev/run roda uma execução
+ * do agendador, como o Cron. As duas devolvem o resultado em JSON.
  * Com DEV_ROUTES diferente de "1", toda rota /dev/* responde 404; sem o header
  * `Authorization: Bearer <DEV_TOKEN>`, 401.
  */
@@ -32,13 +41,18 @@ export async function handleDev(request: Request, env: DevEnv, pathname: string,
 		return new Response('Unauthorized', { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } });
 	}
 
+	if (pathname === '/dev/run') {
+		if (request.method !== 'POST') return methodNotAllowed();
+		return Response.json(await deps.checker.runDue(deps.now()));
+	}
+
 	const match = /^\/dev\/check\/(\d+)$/.exec(pathname);
 	if (!match) return notFound();
-	if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'POST' } });
+	if (request.method !== 'POST') return methodNotAllowed();
 
 	const sourceId = Number(match[1]);
 	if (!(await getSource(env.DB, sourceId))) return notFound();
-	return Response.json(await checkSource(env.DB, sourceId, deps.now(), deps.fetcher));
+	return Response.json(await deps.checker.checkOne(sourceId, deps.now()));
 }
 
 /**
@@ -57,4 +71,8 @@ function sha256(text: string): Promise<ArrayBuffer> {
 
 function notFound(): Response {
 	return new Response('Not Found', { status: 404 });
+}
+
+function methodNotAllowed(): Response {
+	return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'POST' } });
 }
