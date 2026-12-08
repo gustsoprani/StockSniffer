@@ -19,7 +19,11 @@ export const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 const MINUTE = 60 * 1000;
 
-/** Fontes checadas por execução do Cron (uma por minuto), nunca duas da mesma loja. */
+/**
+ * Visitas por execução do Cron (uma por minuto), nunca duas na mesma loja. Cada
+ * visita gasta até 7 buscas externas (a página, 5 redirecionamentos e um envio
+ * ao Telegram); com o limite de 50 por chamada, o teto seguro é 7.
+ */
 export const SOURCES_PER_RUN = 3;
 
 /** Fontes vencidas lidas por execução, para sobrar candidata quando várias são da mesma loja. */
@@ -66,6 +70,20 @@ export const HOME_LINK_DROP_RATIO = 0.3;
 
 /** Se o título da home mudou, basta cair abaixo desta fração da referência. */
 export const HOME_TITLE_CHANGED_LINK_RATIO = 0.7;
+
+// Alertas (seção 7.2).
+
+/** Queda mínima do preço de referência, em % da checagem anterior, para sair o alerta de queda. Inteiro, para a conta ser exata. */
+export const PRICE_DROP_MIN_PERCENT = 3;
+
+/** Meu tamanho com até estas unidades gera o alerta de estoque baixo. */
+export const LOW_STOCK_ALERT_THRESHOLD = 2;
+
+/** Falhas seguidas na mesma fonte até o alerta de fonte com problema. */
+export const SOURCE_FAILING_ALERT_AT = 3;
+
+/** Tempo máximo de um envio ao Telegram. */
+export const TELEGRAM_TIMEOUT_MS = 10_000;
 
 /** Variação aleatória de todos os intervalos (0,15 = ±15%), para as checagens não andarem em bloco. */
 export const INTERVAL_JITTER = 0.15;
