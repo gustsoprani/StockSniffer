@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { toSourceState } from '../../src/check/source-state';
 import { parseUoou, uoou } from '../../src/stores/uoou';
 import { ParseError } from '../../src/stores/types';
 import categoria from '../fixtures/uoou-categoria.html?raw';
 import esgotado from '../fixtures/uoou-produto-esgotado.html?raw';
+import outraLoja from '../fixtures/uoou-produto-outra-loja.html?raw';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
+import sobEncomenda from '../fixtures/uoou-produto-sob-encomenda.html?raw';
 
 /** Troca um trecho da fixture; falha se o trecho não existir, para o teste não passar sem querer. */
 function mutate(html: string, from: string | RegExp, to: string): string {
@@ -24,9 +27,15 @@ function expectParseError(html: string, field: string) {
 }
 
 describe('uoou.isProductPage', () => {
-	it('reconhece páginas de produto, com ou sem estoque', () => {
+	it('reconhece páginas de produto, com ou sem estoque, de lojas diferentes', () => {
 		expect(uoou.isProductPage(parcial)).toBe(true);
 		expect(uoou.isProductPage(esgotado)).toBe(true);
+		expect(uoou.isProductPage(outraLoja)).toBe(true);
+		expect(uoou.isProductPage(sobEncomenda)).toBe(true);
+	});
+
+	it('reconhece pelo window.productInfo, mesmo sem JSON-LD de produto (tema de outra loja)', () => {
+		expect(uoou.isProductPage(mutate(parcial, /<script type="application\/ld\+json">[\s\S]*?<\/script>/, ''))).toBe(true);
 	});
 
 	it('não reconhece página de categoria nem HTML vazio', () => {
@@ -102,6 +111,46 @@ describe('parseUoou: produto todo esgotado', () => {
 	});
 });
 
+describe('parseUoou: outra loja da plataforma, com outro tema', () => {
+	const snap = parseUoou(outraLoja);
+
+	it('lê título, preços, foto e estoque', () => {
+		expect(snap).toMatchObject({
+			title: 'Camisa Jeans Masculina Marca Teste Regular Fit Azul Escuro',
+			priceCents: 34900,
+			pixPriceCents: 33155,
+			listPriceCents: 59900,
+		});
+		expect(snap.imageUrl).toMatch(/^https:\/\/adaptive-images\.uooucdn\.com\.br\//);
+	});
+
+	it('aceita rótulo de tamanho duplo, como "M/M"', () => {
+		expect(snap.sizes.map((s) => `${s.label}:${s.stock}`)).toEqual(['S/P:3', 'M/M:4', 'L/G:4', 'XL/GG:4']);
+		expect(toSourceState(snap, 'm/m')).toMatchObject({ available: true, stock: 4 });
+	});
+});
+
+describe('parseUoou: venda sob encomenda', () => {
+	const snap = parseUoou(sobEncomenda);
+
+	it('variante sob encomenda está disponível mesmo com estoque 0, sem quantidade conhecida', () => {
+		expect(snap.sizes.map((s) => s.label)).toEqual(['P', 'M', 'G', 'GG', 'G1', 'G2']);
+		expect(snap.sizes.every((s) => s.available && s.stock === undefined)).toBe(true);
+		expect(toSourceState(snap, 'G')).toMatchObject({ available: true, stock: null });
+	});
+
+	it('loja sem Pix: só o preço do cartão', () => {
+		expect(snap).toMatchObject({ title: 'Camiseta Básica Loja Dois - Preto', priceCents: 8990 });
+		expect(snap.pixPriceCents).toBeUndefined();
+		expect(snap.listPriceCents).toBeUndefined();
+	});
+
+	it('sem a marca de sob encomenda, estoque 0 volta a ser esgotado', () => {
+		const html = mutate(sobEncomenda, /data-variant-ondemand="1"/g, 'data-variant-ondemand=""');
+		expect(parseUoou(html).sizes.every((s) => !s.available && s.stock === 0)).toBe(true);
+	});
+});
+
 describe('parseUoou: falhas dizem qual dado faltou', () => {
 	it('sem window.productInfo', () => {
 		expectParseError(mutate(parcial, 'window.productInfo = ', 'window.outraCoisa = '), 'productInfo');
@@ -140,5 +189,18 @@ describe('parseUoou: falhas dizem qual dado faltou', () => {
 
 	it('página de categoria não é parseável', () => {
 		expectParseError(categoria, 'productInfo');
+	});
+
+	it('produto com mais de uma cor na mesma página', () => {
+		const html = mutate(
+			parcial,
+			'"variants":[3610905,3610908]}]},{"name":"Tamanho"',
+			'"variants":[3610905]},{"id":30522,"presentation":"Cor","value":"Azul","type":"color","variants":[3610908]}]},{"name":"Tamanho"',
+		);
+		expectParseError(html, 'cores');
+	});
+
+	it('loja que só mostra o preço com login', () => {
+		expectParseError(mutate(parcial, '<html><head>', '<html><head><div class="price-no-show"></div>'), 'preço');
 	});
 });
