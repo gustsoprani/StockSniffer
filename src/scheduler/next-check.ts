@@ -47,3 +47,8 @@ export function withJitter(intervalMs: number, random: () => number): number {
 export function nextCheckAt(summary: CheckSummary, now: number, random: () => number): number {
 	return now + withJitter(baseInterval(summary), random);
 }
+
+/** Próxima checagem da home de uma loja fechada, ou de uma home que não deu para avaliar. */
+export function nextStoreCheckAt(now: number, random: () => number): number {
+	return now + withJitter(CLOSED_STORE_INTERVAL_MS, random);
+}

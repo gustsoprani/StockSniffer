@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findJsonLdProduct, jsonLdBlocks, pageTitle, readBalancedDiv, readBalancedJson } from '../../src/lib/html';
+import { countInternalLinks, findJsonLdProduct, jsonLdBlocks, pageTitle, readBalancedDiv, readBalancedJson } from '../../src/lib/html';
 
 describe('readBalancedJson', () => {
 	it('para no fechamento certo, ignorando chaves dentro de strings', () => {
@@ -63,5 +63,36 @@ describe('pageTitle', () => {
 
 	it('corta títulos enormes', () => {
 		expect(pageTitle(`<title>${'a'.repeat(500)}</title>`)).toHaveLength(200);
+	});
+});
+
+describe('countInternalLinks', () => {
+	const HOME = 'https://www.loja.com.br/';
+	const count = (html: string) => countInternalLinks(html, HOME, 'loja.com.br');
+
+	it('conta links relativos, absolutos e de subdomínio, sem repetir a mesma página', () => {
+		const html = `
+			<a href="/calcas">Calças</a>
+			<a class="menu" href='/calcas/'>Calças de novo</a>
+			<a href="/calcas?page=2">Página 2</a>
+			<a href="https://loja.com.br/camisetas">Camisetas</a>
+			<a href="https://blog.loja.com.br/post">Blog</a>
+			<A HREF="/bermudas">Bermudas</A>`;
+		expect(count(html)).toBe(4);
+	});
+
+	it('ignora links externos, âncoras, javascript, mailto, tel e href vazio ou quebrado', () => {
+		const html = `
+			<a href="https://instagram.com/loja">Instagram</a>
+			<a href="https://outraloja.com.br/x">Outra</a>
+			<a href="https://loja.com.br.golpe.com/x">Parecido</a>
+			<a href="#topo">Topo</a>
+			<a href="javascript:void(0)">Menu</a>
+			<a href="mailto:contato@loja.com.br">E-mail</a>
+			<a href="tel:+5527999999999">Telefone</a>
+			<a href="">Vazio</a>
+			<a href="http://[quebrado">Quebrado</a>
+			<a name="sem-href">Sem href</a>`;
+		expect(count(html)).toBe(0);
 	});
 });

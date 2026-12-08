@@ -3,6 +3,8 @@
  * As páginas têm ~600 KB e o Worker tem 10 ms de CPU, então os módulos
  * procuram só os blocos que interessam, por índice e expressão regular.
  */
+import { normalizeDomain } from './domain';
+import { comparableUrl } from './url';
 
 /**
  * Devolve o JSON (objeto ou array) que começa em `start`, até o fechamento
@@ -39,6 +41,28 @@ export function readBalancedDiv(src: string, start: number): string {
 		if (depth === 0) return src.slice(start, m.index + m[0].length);
 	}
 	throw new Error(`<div> sem fechamento a partir da posição ${start}`);
+}
+
+/**
+ * Quantos links distintos da página levam ao domínio da loja (ou a um
+ * subdomínio dele). Links que só mudam a query contam uma vez; âncoras,
+ * `javascript:`, `mailto:` e `tel:` ficam de fora.
+ */
+export function countInternalLinks(html: string, pageUrl: string, domain: string): number {
+	const links = new Set<string>();
+	for (const m of html.matchAll(/<a\b[^>]*?\bhref\s*=\s*["']([^"']*)["']/gi)) {
+		const href = m[1].trim();
+		if (href === '' || /^(?:#|javascript:|mailto:|tel:)/i.test(href)) continue;
+		let url: URL;
+		try {
+			url = new URL(href, pageUrl);
+		} catch {
+			continue;
+		}
+		const host = normalizeDomain(url.hostname);
+		if (host === domain || host.endsWith(`.${domain}`)) links.add(comparableUrl(url.href));
+	}
+	return links.size;
 }
 
 const MAX_TITLE_LENGTH = 200;

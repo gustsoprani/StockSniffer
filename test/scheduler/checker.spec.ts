@@ -44,7 +44,7 @@ describe('Checker (Durable Object)', () => {
 	});
 
 	it('runDue sem fonte vencida não checa nada', async () => {
-		expect(await getChecker(env).runDue(NOW - 1)).toEqual({ checked: [], errors: [] });
+		expect(await getChecker(env).runDue(NOW - 1)).toEqual({ stores: [], checked: [], errors: [] });
 		expect(fetchSpy).not.toHaveBeenCalled();
 	});
 });

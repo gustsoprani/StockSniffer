@@ -4,8 +4,9 @@ import type { CheckDeps } from '../../src/check/check-source';
 import { RESERVATION_MS } from '../../src/config';
 import { createProduct } from '../../src/db/products';
 import { createSource, getSource } from '../../src/db/sources';
-import { createStore } from '../../src/db/stores';
+import { closeStore, createStore, getStore } from '../../src/db/stores';
 import { runDueChecks } from '../../src/scheduler/run';
+import { homeHtml } from '../check/home-html';
 import { NOW } from '../db/helpers';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
@@ -68,12 +69,53 @@ describe('runDueChecks', () => {
 		const report = await runDueChecks(env.DB, NOW, deps);
 
 		expect(report.checked.map((r) => r.sourceId)).toEqual([a1.id, c.id]);
-		expect(report.errors).toEqual([{ sourceId: b.id, message: 'bug no módulo' }]);
+		expect(report.errors).toEqual([{ subject: 'source', id: b.id, message: 'bug no módulo' }]);
 		expect(await getSource(env.DB, b.id)).toMatchObject({ lastCheckedAt: null, nextCheckAt: NOW + RESERVATION_MS });
 	});
 
 	it('sem fonte vencida, não faz nada', async () => {
 		await seedStores();
-		expect(await runDueChecks(env.DB, NOW - 60 * MINUTE, DEPS)).toEqual({ checked: [], errors: [] });
+		expect(await runDueChecks(env.DB, NOW - 60 * MINUTE, DEPS)).toEqual({ stores: [], checked: [], errors: [] });
+	});
+});
+
+/** Na raiz do domínio devolve uma home aberta; no resto, a página de produto. */
+const WITH_HOME: CheckDeps = {
+	...DEPS,
+	fetcher: async (url) => {
+		const html = new URL(url).pathname === '/' ? homeHtml(40) : parcial;
+		return { requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html };
+	},
+};
+
+describe('runDueChecks: estado da loja', () => {
+	it('a home vencida é checada antes e conta como a visita da loja', async () => {
+		const { a1, a2, b, c } = await seedStores();
+		const a = a1.storeId;
+		await env.DB.prepare('UPDATE stores SET next_check_at = ? WHERE id = ?')
+			.bind(NOW - MINUTE, a)
+			.run();
+
+		const report = await runDueChecks(env.DB, NOW, WITH_HOME);
+
+		expect(report.stores).toMatchObject([{ storeId: a, verdict: 'open', change: 'none' }]);
+		expect(report.checked.map((r) => r.sourceId)).toEqual([b.id, c.id]);
+		for (const id of [a1.id, a2.id]) expect((await getSource(env.DB, id))?.lastCheckedAt).toBeNull();
+	});
+
+	it('depois da reabertura, a rodada pega várias fontes da loja, as esgotadas primeiro', async () => {
+		const { a1, a2, b, c, d } = await seedStores();
+		const a = a1.storeId;
+		await closeStore(env.DB, a, { closedUrl: 'https://a.com.br/senha', nextCheckAt: NOW + 15 * MINUTE }, NOW);
+		await env.DB.prepare('UPDATE sources SET available = 0 WHERE id = ?').bind(a2.id).run();
+
+		const reabertura = await runDueChecks(env.DB, NOW + 15 * MINUTE, WITH_HOME);
+		expect(reabertura.stores).toMatchObject([{ storeId: a, change: 'reopened' }]);
+		expect(reabertura.checked.map((r) => r.sourceId)).toEqual([b.id, c.id]);
+		expect((await getStore(env.DB, a))?.status).toBe('open');
+
+		const rodada = await runDueChecks(env.DB, NOW + 16 * MINUTE, WITH_HOME);
+		expect(rodada.stores).toEqual([]);
+		expect(rodada.checked.map((r) => r.sourceId)).toEqual([d.id, a2.id, a1.id]);
 	});
 });

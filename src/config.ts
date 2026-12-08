@@ -50,8 +50,22 @@ export const FAILURE_BACKOFF_MAX_MS = 6 * 60 * MINUTE;
 /** Teto da espera de produto removido: algumas lojas tiram a página do ar ao esgotar e publicam de novo na reposição. */
 export const REMOVED_BACKOFF_MAX_MS = 120 * MINUTE;
 
-/** Loja fechada ou com suspeita de fechada: intervalo até olhar de novo. */
+/**
+ * Loja fechada: intervalo entre as checagens da home. Também vale para a fonte
+ * com suspeita de loja fechada e para a home que não deu para avaliar.
+ */
 export const CLOSED_STORE_INTERVAL_MS = 15 * MINUTE;
+
+// Checagem da home (seção 7.4). A home da Loja Uoou tinha 44 links internos distintos em 30/11/2026.
+
+/** Sem referência guardada, a home aberta precisa de pelo menos estes links internos distintos. */
+export const HOME_MIN_LINKS = 15;
+
+/** Com referência, a loja é dada como fechada se os links internos caem abaixo desta fração da referência. */
+export const HOME_LINK_DROP_RATIO = 0.3;
+
+/** Se o título da home mudou, basta cair abaixo desta fração da referência. */
+export const HOME_TITLE_CHANGED_LINK_RATIO = 0.7;
 
 /** Variação aleatória de todos os intervalos (0,15 = ±15%), para as checagens não andarem em bloco. */
 export const INTERVAL_JITTER = 0.15;

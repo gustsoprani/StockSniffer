@@ -134,23 +134,61 @@ export interface DueSource {
 	id: number;
 	storeId: number;
 	nextCheckAt: number;
+	/** A loja reabriu e esta fonte ainda não foi checada depois disso (rodada de reabertura, seção 7.4). */
+	reopening: boolean;
 }
 
-/** Fontes vencidas, da mais atrasada para a menos: ativas, de produto ativo e de loja aberta. */
+/**
+ * Fontes vencidas, da mais atrasada para a menos: ativas, de produto ativo e
+ * de loja aberta. No empate, a de tamanho esgotado vem antes; isso ordena a
+ * rodada de reabertura, em que todas as fontes da loja vencem no mesmo instante.
+ */
 export async function listDueSources(db: D1Database, now: number, limit: number): Promise<DueSource[]> {
 	const { results } = await db
 		.prepare(
-			`SELECT s.id, s.store_id, s.next_check_at
+			`SELECT s.id, s.store_id, s.next_check_at,
+			   st.status_since > st.created_at AND (s.last_checked_at IS NULL OR s.last_checked_at < st.status_since) AS reopening
 			 FROM sources s
 			 JOIN products p ON p.id = s.product_id
 			 JOIN stores st ON st.id = s.store_id
 			 WHERE s.active = 1 AND s.next_check_at <= ?1 AND p.active = 1 AND st.status = 'open'
-			 ORDER BY s.next_check_at, s.id
+			 ORDER BY s.next_check_at, CASE WHEN s.available = 0 THEN 0 ELSE 1 END, s.id
 			 LIMIT ?2`,
 		)
 		.bind(now, limit)
-		.all<{ id: number; store_id: number; next_check_at: number }>();
-	return results.map((row) => ({ id: row.id, storeId: row.store_id, nextCheckAt: row.next_check_at }));
+		.all<{ id: number; store_id: number; next_check_at: number; reopening: number }>();
+	return results.map((row) => ({ id: row.id, storeId: row.store_id, nextCheckAt: row.next_check_at, reopening: row.reopening === 1 }));
+}
+
+/** Fontes ativas da loja cuja última checagem deu `store_closed`. */
+export async function listClosedSuspects(db: D1Database, storeId: number): Promise<Array<{ id: number; failCount: number }>> {
+	const { results } = await db
+		.prepare(`SELECT id, fail_count FROM sources WHERE store_id = ? AND active = 1 AND last_outcome = 'store_closed' ORDER BY id`)
+		.bind(storeId)
+		.all<{ id: number; fail_count: number }>();
+	return results.map((row) => ({ id: row.id, failCount: row.fail_count }));
+}
+
+/**
+ * A home mostrou a loja aberta: a suspeita dessas fontes vira `unknown_page`,
+ * agora contando como falha. O `last_error` da checagem que levantou a
+ * suspeita continua lá (status, URL final e título).
+ */
+export async function markSuspectsUnknown(
+	db: D1Database,
+	updates: ReadonlyArray<{ id: number; failCount: number; nextCheckAt: number }>,
+): Promise<void> {
+	if (updates.length === 0) return;
+	await db.batch(
+		updates.map((u) =>
+			db
+				.prepare(
+					`UPDATE sources SET last_outcome = 'unknown_page', fail_count = ?, next_check_at = ?
+					 WHERE id = ? AND last_outcome = 'store_closed'`,
+				)
+				.bind(u.failCount, u.nextCheckAt, u.id),
+		),
+	);
 }
 
 /**

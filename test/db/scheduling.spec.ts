@@ -19,8 +19,8 @@ describe('listDueSources', () => {
 		await addSource(product.id, store.id, 'futura', NOW + MINUTE);
 
 		expect(await listDueSources(env.DB, NOW, 10)).toEqual([
-			{ id: atrasada.id, storeId: store.id, nextCheckAt: NOW - 10 * MINUTE },
-			{ id: source.id, storeId: store.id, nextCheckAt: NOW },
+			{ id: atrasada.id, storeId: store.id, nextCheckAt: NOW - 10 * MINUTE, reopening: false },
+			{ id: source.id, storeId: store.id, nextCheckAt: NOW, reopening: false },
 		]);
 	});
 
@@ -44,6 +44,38 @@ describe('listDueSources', () => {
 
 		const valida = await addSource(product.id, store.id, 'valida', NOW);
 		expect((await listDueSources(env.DB, NOW, 10)).map((s) => s.id)).toEqual([valida.id]);
+	});
+
+	it('no empate, a fonte com o tamanho esgotado vem antes', async () => {
+		const { store, product, source } = await seed(env.DB);
+		const esgotada = await addSource(product.id, store.id, 'esgotada', NOW);
+		await env.DB.prepare('UPDATE sources SET available = ? WHERE id = ?').bind(1, source.id).run();
+		await env.DB.prepare('UPDATE sources SET available = ? WHERE id = ?').bind(0, esgotada.id).run();
+		const nunca = await addSource(product.id, store.id, 'nunca-checada', NOW);
+
+		expect((await listDueSources(env.DB, NOW, 10)).map((s) => s.id)).toEqual([esgotada.id, source.id, nunca.id]);
+	});
+
+	it('marca a rodada de reabertura: loja reaberta e fonte ainda não checada depois disso', async () => {
+		const { store, product, source } = await seed(env.DB);
+		const reabertura = NOW + 60 * MINUTE;
+		await env.DB.prepare('UPDATE stores SET status_since = ? WHERE id = ?').bind(reabertura, store.id).run();
+		await env.DB.prepare('UPDATE sources SET last_checked_at = ? WHERE id = ?').bind(NOW, source.id).run();
+		const depois = await addSource(product.id, store.id, 'ja-checada', NOW);
+		await env.DB.prepare('UPDATE sources SET last_checked_at = ? WHERE id = ?')
+			.bind(reabertura + MINUTE, depois.id)
+			.run();
+
+		const due = await listDueSources(env.DB, reabertura + 2 * MINUTE, 10);
+		expect(due.map((s) => [s.id, s.reopening])).toEqual([
+			[source.id, true],
+			[depois.id, false],
+		]);
+	});
+
+	it('loja que nunca fechou não tem rodada de reabertura, nem com fonte nunca checada', async () => {
+		await seed(env.DB);
+		expect((await listDueSources(env.DB, NOW, 10)).map((s) => s.reopening)).toEqual([false]);
 	});
 });
 

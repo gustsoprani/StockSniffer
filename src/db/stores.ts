@@ -1,5 +1,5 @@
 import { normalizeDomain } from '../lib/domain';
-import { type Store, type StoreStatus } from './types';
+import { type HomeReference, type Store, type StoreStatus } from './types';
 
 interface StoreRow {
 	id: number;
@@ -75,6 +75,79 @@ export async function requestClosureCheck(db: D1Database, storeId: number, now: 
 		)
 		.bind(now, storeId)
 		.run();
+}
+
+/** Lojas com checagem da home vencida (confirmação pendente ou loja fechada), da mais atrasada para a menos. */
+export async function listDueStores(db: D1Database, now: number, limit: number): Promise<number[]> {
+	const { results } = await db
+		.prepare('SELECT id FROM stores WHERE next_check_at <= ?1 ORDER BY next_check_at, id LIMIT ?2')
+		.bind(now, limit)
+		.all<{ id: number }>();
+	return results.map((row) => row.id);
+}
+
+/** Igual ao reserveSources: adia a checagem da home para `until` e devolve só as lojas que ainda estavam vencidas. */
+export async function reserveStores(db: D1Database, ids: readonly number[], now: number, until: number): Promise<number[]> {
+	if (ids.length === 0) return [];
+	const placeholders = ids.map((_, i) => `?${i + 3}`).join(', ');
+	const { results } = await db
+		.prepare(`UPDATE stores SET next_check_at = ?1 WHERE next_check_at <= ?2 AND id IN (${placeholders}) RETURNING id`)
+		.bind(until, now, ...ids)
+		.all<{ id: number }>();
+	return results.map((row) => row.id);
+}
+
+/** Fecha a loja aberta. Devolve false se ela já estava fechada. */
+export async function closeStore(
+	db: D1Database,
+	storeId: number,
+	closure: { closedUrl: string; nextCheckAt: number },
+	now: number,
+): Promise<boolean> {
+	const row = await db
+		.prepare(
+			`UPDATE stores SET status = 'closed', status_since = ?1, closed_url = ?2, next_check_at = ?3, last_checked_at = ?1
+			 WHERE id = ?4 AND status = 'open' RETURNING id`,
+		)
+		.bind(now, closure.closedUrl, closure.nextCheckAt, storeId)
+		.first<{ id: number }>();
+	return row !== null;
+}
+
+/**
+ * Reabre a loja fechada, guarda a referência da home e deixa todas as fontes
+ * ativas dela vencidas agora. Devolve false se ela já estava aberta.
+ */
+export async function reopenStore(db: D1Database, storeId: number, home: HomeReference, now: number): Promise<boolean> {
+	const reopened = await db
+		.prepare(
+			`UPDATE stores SET status = 'open', status_since = ?1, closed_url = NULL, next_check_at = NULL, last_checked_at = ?1,
+			   home_final_url = ?2, home_title = ?3, home_link_count = ?4, home_checked_at = ?1
+			 WHERE id = ?5 AND status = 'closed' RETURNING id`,
+		)
+		.bind(now, home.finalUrl, home.title, home.linkCount, storeId)
+		.first<{ id: number }>();
+	if (!reopened) return false;
+	// Se a execução cair entre os dois comandos, a loja fica aberta e as fontes seguem o agendamento antigo; só perdem a prioridade.
+	await db.prepare('UPDATE sources SET next_check_at = ? WHERE store_id = ? AND active = 1').bind(now, storeId).run();
+	return true;
+}
+
+/** A home confirmou a loja aberta: tira a confirmação pendente e atualiza a referência. */
+export async function confirmStoreOpen(db: D1Database, storeId: number, home: HomeReference, now: number): Promise<void> {
+	await db
+		.prepare(
+			`UPDATE stores SET next_check_at = NULL, last_checked_at = ?1,
+			   home_final_url = ?2, home_title = ?3, home_link_count = ?4, home_checked_at = ?1
+			 WHERE id = ?5 AND status = 'open'`,
+		)
+		.bind(now, home.finalUrl, home.title, home.linkCount, storeId)
+		.run();
+}
+
+/** Loja que continua fechada, ou home que não deu para avaliar: só marca a próxima checagem da home. */
+export async function rescheduleStoreCheck(db: D1Database, storeId: number, nextCheckAt: number, now: number): Promise<void> {
+	await db.prepare('UPDATE stores SET next_check_at = ?, last_checked_at = ? WHERE id = ?').bind(nextCheckAt, now, storeId).run();
 }
 
 /** Busca pelo domínio; aceita hostname ou URL, com ou sem "www.". */

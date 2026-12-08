@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { type CheckDeps, type CheckReport, checkSource } from '../../src/check/check-source';
+import { type StoreCheckReport, checkStore } from '../../src/check/check-store';
 import { type RouterDeps, type RouterEnv, handleRequest } from '../../src/http/router';
 import { type RunReport, runDueChecks } from '../../src/scheduler/run';
 import { NOW, seed } from '../db/helpers';
@@ -18,6 +19,7 @@ const CHECK_DEPS: CheckDeps = {
 const DEPS: RouterDeps = {
 	checker: {
 		checkOne: (sourceId, now) => checkSource(env.DB, sourceId, now, CHECK_DEPS),
+		checkStoreOne: (storeId, now) => checkStore(env.DB, storeId, now, CHECK_DEPS),
 		runDue: (now) => runDueChecks(env.DB, now, CHECK_DEPS),
 	},
 	now: () => NOW,
@@ -39,6 +41,16 @@ describe('rotas /dev/*', () => {
 		expect(response.status).toBe(200);
 		const report = await response.json<CheckReport>();
 		expect(report).toMatchObject({ sourceId: source.id, outcome: 'ok', state: { priceCents: 29741 } });
+	});
+
+	it('/dev/store/:id checa a home da loja', async () => {
+		const { store } = await seed(env.DB);
+		const response = await handleRequest(request(`/dev/store/${store.id}`, { token: TOKEN }), devEnv(), DEPS);
+		expect(response.status).toBe(200);
+		// O buscador falso devolve a fixture de produto também para a home; reduzida, ela não tem links, então a loja fecha.
+		expect(await response.json<StoreCheckReport>()).toMatchObject({ storeId: store.id, verdict: 'closed', change: 'closed' });
+		expect((await handleRequest(request('/dev/store/999', { token: TOKEN }), devEnv(), DEPS)).status).toBe(404);
+		expect((await handleRequest(request(`/dev/store/${store.id}`, { method: 'GET', token: TOKEN }), devEnv(), DEPS)).status).toBe(405);
 	});
 
 	it('/dev/run roda uma execução do agendador', async () => {

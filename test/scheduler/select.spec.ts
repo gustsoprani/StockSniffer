@@ -20,4 +20,15 @@ describe('pickSources', () => {
 	it('sem candidatas, nada', () => {
 		expect(pickSources([], 3)).toEqual([]);
 	});
+
+	it('pula as lojas ocupadas com a checagem da home', () => {
+		const candidates = [due(1, 10), due(2, 20), due(3, 30)];
+		expect(pickSources(candidates, 3, new Set([10, 30])).map((s) => s.id)).toEqual([2]);
+	});
+
+	it('na rodada de reabertura, pega várias fontes da mesma loja', () => {
+		const reopening = (id: number, storeId: number) => ({ id, storeId, reopening: true });
+		const candidates = [due(1, 10), reopening(2, 20), reopening(3, 20), due(4, 10), reopening(5, 20)];
+		expect(pickSources(candidates, 4).map((s) => s.id)).toEqual([1, 2, 3, 5]);
+	});
 });
