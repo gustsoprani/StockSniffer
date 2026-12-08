@@ -14,12 +14,15 @@ import type { Outcome, SourceState } from '../db/types';
 /** O que decide a próxima checagem: o estado do meu tamanho, ou as falhas seguidas, já contando a atual. */
 export type CheckSummary = { outcome: 'ok'; state: SourceState } | { outcome: Exclude<Outcome, 'ok'>; failCount: number };
 
-/** Intervalo até a próxima checagem, antes da variação aleatória (seção 7.1 do PROJETO.md). */
-export function baseInterval(summary: CheckSummary): number {
+/**
+ * Intervalo até a próxima checagem, antes da variação aleatória (seção 7.1 do
+ * PROJETO.md). `soldOutIntervalMs` vem do módulo da loja, quando ele define um.
+ */
+export function baseInterval(summary: CheckSummary, soldOutIntervalMs = SOLD_OUT_INTERVAL_MS): number {
 	switch (summary.outcome) {
 		case 'ok': {
 			const { available, stock } = summary.state;
-			if (!available) return SOLD_OUT_INTERVAL_MS;
+			if (!available) return soldOutIntervalMs;
 			if (stock !== null && stock <= LOW_STOCK_THRESHOLD) return LOW_STOCK_INTERVAL_MS;
 			return CHECK_INTERVAL_MS;
 		}
@@ -44,8 +47,8 @@ export function withJitter(intervalMs: number, random: () => number): number {
 }
 
 /** Quando a fonte deve ser checada de novo. */
-export function nextCheckAt(summary: CheckSummary, now: number, random: () => number): number {
-	return now + withJitter(baseInterval(summary), random);
+export function nextCheckAt(summary: CheckSummary, now: number, random: () => number, soldOutIntervalMs?: number): number {
+	return now + withJitter(baseInterval(summary, soldOutIntervalMs), random);
 }
 
 /** Próxima checagem da home de uma loja fechada, ou de uma home que não deu para avaliar. */

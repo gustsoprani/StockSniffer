@@ -44,6 +44,8 @@ export interface StoreAdapter {
 	parse(html: string): ProductSnapshot;
 	/** Detecção própria de loja fechada (opcional). */
 	detectClosed?(page: FetchedPage): boolean;
+	/** Intervalo com o meu tamanho esgotado, se for diferente do padrão (SOLD_OUT_INTERVAL_MS). */
+	soldOutIntervalMs?: number;
 }
 
 /** O HTML é de um produto, mas falta ou está estranho algum dado. */

@@ -22,6 +22,13 @@ describe('baseInterval: checagem ok', () => {
 	])('%s', (_, state, expected) => {
 		expect(baseInterval(ok(state))).toBe(expected);
 	});
+
+	it('o módulo da loja pode trocar só o intervalo de esgotado', () => {
+		expect(baseInterval(ok({ available: false, stock: 0 }), 30 * MINUTE)).toBe(30 * MINUTE);
+		expect(baseInterval(ok({ stock: 1 }), 30 * MINUTE)).toBe(10 * MINUTE);
+		expect(baseInterval(ok({ stock: 10 }), 5 * MINUTE)).toBe(30 * MINUTE);
+		expect(baseInterval({ outcome: 'product_removed', failCount: 10 }, 30 * MINUTE)).toBe(2 * HOUR);
+	});
 });
 
 describe('baseInterval: falhas', () => {

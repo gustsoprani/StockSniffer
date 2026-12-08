@@ -45,8 +45,15 @@ export const CHECK_INTERVAL_MS = 30 * MINUTE;
 export const LOW_STOCK_INTERVAL_MS = 10 * MINUTE;
 export const LOW_STOCK_THRESHOLD = 3;
 
-/** Meu tamanho esgotado: esperando reposição. */
+/** Meu tamanho esgotado: esperando reposição. Um módulo de loja pode usar outro valor (`soldOutIntervalMs`). */
 export const SOLD_OUT_INTERVAL_MS = 120 * MINUTE;
+
+/**
+ * Esgotado na Uoou (Loja Uoou). Lá o alerta que importa é quase sempre a
+ * reposição do meu tamanho, e 30 min fazem ela chegar a tempo. Os outros
+ * módulos ficam com o padrão.
+ */
+export const UOOU_SOLD_OUT_INTERVAL_MS = 30 * MINUTE;
 
 /** Espera depois da primeira falha; dobra a cada falha seguida, até FAILURE_BACKOFF_MAX_MS. */
 export const FAILURE_BACKOFF_START_MS = 15 * MINUTE;
