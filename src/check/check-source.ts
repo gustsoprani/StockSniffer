@@ -47,7 +47,7 @@ export async function checkSource(db: D1Database, sourceId: number, now: number,
 
 	if (result.outcome === 'ok') {
 		const state = toSourceState(result.snapshot, source.sizeLabel);
-		const next = nextCheckAt({ outcome: 'ok', state }, now, random);
+		const next = nextCheckAt({ outcome: 'ok', state }, now, random, adapter.soldOutIntervalMs);
 		const report = { sourceId, outcome: 'ok', title: result.snapshot.title, state, nextCheckAt: next } as const;
 		const alerts = notify && (await sendSourceAlerts(db, source, store, state, notify, result.snapshot.imageUrl));
 		if (alerts && alerts.report?.error) {

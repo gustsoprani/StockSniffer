@@ -83,7 +83,7 @@ describe('checkSource: ok', () => {
 		expect(await countSnapshots(source.id)).toBe(3);
 	});
 
-	it('tamanho que não está na página: esgotado, sem estoque conhecido e intervalo de reposição', async () => {
+	it('tamanho que não está na página: esgotado, sem estoque conhecido e o intervalo de esgotado da Uoou', async () => {
 		const { store, product } = await seed(env.DB);
 		const gg = await createSource(
 			env.DB,
@@ -92,7 +92,7 @@ describe('checkSource: ok', () => {
 		);
 		const report = await checkSource(env.DB, gg.id, NOW, deps(fakeFetcher()));
 		expect(report.state).toMatchObject({ available: false, stock: null });
-		expect(report.nextCheckAt).toBe(NOW + 120 * MINUTE);
+		expect(report.nextCheckAt).toBe(NOW + 30 * MINUTE);
 	});
 
 	it('a variação aleatória chega a ±15% do intervalo', async () => {

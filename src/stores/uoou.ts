@@ -14,6 +14,7 @@
  * A página também traz cards de outros produtos com o próprio "De:" e Pix,
  * então esses dois valores só são lidos dentro dos slots do produto.
  */
+import { UOOU_SOLD_OUT_INTERVAL_MS } from '../config';
 import { findJsonLdProduct, ogImageUrl, readBalancedDiv, readBalancedJson } from '../lib/html';
 import { parseBrl } from '../lib/money';
 import { ParseError, type ProductSnapshot, type SizeState, type StoreAdapter } from './types';
@@ -217,4 +218,5 @@ export const uoou: StoreAdapter = {
 	domains: ['loja-uoou.com.br'],
 	isProductPage: (html) => findJsonLdProduct(html) !== null,
 	parse: parseUoou,
+	soldOutIntervalMs: UOOU_SOLD_OUT_INTERVAL_MS,
 };
