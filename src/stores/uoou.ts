@@ -2,10 +2,14 @@
  * Módulo da plataforma Uoou Solutions (ex.: Loja Uoou). Caso A: tudo está
  * no HTML do servidor. Onde fica cada dado (seção 9 do PROJETO.md):
  *
- * - título e preço por variante: `window.productInfo` (preço já em centavos);
+ * - título e preço por variante: `window.productInfo` (preço já em centavos).
+ *   É também o que identifica a página de produto: vem da plataforma, e o
+ *   JSON-LD de produto depende do tema (falta em algumas lojas);
  * - tamanho de cada variante: objeto `options` do seletor `#option-selector`
  *   (tamanho esgotado vem com `variants: []`);
- * - estoque por variante: `#product-variants > div[data-variant-stock]`;
+ * - estoque por variante: `#product-variants > div[data-variant-stock]`.
+ *   Variante sob encomenda (`data-variant-ondemand="1"`) vem com estoque 0,
+ *   mas dá para comprar;
  * - Pix e preço "De": dentro de `div[slot="<variante>"]`. Produto todo
  *   esgotado não tem slots, e aí Pix e "De" ficam sem valor;
  * - foto principal: `<meta property="og:image">`. É opcional: sem ela, o
@@ -13,9 +17,14 @@
  *
  * A página também traz cards de outros produtos com o próprio "De:" e Pix,
  * então esses dois valores só são lidos dentro dos slots do produto.
+ *
+ * Dão ParseError de propósito: loja que só mostra o preço com login
+ * (`.price-no-show`, comum no atacado) e produto com mais de uma cor na mesma
+ * página, porque cada tamanho lista as variantes de todas as cores e o
+ * estoque de uma cor passaria pelo de outra.
  */
 import { UOOU_SOLD_OUT_INTERVAL_MS } from '../config';
-import { findJsonLdProduct, ogImageUrl, readBalancedDiv, readBalancedJson } from '../lib/html';
+import { ogImageUrl, readBalancedDiv, readBalancedJson } from '../lib/html';
 import { parseBrl } from '../lib/money';
 import { ParseError, type ProductSnapshot, type SizeState, type StoreAdapter } from './types';
 
@@ -114,40 +123,58 @@ function readJsonAfter<T>(html: string, marker: RegExp, validate: (raw: unknown)
 	}
 }
 
+const PRODUCT_INFO = /window\.productInfo\s*=\s*\{/;
+
 function readProductInfo(html: string): ProductInfo {
-	return readJsonAfter(html, /window\.productInfo\s*=\s*\{/, toProductInfo, 'productInfo');
+	return readJsonAfter(html, PRODUCT_INFO, toProductInfo, 'productInfo');
 }
 
 function readSizeOptions(html: string): SizeOption[] {
 	const groups = readJsonAfter(html, /el\s*:\s*['"]#option-selector['"][\s\S]{0,2000}?options\s*:\s*\[/, toOptionGroups, 'opções');
+	const colors = groups.find((g) => g.type === 'color') ?? groups.find((g) => g.name === 'Cor');
+	if (colors && colors.options.length > 1) {
+		throw new ParseError('cores', `produto com ${colors.options.length} cores; o módulo ainda não separa o estoque por cor`);
+	}
 	const size = groups.find((g) => g.type === 'size') ?? groups.find((g) => g.name === 'Tamanho');
 	if (!size || size.options.length === 0) throw new ParseError('tamanhos', 'grupo de tamanhos não encontrado');
 	return size.options;
 }
 
+interface VariantStock {
+	stock: number;
+	onDemand: boolean;
+}
+
 /** Estoque de cada variante, lido de #product-variants. */
-function readStocks(html: string): Map<number, number> {
+function readStocks(html: string): Map<number, VariantStock> {
 	const block = /<div\b[^>]*\bid="product-variants"[^>]*>/.exec(html);
 	if (!block) throw new ParseError('estoque', 'bloco #product-variants não encontrado');
-	const stocks = new Map<number, number>();
+	const stocks = new Map<number, VariantStock>();
 	for (const tag of readBalancedDiv(html, block.index).matchAll(/<div\b[^>]*\bdata-variant-id="(\d+)"[^>]*>/g)) {
 		const stock = /\bdata-variant-stock="(\d*)"/.exec(tag[0]);
 		if (!stock) throw new ParseError('estoque', `variante ${tag[1]} sem data-variant-stock`);
-		stocks.set(Number(tag[1]), stock[1] === '' ? 0 : Number(stock[1]));
+		stocks.set(Number(tag[1]), {
+			stock: stock[1] === '' ? 0 : Number(stock[1]),
+			onDemand: /\bdata-variant-ondemand="1"/.test(tag[0]),
+		});
 	}
 	if (stocks.size === 0) throw new ParseError('estoque', '#product-variants vazio');
 	return stocks;
 }
 
-function buildSizes(options: SizeOption[], stocks: Map<number, number>): SizeState[] {
+function buildSizes(options: SizeOption[], stocks: Map<number, VariantStock>): SizeState[] {
 	return options.map((option) => {
 		let stock = 0;
+		let onDemand = false;
 		for (const id of option.variants) {
 			const s = stocks.get(id);
 			if (s === undefined) throw new ParseError('estoque', `variante ${id} do tamanho ${option.value} sem estoque`);
-			stock += s;
+			stock += s.stock;
+			onDemand ||= s.onDemand;
 		}
-		const size: SizeState = { label: option.value.trim(), available: stock > 0, stock };
+		const label = option.value.trim();
+		// Sob encomenda, a quantidade não limita a compra, então fica sem estoque conhecido.
+		const size: SizeState = onDemand ? { label, available: true } : { label, available: stock > 0, stock };
 		if (option.variants.length === 1) size.variantId = String(option.variants[0]);
 		return size;
 	});
@@ -185,6 +212,7 @@ function readSlotPrices(slot: string): { pixPriceCents?: number; listPriceCents?
 }
 
 export function parseUoou(html: string): ProductSnapshot {
+	if (/class="price-no-show"/.test(html)) throw new ParseError('preço', 'a loja só mostra o preço para quem faz login');
 	const info = readProductInfo(html);
 	const sizes = buildSizes(readSizeOptions(html), readStocks(html));
 
@@ -216,7 +244,7 @@ export function parseUoou(html: string): ProductSnapshot {
 export const uoou: StoreAdapter = {
 	id: 'uoou',
 	domains: ['loja-uoou.com.br'],
-	isProductPage: (html) => findJsonLdProduct(html) !== null,
+	isProductPage: (html) => PRODUCT_INFO.test(html),
 	parse: parseUoou,
 	soldOutIntervalMs: UOOU_SOLD_OUT_INTERVAL_MS,
 };
