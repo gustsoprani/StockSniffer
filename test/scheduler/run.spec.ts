@@ -1,0 +1,79 @@
+import { env } from 'cloudflare:workers';
+import { describe, expect, it } from 'vitest';
+import type { CheckDeps } from '../../src/check/check-source';
+import { RESERVATION_MS } from '../../src/config';
+import { createProduct } from '../../src/db/products';
+import { createSource, getSource } from '../../src/db/sources';
+import { createStore } from '../../src/db/stores';
+import { runDueChecks } from '../../src/scheduler/run';
+import { NOW } from '../db/helpers';
+import parcial from '../fixtures/uoou-produto-parcial.html?raw';
+
+const MINUTE = 60 * 1000;
+
+const DEPS: CheckDeps = {
+	fetcher: async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html: parcial }),
+	random: () => 0.5,
+};
+
+/** Quatro lojas; a loja A tem duas fontes vencidas. Vencimentos em minutos antes de NOW. */
+async function seedStores() {
+	const product = await createProduct(env.DB, { name: 'Calça', desiredSize: '42' }, NOW);
+	const add = async (domain: string, slug: string, minutesLate: number) => {
+		const store = await createStore(env.DB, { domain, adapterId: 'uoou', name: domain }, NOW);
+		return { store, source: await addSource(product.id, store.id, `${domain}/${slug}`, minutesLate) };
+	};
+	const addSource = (productId: number, storeId: number, path: string, minutesLate: number) =>
+		createSource(env.DB, { productId, storeId, url: `https://${path}`, sizeLabel: '42', nextCheckAt: NOW - minutesLate * MINUTE }, NOW);
+
+	const a = await add('a.com.br', 'p1', 40);
+	const a2 = await addSource(product.id, a.store.id, 'a.com.br/p2', 30);
+	const b = await add('b.com.br', 'p1', 20);
+	const c = await add('c.com.br', 'p1', 10);
+	const d = await add('d.com.br', 'p1', 5);
+	return { a1: a.source, a2, b: b.source, c: c.source, d: d.source };
+}
+
+describe('runDueChecks', () => {
+	it('checa até 3 fontes vencidas, uma por loja, das mais atrasadas para as menos', async () => {
+		const { a1, a2, b, c, d } = await seedStores();
+		const report = await runDueChecks(env.DB, NOW, DEPS);
+
+		expect(report.errors).toEqual([]);
+		expect(report.checked.map((r) => r.sourceId)).toEqual([a1.id, b.id, c.id]);
+		for (const id of [a1.id, b.id, c.id]) {
+			expect(await getSource(env.DB, id)).toMatchObject({ lastCheckedAt: NOW, lastOutcome: 'ok', nextCheckAt: NOW + 10 * MINUTE });
+		}
+		for (const id of [a2.id, d.id]) {
+			expect(await getSource(env.DB, id)).toMatchObject({ lastCheckedAt: null });
+		}
+	});
+
+	it('a execução seguinte pega as que sobraram', async () => {
+		const { a2, d } = await seedStores();
+		await runDueChecks(env.DB, NOW, DEPS);
+		const report = await runDueChecks(env.DB, NOW + MINUTE, DEPS);
+		expect(report.checked.map((r) => r.sourceId)).toEqual([a2.id, d.id]);
+	});
+
+	it('o erro de uma fonte não impede as outras; ela fica reservada', async () => {
+		const { a1, b, c } = await seedStores();
+		const deps: CheckDeps = {
+			...DEPS,
+			fetcher: async (url) => {
+				if (url === b.url) throw new Error('bug no módulo');
+				return DEPS.fetcher(url);
+			},
+		};
+		const report = await runDueChecks(env.DB, NOW, deps);
+
+		expect(report.checked.map((r) => r.sourceId)).toEqual([a1.id, c.id]);
+		expect(report.errors).toEqual([{ sourceId: b.id, message: 'bug no módulo' }]);
+		expect(await getSource(env.DB, b.id)).toMatchObject({ lastCheckedAt: null, nextCheckAt: NOW + RESERVATION_MS });
+	});
+
+	it('sem fonte vencida, não faz nada', async () => {
+		await seedStores();
+		expect(await runDueChecks(env.DB, NOW - 60 * MINUTE, DEPS)).toEqual({ checked: [], errors: [] });
+	});
+});

@@ -81,17 +81,24 @@ export async function listSourcesByProduct(db: D1Database, productId: number): P
 	return results.map(toSource);
 }
 
-/** Grava uma checagem ok: estado atual da fonte, fail_count zerado e sem erro. */
-export async function saveCheckSuccess(db: D1Database, sourceId: number, state: SourceState, now: number): Promise<void> {
+/** Grava uma checagem ok: estado atual da fonte, fail_count zerado, sem erro e a próxima checagem. */
+export async function saveCheckSuccess(
+	db: D1Database,
+	sourceId: number,
+	check: { state: SourceState; nextCheckAt: number },
+	now: number,
+): Promise<void> {
+	const { state } = check;
 	await db
 		.prepare(
 			`UPDATE sources SET
-			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0,
+			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, next_check_at = ?,
 			   price_cents = ?, pix_price_cents = ?, list_price_cents = ?, available = ?, stock = ?
 			 WHERE id = ?`,
 		)
 		.bind(
 			now,
+			check.nextCheckAt,
 			state.priceCents,
 			state.pixPriceCents,
 			state.listPriceCents,
@@ -102,24 +109,65 @@ export async function saveCheckSuccess(db: D1Database, sourceId: number, state: 
 		.run();
 }
 
-/**
- * Grava uma checagem que não deu ok. O último estado conhecido (preços e
- * estoque) continua o mesmo. `countsAsFailure` falso não mexe no fail_count.
- */
-export async function saveCheckFailure(
-	db: D1Database,
-	sourceId: number,
-	outcome: Exclude<Outcome, 'ok'>,
-	error: LastError,
-	countsAsFailure: boolean,
-	now: number,
-): Promise<void> {
+export interface CheckFailure {
+	outcome: Exclude<Outcome, 'ok'>;
+	error: LastError;
+	/** Falhas seguidas, já contando esta quando ela conta como falha. */
+	failCount: number;
+	nextCheckAt: number;
+}
+
+/** Grava uma checagem que não deu ok. O último estado conhecido (preços e estoque) continua o mesmo. */
+export async function saveCheckFailure(db: D1Database, sourceId: number, failure: CheckFailure, now: number): Promise<void> {
 	await db
 		.prepare(
 			`UPDATE sources SET
-			   last_checked_at = ?, last_outcome = ?, last_error = ?, fail_count = fail_count + ?
+			   last_checked_at = ?, last_outcome = ?, last_error = ?, fail_count = ?, next_check_at = ?
 			 WHERE id = ?`,
 		)
-		.bind(now, outcome, JSON.stringify(error), countsAsFailure ? 1 : 0, sourceId)
+		.bind(now, failure.outcome, JSON.stringify(failure.error), failure.failCount, failure.nextCheckAt, sourceId)
 		.run();
+}
+
+/** Fonte vencida, candidata a uma execução do agendador. */
+export interface DueSource {
+	id: number;
+	storeId: number;
+	nextCheckAt: number;
+}
+
+/** Fontes vencidas, da mais atrasada para a menos: ativas, de produto ativo e de loja aberta. */
+export async function listDueSources(db: D1Database, now: number, limit: number): Promise<DueSource[]> {
+	const { results } = await db
+		.prepare(
+			`SELECT s.id, s.store_id, s.next_check_at
+			 FROM sources s
+			 JOIN products p ON p.id = s.product_id
+			 JOIN stores st ON st.id = s.store_id
+			 WHERE s.active = 1 AND s.next_check_at <= ?1 AND p.active = 1 AND st.status = 'open'
+			 ORDER BY s.next_check_at, s.id
+			 LIMIT ?2`,
+		)
+		.bind(now, limit)
+		.all<{ id: number; store_id: number; next_check_at: number }>();
+	return results.map((row) => ({ id: row.id, storeId: row.store_id, nextCheckAt: row.next_check_at }));
+}
+
+/**
+ * Reserva fontes antes da busca, adiando o next_check_at delas para `until`.
+ * Só reserva quem ainda está vencido em `now`, então duas execuções ao mesmo
+ * tempo não pegam a mesma fonte. Devolve os ids reservados, em qualquer ordem.
+ */
+export async function reserveSources(db: D1Database, ids: readonly number[], now: number, until: number): Promise<number[]> {
+	if (ids.length === 0) return [];
+	const placeholders = ids.map((_, i) => `?${i + 3}`).join(', ');
+	const { results } = await db
+		.prepare(
+			`UPDATE sources SET next_check_at = ?1
+			 WHERE active = 1 AND next_check_at <= ?2 AND id IN (${placeholders})
+			 RETURNING id`,
+		)
+		.bind(until, now, ...ids)
+		.all<{ id: number }>();
+	return results.map((row) => row.id);
 }

@@ -1,20 +1,30 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import type { CheckReport } from '../../src/check/check-source';
+import { type CheckDeps, type CheckReport, checkSource } from '../../src/check/check-source';
 import { type RouterDeps, type RouterEnv, handleRequest } from '../../src/http/router';
+import { type RunReport, runDueChecks } from '../../src/scheduler/run';
 import { NOW, seed } from '../db/helpers';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
 /** Valor de teste, não é segredo de verdade. */
 const TOKEN = 'token-de-teste-'.padEnd(40, 'x');
 
-const DEPS: RouterDeps = {
+const CHECK_DEPS: CheckDeps = {
 	fetcher: async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html: parcial }),
+	random: () => 0.5,
+};
+
+/** O Checker roda aqui mesmo, com o buscador falso, em vez de no Durable Object. */
+const DEPS: RouterDeps = {
+	checker: {
+		checkOne: (sourceId, now) => checkSource(env.DB, sourceId, now, CHECK_DEPS),
+		runDue: (now) => runDueChecks(env.DB, now, CHECK_DEPS),
+	},
 	now: () => NOW,
 };
 
 function devEnv(overrides: Partial<RouterEnv> = {}): RouterEnv {
-	return { DB: env.DB, DEV_ROUTES: '1', DEV_TOKEN: TOKEN, ...overrides };
+	return { DB: env.DB, CHECKER: env.CHECKER, DEV_ROUTES: '1', DEV_TOKEN: TOKEN, ...overrides };
 }
 
 function request(path: string, { method = 'POST', token }: { method?: string; token?: string } = {}): Request {
@@ -31,10 +41,20 @@ describe('rotas /dev/*', () => {
 		expect(report).toMatchObject({ sourceId: source.id, outcome: 'ok', state: { priceCents: 29741 } });
 	});
 
+	it('/dev/run roda uma execução do agendador', async () => {
+		const { source } = await seed(env.DB);
+		const response = await handleRequest(request('/dev/run', { token: TOKEN }), devEnv(), DEPS);
+		expect(response.status).toBe(200);
+		const report = await response.json<RunReport>();
+		expect(report.checked).toMatchObject([{ sourceId: source.id, outcome: 'ok' }]);
+		expect(report.errors).toEqual([]);
+	});
+
 	it.each([['0'], [undefined]])('DEV_ROUTES=%s: 404, mesmo com o token certo', async (devRoutes) => {
 		const { source } = await seed(env.DB);
-		const response = await handleRequest(request(`/dev/check/${source.id}`, { token: TOKEN }), devEnv({ DEV_ROUTES: devRoutes }), DEPS);
-		expect(response.status).toBe(404);
+		const off = devEnv({ DEV_ROUTES: devRoutes });
+		expect((await handleRequest(request(`/dev/check/${source.id}`, { token: TOKEN }), off, DEPS)).status).toBe(404);
+		expect((await handleRequest(request('/dev/run', { token: TOKEN }), off, DEPS)).status).toBe(404);
 	});
 
 	it('sem o header, ou com token errado: 401', async () => {
@@ -43,6 +63,7 @@ describe('rotas /dev/*', () => {
 		expect((await handleRequest(request(path), devEnv(), DEPS)).status).toBe(401);
 		expect((await handleRequest(request(path, { token: `${TOKEN}y` }), devEnv(), DEPS)).status).toBe(401);
 		expect((await handleRequest(request(path, { token: 'errado' }), devEnv(), DEPS)).status).toBe(401);
+		expect((await handleRequest(request('/dev/run'), devEnv(), DEPS)).status).toBe(401);
 	});
 
 	it('sem DEV_TOKEN, ou com token curto demais, ninguém entra', async () => {
@@ -61,9 +82,9 @@ describe('rotas /dev/*', () => {
 		expect((await handleRequest(request('/dev/check/999', { token: TOKEN }), devEnv(), DEPS)).status).toBe(404);
 	});
 
-	it('GET: 405', async () => {
-		const { source } = await seed(env.DB);
-		const response = await handleRequest(request(`/dev/check/${source.id}`, { method: 'GET', token: TOKEN }), devEnv(), DEPS);
+	it.each([['/dev/check/1'], ['/dev/run']])('GET em %s: 405', async (path) => {
+		await seed(env.DB);
+		const response = await handleRequest(request(path, { method: 'GET', token: TOKEN }), devEnv(), DEPS);
 		expect(response.status).toBe(405);
 		expect(response.headers.get('Allow')).toBe('POST');
 	});

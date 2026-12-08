@@ -16,3 +16,42 @@ export const BROWSER_USER_AGENT =
 
 /** Sem nenhuma mudança, a fonte ganha um snapshot quando o último tem esta idade, para o histórico ter um ponto por dia. */
 export const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+const MINUTE = 60 * 1000;
+
+/** Fontes checadas por execução do Cron (uma por minuto), nunca duas da mesma loja. */
+export const SOURCES_PER_RUN = 3;
+
+/** Fontes vencidas lidas por execução, para sobrar candidata quando várias são da mesma loja. */
+export const DUE_CANDIDATES_LIMIT = 50;
+
+/**
+ * Antes da busca, a fonte escolhida é adiada por este tempo. Assim duas
+ * execuções não pegam a mesma fonte, e uma execução que caia no meio devolve a
+ * fonte à fila depois desse prazo.
+ */
+export const RESERVATION_MS = 5 * MINUTE;
+
+// Intervalos até a próxima checagem (seção 7.1 do PROJETO.md).
+
+export const CHECK_INTERVAL_MS = 30 * MINUTE;
+
+/** Meu tamanho com estoque até LOW_STOCK_THRESHOLD: olhar mais vezes. */
+export const LOW_STOCK_INTERVAL_MS = 10 * MINUTE;
+export const LOW_STOCK_THRESHOLD = 3;
+
+/** Meu tamanho esgotado: esperando reposição. */
+export const SOLD_OUT_INTERVAL_MS = 120 * MINUTE;
+
+/** Espera depois da primeira falha; dobra a cada falha seguida, até FAILURE_BACKOFF_MAX_MS. */
+export const FAILURE_BACKOFF_START_MS = 15 * MINUTE;
+export const FAILURE_BACKOFF_MAX_MS = 6 * 60 * MINUTE;
+
+/** Teto da espera de produto removido: algumas lojas tiram a página do ar ao esgotar e publicam de novo na reposição. */
+export const REMOVED_BACKOFF_MAX_MS = 120 * MINUTE;
+
+/** Loja fechada ou com suspeita de fechada: intervalo até olhar de novo. */
+export const CLOSED_STORE_INTERVAL_MS = 15 * MINUTE;
+
+/** Variação aleatória de todos os intervalos (0,15 = ±15%), para as checagens não andarem em bloco. */
+export const INTERVAL_JITTER = 0.15;

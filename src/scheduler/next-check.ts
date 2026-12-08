@@ -1,0 +1,49 @@
+import {
+	CHECK_INTERVAL_MS,
+	CLOSED_STORE_INTERVAL_MS,
+	FAILURE_BACKOFF_MAX_MS,
+	FAILURE_BACKOFF_START_MS,
+	INTERVAL_JITTER,
+	LOW_STOCK_INTERVAL_MS,
+	LOW_STOCK_THRESHOLD,
+	REMOVED_BACKOFF_MAX_MS,
+	SOLD_OUT_INTERVAL_MS,
+} from '../config';
+import type { Outcome, SourceState } from '../db/types';
+
+/** O que decide a próxima checagem: o estado do meu tamanho, ou as falhas seguidas, já contando a atual. */
+export type CheckSummary = { outcome: 'ok'; state: SourceState } | { outcome: Exclude<Outcome, 'ok'>; failCount: number };
+
+/** Intervalo até a próxima checagem, antes da variação aleatória (seção 7.1 do PROJETO.md). */
+export function baseInterval(summary: CheckSummary): number {
+	switch (summary.outcome) {
+		case 'ok': {
+			const { available, stock } = summary.state;
+			if (!available) return SOLD_OUT_INTERVAL_MS;
+			if (stock !== null && stock <= LOW_STOCK_THRESHOLD) return LOW_STOCK_INTERVAL_MS;
+			return CHECK_INTERVAL_MS;
+		}
+		// Não é falha da fonte: quem decide é o estado da loja.
+		case 'store_closed':
+			return CLOSED_STORE_INTERVAL_MS;
+		case 'product_removed':
+			return backoff(summary.failCount, REMOVED_BACKOFF_MAX_MS);
+		default:
+			return backoff(summary.failCount, FAILURE_BACKOFF_MAX_MS);
+	}
+}
+
+function backoff(failCount: number, maxMs: number): number {
+	const doublings = Math.max(failCount, 1) - 1;
+	return Math.min(FAILURE_BACKOFF_START_MS * 2 ** doublings, maxMs);
+}
+
+/** Aplica a variação de ±INTERVAL_JITTER. `random` devolve um número em [0, 1), como o Math.random. */
+export function withJitter(intervalMs: number, random: () => number): number {
+	return Math.round(intervalMs * (1 + INTERVAL_JITTER * (2 * random() - 1)));
+}
+
+/** Quando a fonte deve ser checada de novo. */
+export function nextCheckAt(summary: CheckSummary, now: number, random: () => number): number {
+	return now + withJitter(baseInterval(summary), random);
+}

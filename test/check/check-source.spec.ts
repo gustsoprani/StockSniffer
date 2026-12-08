@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { checkSource } from '../../src/check/check-source';
+import { type CheckDeps, checkSource } from '../../src/check/check-source';
 import { getLatestSnapshot } from '../../src/db/snapshots';
 import { createSource, getSource } from '../../src/db/sources';
 import { getStore } from '../../src/db/stores';
@@ -10,7 +10,8 @@ import { NOW, seed } from '../db/helpers';
 import categoria from '../fixtures/uoou-categoria.html?raw';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
-const HOUR = 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
 
 /** Buscador falso: devolve a página de produto da fixture, com o que for trocado. */
 function fakeFetcher(overrides: Partial<FetchedPage> = {}): PageFetcher {
@@ -23,25 +24,33 @@ function failingFetcher(error: Error): PageFetcher {
 	};
 }
 
+/** Sorteio no meio do intervalo: sem variação, a próxima checagem cai no intervalo exato. */
+function deps(fetcher: PageFetcher): CheckDeps {
+	return { fetcher, random: () => 0.5 };
+}
+
 async function countSnapshots(sourceId: number): Promise<number> {
 	const row = await env.DB.prepare('SELECT COUNT(*) AS n FROM snapshots WHERE source_id = ?').bind(sourceId).first<{ n: number }>();
 	return row?.n ?? 0;
 }
 
 describe('checkSource: ok', () => {
-	it('grava o estado da fonte e o primeiro snapshot', async () => {
+	it('grava o estado da fonte, o primeiro snapshot e a próxima checagem', async () => {
 		const { source } = await seed(env.DB);
-		const report = await checkSource(env.DB, source.id, NOW, fakeFetcher());
+		const report = await checkSource(env.DB, source.id, NOW, deps(fakeFetcher()));
 
+		// Meu tamanho (42) com 2 unidades: intervalo curto de estoque baixo.
 		expect(report).toEqual({
 			sourceId: source.id,
 			outcome: 'ok',
 			title: 'CALÇA DE TESTE ESCURA',
 			state: { priceCents: 29741, pixPriceCents: 28254, listPriceCents: 34990, available: true, stock: 2 },
 			snapshotRecorded: true,
+			nextCheckAt: NOW + 10 * MINUTE,
 		});
 		expect(await getSource(env.DB, source.id)).toMatchObject({
 			lastCheckedAt: NOW,
+			nextCheckAt: NOW + 10 * MINUTE,
 			lastOutcome: 'ok',
 			lastError: null,
 			failCount: 0,
@@ -58,14 +67,14 @@ describe('checkSource: ok', () => {
 
 	it('não grava outro snapshot sem mudança; grava quando o preço muda e depois de 24 h', async () => {
 		const { source } = await seed(env.DB);
-		await checkSource(env.DB, source.id, NOW, fakeFetcher());
+		await checkSource(env.DB, source.id, NOW, deps(fakeFetcher()));
 
-		const igual = await checkSource(env.DB, source.id, NOW + HOUR, fakeFetcher());
+		const igual = await checkSource(env.DB, source.id, NOW + HOUR, deps(fakeFetcher()));
 		expect(igual.snapshotRecorded).toBe(false);
 		expect(await countSnapshots(source.id)).toBe(1);
 		expect((await getSource(env.DB, source.id))?.lastCheckedAt).toBe(NOW + HOUR);
 
-		const maisBarato = fakeFetcher({ html: parcial.replaceAll('"price":29741', '"price":27990') });
+		const maisBarato = deps(fakeFetcher({ html: parcial.replaceAll('"price":29741', '"price":27990') }));
 		expect((await checkSource(env.DB, source.id, NOW + 2 * HOUR, maisBarato)).snapshotRecorded).toBe(true);
 		expect(await countSnapshots(source.id)).toBe(2);
 
@@ -73,38 +82,54 @@ describe('checkSource: ok', () => {
 		expect(await countSnapshots(source.id)).toBe(3);
 	});
 
-	it('tamanho que não está na página: esgotado, sem estoque conhecido', async () => {
+	it('tamanho que não está na página: esgotado, sem estoque conhecido e intervalo de reposição', async () => {
 		const { store, product } = await seed(env.DB);
 		const gg = await createSource(
 			env.DB,
 			{ productId: product.id, storeId: store.id, url: 'https://www.loja-exemplo.com.br/produto/outra', sizeLabel: 'GG' },
 			NOW,
 		);
-		const report = await checkSource(env.DB, gg.id, NOW, fakeFetcher());
+		const report = await checkSource(env.DB, gg.id, NOW, deps(fakeFetcher()));
 		expect(report.state).toMatchObject({ available: false, stock: null });
+		expect(report.nextCheckAt).toBe(NOW + 120 * MINUTE);
+	});
+
+	it('a variação aleatória chega a ±15% do intervalo', async () => {
+		const { source } = await seed(env.DB);
+		const cedo = await checkSource(env.DB, source.id, NOW, { fetcher: fakeFetcher(), random: () => 0 });
+		expect(cedo.nextCheckAt).toBe(NOW + 8.5 * MINUTE);
+		const tarde = await checkSource(env.DB, source.id, NOW, { fetcher: fakeFetcher(), random: () => 0.999999 });
+		expect(tarde.nextCheckAt).toBe(NOW + 11.5 * MINUTE);
 	});
 });
 
 describe('checkSource: falhas', () => {
-	it('soma no fail_count, grava o erro e mantém o último estado conhecido', async () => {
+	it('soma no fail_count, grava o erro, espera cada vez mais e mantém o último estado conhecido', async () => {
 		const { source } = await seed(env.DB);
-		await checkSource(env.DB, source.id, NOW, fakeFetcher());
+		await checkSource(env.DB, source.id, NOW, deps(fakeFetcher()));
 
-		const quebrado = fakeFetcher({ html: parcial.replace('id="product-variants"', 'id="outro"') });
-		const report = await checkSource(env.DB, source.id, NOW + HOUR, quebrado);
-		expect(report.outcome).toBe('module_broken');
-		expect(report.snapshotRecorded).toBe(false);
-		await checkSource(env.DB, source.id, NOW + 2 * HOUR, quebrado);
+		const quebrado = deps(fakeFetcher({ html: parcial.replace('id="product-variants"', 'id="outro"') }));
+		const primeira = await checkSource(env.DB, source.id, NOW + HOUR, quebrado);
+		expect(primeira).toMatchObject({ outcome: 'module_broken', snapshotRecorded: false, nextCheckAt: NOW + HOUR + 15 * MINUTE });
+		const segunda = await checkSource(env.DB, source.id, NOW + 2 * HOUR, quebrado);
+		expect(segunda.nextCheckAt).toBe(NOW + 2 * HOUR + 30 * MINUTE);
 
 		const saved = await getSource(env.DB, source.id);
-		expect(saved).toMatchObject({ failCount: 2, lastOutcome: 'module_broken', lastCheckedAt: NOW + 2 * HOUR, priceCents: 29741, stock: 2 });
+		expect(saved).toMatchObject({
+			failCount: 2,
+			lastOutcome: 'module_broken',
+			lastCheckedAt: NOW + 2 * HOUR,
+			nextCheckAt: NOW + 2 * HOUR + 30 * MINUTE,
+			priceCents: 29741,
+			stock: 2,
+		});
 		expect(saved?.lastError?.message).toMatch(/^estoque:/);
 		expect(await countSnapshots(source.id)).toBe(1);
 	});
 
 	it('página desconhecida grava status, URL final e título', async () => {
 		const { source } = await seed(env.DB);
-		await checkSource(env.DB, source.id, NOW, fakeFetcher({ html: categoria }));
+		await checkSource(env.DB, source.id, NOW, deps(fakeFetcher({ html: categoria })));
 		expect((await getSource(env.DB, source.id))?.lastError).toEqual({
 			message: 'página sem marcadores de produto',
 			status: 200,
@@ -115,39 +140,54 @@ describe('checkSource: falhas', () => {
 
 	it('erro de busca vira network_error', async () => {
 		const { source } = await seed(env.DB);
-		const report = await checkSource(env.DB, source.id, NOW, failingFetcher(new FetchError('timeout', 'sem resposta em 15000 ms')));
+		const timeout = deps(failingFetcher(new FetchError('timeout', 'sem resposta em 15000 ms')));
+		const report = await checkSource(env.DB, source.id, NOW, timeout);
 		expect(report).toMatchObject({ outcome: 'network_error', error: { message: 'sem resposta em 15000 ms' } });
 		expect((await getSource(env.DB, source.id))?.failCount).toBe(1);
 	});
 
+	it('produto removido espera no máximo 2 h', async () => {
+		const { source } = await seed(env.DB);
+		await env.DB.prepare('UPDATE sources SET fail_count = 5 WHERE id = ?').bind(source.id).run();
+		const report = await checkSource(env.DB, source.id, NOW, deps(fakeFetcher({ status: 404 })));
+		expect(report).toMatchObject({ outcome: 'product_removed', nextCheckAt: NOW + 120 * MINUTE });
+	});
+
 	it('erro que não é de busca é bug: sobe sem gravar nada', async () => {
 		const { source } = await seed(env.DB);
-		await expect(checkSource(env.DB, source.id, NOW, failingFetcher(new Error('bug')))).rejects.toThrow('bug');
-		expect((await getSource(env.DB, source.id))?.lastCheckedAt).toBeNull();
+		await expect(checkSource(env.DB, source.id, NOW, deps(failingFetcher(new Error('bug'))))).rejects.toThrow('bug');
+		expect(await getSource(env.DB, source.id)).toMatchObject({ lastCheckedAt: null, nextCheckAt: NOW });
 	});
 
 	it('ok depois de falhas zera o fail_count e limpa o erro', async () => {
 		const { source } = await seed(env.DB);
-		await checkSource(env.DB, source.id, NOW, fakeFetcher({ status: 503 }));
-		await checkSource(env.DB, source.id, NOW + HOUR, fakeFetcher());
+		await checkSource(env.DB, source.id, NOW, deps(fakeFetcher({ status: 503 })));
+		await checkSource(env.DB, source.id, NOW + HOUR, deps(fakeFetcher()));
 		expect(await getSource(env.DB, source.id)).toMatchObject({ failCount: 0, lastError: null, lastOutcome: 'ok' });
 	});
 
 	it('fonte inexistente é erro', async () => {
-		await expect(checkSource(env.DB, 999, NOW, fakeFetcher())).rejects.toThrow('fonte 999 não existe');
+		await expect(checkSource(env.DB, 999, NOW, deps(fakeFetcher()))).rejects.toThrow('fonte 999 não existe');
 	});
 });
 
 describe('checkSource: suspeita de loja fechada', () => {
-	const fechada = fakeFetcher({ finalUrl: 'https://www.loja-exemplo.com.br/senha', html: '<title>Acesso restrito</title>' });
+	const fechada = deps(fakeFetcher({ finalUrl: 'https://www.loja-exemplo.com.br/senha', html: '<title>Acesso restrito</title>' }));
 
-	it('não conta como falha e marca a conferência da loja para agora', async () => {
+	it('não conta como falha, olha a fonte de novo em 15 min e marca a conferência da loja para agora', async () => {
 		const { source, store } = await seed(env.DB);
 		const report = await checkSource(env.DB, source.id, NOW, fechada);
 
-		expect(report.outcome).toBe('store_closed');
+		expect(report).toMatchObject({ outcome: 'store_closed', nextCheckAt: NOW + 15 * MINUTE });
 		expect(await getSource(env.DB, source.id)).toMatchObject({ failCount: 0, lastOutcome: 'store_closed', lastCheckedAt: NOW });
 		expect((await getStore(env.DB, store.id))?.nextCheckAt).toBe(NOW);
+	});
+
+	it('mantém as falhas anteriores sem somar', async () => {
+		const { source } = await seed(env.DB);
+		await checkSource(env.DB, source.id, NOW, deps(fakeFetcher({ status: 503 })));
+		await checkSource(env.DB, source.id, NOW + HOUR, fechada);
+		expect((await getSource(env.DB, source.id))?.failCount).toBe(1);
 	});
 
 	it('não adia uma conferência já marcada para antes', async () => {

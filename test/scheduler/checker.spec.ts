@@ -1,0 +1,51 @@
+import { createScheduledController } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
+import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createProduct } from '../../src/db/products';
+import { createSource, getSource } from '../../src/db/sources';
+import { createStore } from '../../src/db/stores';
+import type { Source } from '../../src/db/types';
+import worker from '../../src/index';
+import { getChecker } from '../../src/scheduler/checker';
+import { NOW } from '../db/helpers';
+import parcial from '../fixtures/uoou-produto-parcial.html?raw';
+
+// Domínio reservado (RFC 2606): se o fetch falso falhar, a busca não chega a loja nenhuma.
+const URL_PRODUTO = 'https://loja.example/produto/calca';
+
+let source: Source;
+let fetchSpy: MockInstance<typeof fetch>;
+
+beforeEach(async () => {
+	// O Durable Object roda no mesmo isolate dos testes, então ele também usa este fetch.
+	fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(parcial, { status: 200 }));
+	const store = await createStore(env.DB, { domain: 'loja.example', adapterId: 'uoou', name: 'Loja' }, NOW);
+	const product = await createProduct(env.DB, { name: 'Calça', desiredSize: '42' }, NOW);
+	source = await createSource(env.DB, { productId: product.id, storeId: store.id, url: URL_PRODUTO, sizeLabel: '42' }, NOW);
+});
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+describe('Checker (Durable Object)', () => {
+	it('checkOne checa a fonte e devolve o resultado', async () => {
+		const report = await getChecker(env).checkOne(source.id, NOW);
+		expect(report).toMatchObject({ sourceId: source.id, outcome: 'ok', state: { priceCents: 29741 } });
+		expect(fetchSpy).toHaveBeenCalledOnce();
+	});
+
+	it('runDue sem fonte vencida não checa nada', async () => {
+		expect(await getChecker(env).runDue(NOW - 1)).toEqual({ checked: [], errors: [] });
+		expect(fetchSpy).not.toHaveBeenCalled();
+	});
+});
+
+describe('scheduled', () => {
+	it('o Cron roda uma execução do agendador no Checker', async () => {
+		await worker.scheduled(createScheduledController({ scheduledTime: Date.now(), cron: '* * * * *' }), env);
+
+		expect(fetchSpy).toHaveBeenCalledOnce();
+		expect(await getSource(env.DB, source.id)).toMatchObject({ lastOutcome: 'ok', priceCents: 29741 });
+	});
+});

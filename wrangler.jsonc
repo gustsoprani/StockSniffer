@@ -25,5 +25,25 @@
 			"database_id": "99aca142-190a-40a7-bf08-8acb0578bace",
 			"migrations_dir": "migrations"
 		}
-	]
+	],
+	// As checagens rodam num Durable Object: no plano grátis, o Worker tem 10 ms de CPU por
+	// execução, e o Durable Object tem 30 s. O Worker só repassa a chamada.
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "CHECKER",
+				"class_name": "Checker"
+			}
+		]
+	},
+	// O plano grátis só aceita Durable Objects com armazenamento SQLite.
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["Checker"]
+		}
+	],
+	"triggers": {
+		"crons": ["* * * * *"]
+	}
 }
