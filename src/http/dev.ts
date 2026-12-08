@@ -3,7 +3,9 @@
  * por padrão; ligar só em teste, com DEV_ROUTES=1 e um DEV_TOKEN.
  */
 import type { CheckReport } from '../check/check-source';
+import type { StoreCheckReport } from '../check/check-store';
 import { getSource } from '../db/sources';
+import { getStore } from '../db/stores';
 import type { Checker } from '../scheduler/checker';
 import type { RunReport } from '../scheduler/run';
 
@@ -18,6 +20,7 @@ export interface DevEnv {
 /** O que as rotas usam do Checker. Os testes trocam por uma versão que roda no próprio teste. */
 export interface CheckerApi {
 	checkOne(sourceId: number, now: number): Promise<CheckReport>;
+	checkStoreOne(storeId: number, now: number): Promise<StoreCheckReport>;
 	runDue(now: number): Promise<RunReport>;
 }
 
@@ -30,8 +33,9 @@ export interface DevDeps {
 const MIN_TOKEN_LENGTH = 32;
 
 /**
- * POST /dev/check/:id checa a fonte na hora; POST /dev/run roda uma execução
- * do agendador, como o Cron. As duas devolvem o resultado em JSON.
+ * POST /dev/check/:id checa a fonte na hora; POST /dev/store/:id checa a home
+ * da loja e aplica o resultado; POST /dev/run roda uma execução do agendador,
+ * como o Cron. Todas devolvem o resultado em JSON.
  * Com DEV_ROUTES diferente de "1", toda rota /dev/* responde 404; sem o header
  * `Authorization: Bearer <DEV_TOKEN>`, 401.
  */
@@ -46,13 +50,17 @@ export async function handleDev(request: Request, env: DevEnv, pathname: string,
 		return Response.json(await deps.checker.runDue(deps.now()));
 	}
 
-	const match = /^\/dev\/check\/(\d+)$/.exec(pathname);
+	const match = /^\/dev\/(check|store)\/(\d+)$/.exec(pathname);
 	if (!match) return notFound();
 	if (request.method !== 'POST') return methodNotAllowed();
 
-	const sourceId = Number(match[1]);
-	if (!(await getSource(env.DB, sourceId))) return notFound();
-	return Response.json(await deps.checker.checkOne(sourceId, deps.now()));
+	const id = Number(match[2]);
+	if (match[1] === 'store') {
+		if (!(await getStore(env.DB, id))) return notFound();
+		return Response.json(await deps.checker.checkStoreOne(id, deps.now()));
+	}
+	if (!(await getSource(env.DB, id))) return notFound();
+	return Response.json(await deps.checker.checkOne(id, deps.now()));
 }
 
 /**

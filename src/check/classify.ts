@@ -7,9 +7,17 @@ import { type FetchedPage, ParseError, type ProductSnapshot, type StoreAdapter }
 /** O que a busca devolveu: a página, ou o erro que impediu de chegar nela. */
 export type FetchResult = { page: FetchedPage } | { error: FetchError };
 
-export type Classification = { outcome: 'ok'; snapshot: ProductSnapshot } | { outcome: Exclude<Outcome, 'ok'>; error: LastError };
+export interface ClassifiedFailure {
+	outcome: Exclude<Outcome, 'ok'>;
+	error: LastError;
+	/** `store_closed` dado pelo `detectClosed` do módulo: dispensa a confirmação pela home. */
+	storeClosedConfirmed?: boolean;
+}
 
-const BLOCKED_STATUSES = new Set([401, 403, 429]);
+export type Classification = { outcome: 'ok'; snapshot: ProductSnapshot } | ClassifiedFailure;
+
+/** Sem redirecionamento, estes status são bloqueio de robô, não loja fechada. */
+export const BLOCKED_STATUSES: ReadonlySet<number> = new Set([401, 403, 429]);
 
 /**
  * Decide o resultado de uma checagem. As regras valem na ordem em que
@@ -19,13 +27,15 @@ export function classify(result: FetchResult, productUrl: string, adapter: Store
 	if ('error' in result) return { outcome: 'network_error', error: { message: result.error.message } };
 
 	const { page } = result;
-	const fail = (outcome: Exclude<Outcome, 'ok'>, message: string): Classification => ({
+	const fail = (outcome: Exclude<Outcome, 'ok'>, message: string): ClassifiedFailure => ({
 		outcome,
 		error: { message, status: page.status, finalUrl: page.finalUrl, title: pageTitle(page.html) ?? undefined },
 	});
 
 	// Antes do status: página de manutenção ou de drop pode vir com 503 ou 403.
-	if (adapter.detectClosed?.(page)) return fail('store_closed', 'o módulo da loja detectou a loja fechada');
+	if (adapter.detectClosed?.(page)) {
+		return { ...fail('store_closed', 'o módulo da loja detectou a loja fechada'), storeClosedConfirmed: true };
+	}
 	// Antes do 5xx: o desafio da Cloudflare costuma vir com 403 ou 503.
 	if (isBotChallenge(page)) return fail('blocked', 'página anti-robô');
 	if (page.status >= 500) return fail('network_error', `HTTP ${page.status}`);
@@ -51,7 +61,7 @@ export function classify(result: FetchResult, productUrl: string, adapter: Store
 }
 
 /** Desafio anti-robô da Cloudflare: header `cf-mitigated` ou marcadores da página "Just a moment...". */
-function isBotChallenge(page: FetchedPage): boolean {
+export function isBotChallenge(page: FetchedPage): boolean {
 	if (page.headers.get('cf-mitigated') === 'challenge') return true;
 	return (
 		page.html.includes('window._cf_chl_opt') ||

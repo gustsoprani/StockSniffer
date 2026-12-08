@@ -6,6 +6,7 @@ import { createSource, getSource } from '../../src/db/sources';
 import { getStore } from '../../src/db/stores';
 import { FetchError, type PageFetcher } from '../../src/fetcher';
 import type { FetchedPage } from '../../src/stores/types';
+import { uoou } from '../../src/stores/uoou';
 import { NOW, seed } from '../db/helpers';
 import categoria from '../fixtures/uoou-categoria.html?raw';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
@@ -202,5 +203,25 @@ describe('checkSource: suspeita de loja fechada', () => {
 		await env.DB.prepare("UPDATE stores SET status = 'closed' WHERE id = ?").bind(store.id).run();
 		await checkSource(env.DB, source.id, NOW, fechada);
 		expect((await getStore(env.DB, store.id))?.nextCheckAt).toBeNull();
+	});
+});
+
+describe('checkSource: loja fechada reconhecida pelo módulo', () => {
+	it('fecha a loja direto, sem esperar a home', async () => {
+		const { source, store } = await seed(env.DB);
+		const bloqueio = 'https://www.loja-exemplo.com.br/fechado';
+		uoou.detectClosed = (page) => page.html.includes('drop fechado');
+		try {
+			const report = await checkSource(env.DB, source.id, NOW, deps(fakeFetcher({ finalUrl: bloqueio, html: '<p>drop fechado</p>' })));
+			expect(report).toMatchObject({ outcome: 'store_closed', storeClosed: true, nextCheckAt: NOW + 15 * MINUTE });
+		} finally {
+			delete uoou.detectClosed;
+		}
+		expect(await getStore(env.DB, store.id)).toMatchObject({
+			status: 'closed',
+			statusSince: NOW,
+			closedUrl: bloqueio,
+			nextCheckAt: NOW + 15 * MINUTE,
+		});
 	});
 });

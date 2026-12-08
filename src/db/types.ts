@@ -62,6 +62,13 @@ export interface Store {
 	createdAt: number;
 }
 
+/** Como a home estava na última vez que pareceu aberta (colunas home_* de stores). */
+export interface HomeReference {
+	finalUrl: string;
+	title: string | null;
+	linkCount: number;
+}
+
 /** Detalhes gravados em sources.last_error (JSON). */
 export interface LastError {
 	message: string;

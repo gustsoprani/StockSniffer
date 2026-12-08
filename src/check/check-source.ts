@@ -1,12 +1,14 @@
 import { insertSnapshot, getLatestSnapshot } from '../db/snapshots';
 import { getSource, saveCheckFailure, saveCheckSuccess } from '../db/sources';
-import { getStore, requestClosureCheck } from '../db/stores';
+import { closeStore, getStore, requestClosureCheck } from '../db/stores';
 import type { LastError, Outcome, SourceState } from '../db/types';
-import { FetchError, type PageFetcher, fetchPage } from '../fetcher';
-import { nextCheckAt } from '../scheduler/next-check';
+import { nextCheckAt, nextStoreCheckAt } from '../scheduler/next-check';
 import { getAdapter } from '../stores/registry';
-import { type FetchResult, classify } from './classify';
+import { classify } from './classify';
+import { type CheckDeps, fetchResult, resolveDeps } from './deps';
 import { shouldRecordSnapshot, toSourceState } from './source-state';
+
+export type { CheckDeps };
 
 export interface CheckReport {
 	sourceId: number;
@@ -18,22 +20,18 @@ export interface CheckReport {
 	error?: LastError;
 	snapshotRecorded: boolean;
 	nextCheckAt: number;
+	/** Esta checagem fechou a loja (o `detectClosed` do módulo reconheceu a página de bloqueio). */
+	storeClosed?: boolean;
 }
-
-export interface CheckDeps {
-	fetcher: PageFetcher;
-	/** Número em [0, 1), como o Math.random; sorteia a variação do intervalo até a próxima checagem. */
-	random: () => number;
-}
-
-const DEFAULT_DEPS: CheckDeps = { fetcher: fetchPage, random: Math.random };
 
 /**
  * Checa uma fonte: busca a página, classifica e grava o resultado e a próxima
- * checagem na fonte, no histórico e, na suspeita de loja fechada, na loja.
+ * checagem na fonte e no histórico. Com `store_closed`, mexe também na loja:
+ * fecha direto quando o módulo reconheceu a página de bloqueio; senão, marca a
+ * confirmação pela home.
  */
 export async function checkSource(db: D1Database, sourceId: number, now: number, deps: Partial<CheckDeps> = {}): Promise<CheckReport> {
-	const { fetcher, random } = { ...DEFAULT_DEPS, ...deps };
+	const { fetcher, random } = resolveDeps(deps);
 	const source = await getSource(db, sourceId);
 	if (!source) throw new Error(`fonte ${sourceId} não existe`);
 	const store = await getStore(db, source.storeId);
@@ -56,16 +54,13 @@ export async function checkSource(db: D1Database, sourceId: number, now: number,
 	const failCount = storeClosed ? source.failCount : source.failCount + 1;
 	const next = nextCheckAt({ outcome: result.outcome, failCount }, now, random);
 	await saveCheckFailure(db, sourceId, { outcome: result.outcome, error: result.error, failCount, nextCheckAt: next }, now);
-	if (storeClosed) await requestClosureCheck(db, store.id, now);
-	return { sourceId, outcome: result.outcome, error: result.error, snapshotRecorded: false, nextCheckAt: next };
-}
+	const report: CheckReport = { sourceId, outcome: result.outcome, error: result.error, snapshotRecorded: false, nextCheckAt: next };
+	if (!storeClosed) return report;
 
-/** Erro de busca vira resultado; qualquer outro erro é bug e sobe. */
-async function fetchResult(fetcher: PageFetcher, url: string): Promise<FetchResult> {
-	try {
-		return { page: await fetcher(url) };
-	} catch (e) {
-		if (e instanceof FetchError) return { error: e };
-		throw e;
+	if (!result.storeClosedConfirmed) {
+		await requestClosureCheck(db, store.id, now);
+		return report;
 	}
+	const closure = { closedUrl: result.error.finalUrl ?? source.url, nextCheckAt: nextStoreCheckAt(now, random) };
+	return { ...report, storeClosed: await closeStore(db, store.id, closure, now) };
 }

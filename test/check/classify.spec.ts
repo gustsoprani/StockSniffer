@@ -87,8 +87,14 @@ describe('classify: store_closed', () => {
 	it('detectClosed do módulo vale antes do status', () => {
 		const adapter: StoreAdapter = { ...uoou, detectClosed: (p) => p.html.includes('drop fechado') };
 		const c = run(page({ status: 503, html: '<p>drop fechado</p>' }), adapter);
-		expect(c.outcome).toBe('store_closed');
+		expect(c).toMatchObject({ outcome: 'store_closed', storeClosedConfirmed: true });
 		expect(run(page(), adapter).outcome).toBe('ok');
+	});
+
+	it('a suspeita pela heurística não vem confirmada', () => {
+		const c = run(page({ finalUrl: SENHA, html: '<title>Senha</title>' }));
+		expect(c.outcome).toBe('store_closed');
+		expect(c).not.toHaveProperty('storeClosedConfirmed');
 	});
 });
 

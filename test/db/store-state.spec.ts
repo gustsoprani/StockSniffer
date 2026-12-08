@@ -1,0 +1,75 @@
+import { env } from 'cloudflare:workers';
+import { describe, expect, it } from 'vitest';
+import { getSource, listClosedSuspects, markSuspectsUnknown } from '../../src/db/sources';
+import { closeStore, createStore, getStore, listDueStores, reopenStore, reserveStores } from '../../src/db/stores';
+import { NOW, seed } from './helpers';
+
+const MINUTE = 60 * 1000;
+const HOME = { finalUrl: 'https://loja-exemplo.com.br/', title: 'Loja Exemplo', linkCount: 40 };
+
+async function storeDueAt(domain: string, nextCheckAt: number | null) {
+	const store = await createStore(env.DB, { domain, adapterId: 'uoou', name: domain }, NOW);
+	await env.DB.prepare('UPDATE stores SET next_check_at = ? WHERE id = ?').bind(nextCheckAt, store.id).run();
+	return store.id;
+}
+
+describe('listDueStores e reserveStores', () => {
+	it('lista as lojas com a home vencida, da mais atrasada para a menos, até o limite', async () => {
+		const recente = await storeDueAt('a.com.br', NOW);
+		const atrasada = await storeDueAt('b.com.br', NOW - 10 * MINUTE);
+		const meio = await storeDueAt('c.com.br', NOW - 5 * MINUTE);
+		await storeDueAt('futura.com.br', NOW + MINUTE);
+		await storeDueAt('sem-checagem.com.br', null);
+
+		expect(await listDueStores(env.DB, NOW, 10)).toEqual([atrasada, meio, recente]);
+		expect(await listDueStores(env.DB, NOW, 1)).toEqual([atrasada]);
+	});
+
+	it('a reserva adia a home e uma segunda execução não pega a mesma loja', async () => {
+		const id = await storeDueAt('a.com.br', NOW);
+		const until = NOW + 5 * MINUTE;
+		expect(await reserveStores(env.DB, [id], NOW, until)).toEqual([id]);
+		expect((await getStore(env.DB, id))?.nextCheckAt).toBe(until);
+		expect(await reserveStores(env.DB, [id], NOW, until)).toEqual([]);
+		expect(await reserveStores(env.DB, [], NOW, until)).toEqual([]);
+	});
+});
+
+describe('closeStore e reopenStore', () => {
+	it('não fecha a loja já fechada nem reabre a já aberta', async () => {
+		const { store, source } = await seed(env.DB);
+		expect(await reopenStore(env.DB, store.id, HOME, NOW)).toBe(false);
+
+		const closure = { closedUrl: 'https://loja-exemplo.com.br/senha', nextCheckAt: NOW + 15 * MINUTE };
+		expect(await closeStore(env.DB, store.id, closure, NOW)).toBe(true);
+		expect(await closeStore(env.DB, store.id, { ...closure, nextCheckAt: NOW + 30 * MINUTE }, NOW + MINUTE)).toBe(false);
+		expect(await getStore(env.DB, store.id)).toMatchObject({ statusSince: NOW, nextCheckAt: NOW + 15 * MINUTE });
+
+		// Reabertura que não aconteceu não mexe nas fontes.
+		await env.DB.prepare('UPDATE sources SET next_check_at = ? WHERE id = ?')
+			.bind(NOW + 60 * MINUTE, source.id)
+			.run();
+		expect(await reopenStore(env.DB, store.id, HOME, NOW + 2 * MINUTE)).toBe(true);
+		expect(await reopenStore(env.DB, store.id, HOME, NOW + 3 * MINUTE)).toBe(false);
+		expect((await getSource(env.DB, source.id))?.nextCheckAt).toBe(NOW + 2 * MINUTE);
+	});
+});
+
+describe('listClosedSuspects e markSuspectsUnknown', () => {
+	it('só a fonte que ainda está em store_closed muda', async () => {
+		const { store, source } = await seed(env.DB);
+		await env.DB.prepare("UPDATE sources SET last_outcome = 'store_closed', fail_count = 1 WHERE id = ?").bind(source.id).run();
+		expect(await listClosedSuspects(env.DB, store.id)).toEqual([{ id: source.id, failCount: 1 }]);
+
+		// Entre a leitura e a gravação, outra checagem achou o produto.
+		await env.DB.prepare("UPDATE sources SET last_outcome = 'ok', fail_count = 0 WHERE id = ?").bind(source.id).run();
+		await markSuspectsUnknown(env.DB, [{ id: source.id, failCount: 2, nextCheckAt: NOW + 30 * MINUTE }]);
+		expect(await getSource(env.DB, source.id)).toMatchObject({ lastOutcome: 'ok', failCount: 0 });
+	});
+
+	it('ignora a fonte pausada', async () => {
+		const { store, source } = await seed(env.DB);
+		await env.DB.prepare("UPDATE sources SET last_outcome = 'store_closed', active = 0 WHERE id = ?").bind(source.id).run();
+		expect(await listClosedSuspects(env.DB, store.id)).toEqual([]);
+	});
+});
