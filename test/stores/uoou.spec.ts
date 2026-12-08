@@ -45,6 +45,16 @@ describe('parseUoou: produto com parte dos tamanhos em estoque', () => {
 		expect(snap.listPriceCents).toBe(23530);
 	});
 
+	it('lê a foto principal do og:image', () => {
+		expect(snap.imageUrl).toBe(
+			'https://adaptive-images.uooucdn.com.br/tr:w-1100,h-1594,c-at_max,pr-true,q-90/a00001-teste00001/pv/00/00/00/00000000000000000000000001.jpg',
+		);
+	});
+
+	it('sem og:image, sai sem foto e sem erro', () => {
+		expect(parseUoou(mutate(parcial, /<meta property="og:image"[^>]*>/, '')).imageUrl).toBeUndefined();
+	});
+
 	it('ignora preços de cards de outros produtos na mesma página', () => {
 		// A fixture tem um card com "De: R$ 322,72" e "R$ 245,26 NO PIX" antes dos slots do produto.
 		expect(snap.listPriceCents).not.toBe(32272);

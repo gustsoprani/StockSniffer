@@ -48,13 +48,17 @@ export interface SourceAlertResult {
 	report?: AlertReport;
 }
 
-/** Alertas de preço e estoque de uma checagem ok. `source` é a fonte antes de gravar a checagem. */
+/**
+ * Alertas de preço e estoque de uma checagem ok. `source` é a fonte antes de
+ * gravar a checagem; `imageUrl` é a foto lida da página, se houver.
+ */
 export async function sendSourceAlerts(
 	db: D1Database,
 	source: Source,
 	store: Store,
 	state: SourceState,
 	notify: Notifier,
+	imageUrl?: string,
 ): Promise<SourceAlertResult> {
 	const [product, history, active] = await Promise.all([
 		requireProduct(db, source),
@@ -70,7 +74,7 @@ export async function sendSourceAlerts(
 	});
 	const changes = { open: plan.open, clear: plan.clear };
 	if (plan.notify.length === 0) return { changes };
-	const message = sourceAlertMessage({ product, store, source }, state, plan.notify);
+	const message = sourceAlertMessage({ product, store, source }, state, plan.notify, imageUrl);
 	return {
 		changes,
 		report: await deliver(

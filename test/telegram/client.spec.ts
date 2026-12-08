@@ -1,21 +1,38 @@
-import { describe, expect, it } from 'vitest';
-import { TelegramError, notifierFromEnv, telegramNotifier } from '../../src/telegram/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CAPTION_MAX_LENGTH, TelegramError, notifierFromEnv, telegramNotifier } from '../../src/telegram/client';
 
 /** Valor de teste, não é segredo de verdade. */
 const TOKEN = '123456:token-de-teste';
+const PHOTO = 'https://cdn.example/calca.jpg';
 
-function fakeFetch(response: Response | (() => Promise<Response>)) {
-	const calls: Array<{ url: string; init: RequestInit }> = [];
+type Reply = () => Response | Promise<Response>;
+
+/** fetch falso que responde por método da API (`sendMessage`, `sendPhoto`) e guarda as chamadas. */
+function fakeFetch(replies: Partial<Record<'sendMessage' | 'sendPhoto', Reply>>) {
+	const calls: Array<{ method: string; url: string; init: RequestInit; body: Record<string, unknown> }> = [];
 	const fetcher = (async (url: string, init: RequestInit) => {
-		calls.push({ url, init });
-		return typeof response === 'function' ? response() : response;
+		const method = url.slice(url.lastIndexOf('/') + 1) as 'sendMessage' | 'sendPhoto';
+		calls.push({ method, url, init, body: JSON.parse(init.body as string) });
+		const reply = replies[method];
+		if (!reply) throw new Error(`método inesperado: ${method}`);
+		return reply();
 	}) as unknown as typeof fetch;
 	return { fetcher, calls };
 }
 
-describe('telegramNotifier', () => {
+const ok: Reply = () => Response.json({ ok: true, result: {} });
+const refused =
+	(status: number, description: string): Reply =>
+	() =>
+		Response.json({ ok: false, description }, { status });
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+describe('telegramNotifier: texto', () => {
 	it('manda sendMessage em HTML, sem prévia de link e com os botões', async () => {
-		const { fetcher, calls } = fakeFetch(Response.json({ ok: true, result: {} }));
+		const { fetcher, calls } = fakeFetch({ sendMessage: ok });
 		const notify = telegramNotifier({ token: TOKEN, chatId: '42', fetcher });
 		await notify({
 			html: '<b>Oi</b>',
@@ -30,7 +47,7 @@ describe('telegramNotifier', () => {
 		expect(calls).toHaveLength(1);
 		expect(calls[0].url).toBe(`https://api.telegram.org/bot${TOKEN}/sendMessage`);
 		expect(calls[0].init.method).toBe('POST');
-		expect(JSON.parse(calls[0].init.body as string)).toEqual({
+		expect(calls[0].body).toEqual({
 			chat_id: '42',
 			text: '<b>Oi</b>',
 			parse_mode: 'HTML',
@@ -47,27 +64,28 @@ describe('telegramNotifier', () => {
 	});
 
 	it('sem botões, não manda reply_markup', async () => {
-		const { fetcher, calls } = fakeFetch(Response.json({ ok: true }));
+		const { fetcher, calls } = fakeFetch({ sendMessage: ok });
 		await telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({ html: 'oi' });
-		expect(JSON.parse(calls[0].init.body as string)).not.toHaveProperty('reply_markup');
+		expect(calls[0].body).not.toHaveProperty('reply_markup');
 	});
 
-	it('recusa do Telegram vira TelegramError com a descrição', async () => {
-		const { fetcher } = fakeFetch(Response.json({ ok: false, description: 'Bad Request: chat not found' }, { status: 400 }));
-		const notify = telegramNotifier({ token: TOKEN, chatId: '42', fetcher });
-		await expect(notify({ html: 'oi' })).rejects.toThrow(
-			new TelegramError('o Telegram recusou a mensagem (HTTP 400): Bad Request: chat not found'),
-		);
+	it('recusa do Telegram vira TelegramError com a descrição e o status', async () => {
+		const { fetcher } = fakeFetch({ sendMessage: refused(400, 'Bad Request: chat not found') });
+		const error = await telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({ html: 'oi' }).catch((e: unknown) => e);
+		expect(error).toBeInstanceOf(TelegramError);
+		expect(error).toMatchObject({ message: 'o Telegram recusou a mensagem (HTTP 400): Bad Request: chat not found', status: 400 });
 	});
 
 	it('resposta que não é JSON também é recusa', async () => {
-		const { fetcher } = fakeFetch(new Response('<html>erro</html>', { status: 502 }));
+		const { fetcher } = fakeFetch({ sendMessage: () => new Response('<html>erro</html>', { status: 502 }) });
 		await expect(telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({ html: 'oi' })).rejects.toThrow('HTTP 502): sem descrição');
 	});
 
 	it('erro de rede não repete a mensagem original, que pode ter a URL com o token', async () => {
-		const { fetcher } = fakeFetch(async () => {
-			throw new TypeError(`falhou https://api.telegram.org/bot${TOKEN}/sendMessage`);
+		const { fetcher } = fakeFetch({
+			sendMessage: async () => {
+				throw new TypeError(`falhou https://api.telegram.org/bot${TOKEN}/sendMessage`);
+			},
 		});
 		const error = await telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({ html: 'oi' }).catch((e: unknown) => e);
 		expect(error).toBeInstanceOf(TelegramError);
@@ -82,6 +100,77 @@ describe('telegramNotifier', () => {
 			})) as unknown as typeof fetch;
 		const notify = telegramNotifier({ token: TOKEN, chatId: '42', fetcher, timeoutMs: 20 });
 		await expect(notify({ html: 'oi' })).rejects.toThrow('o Telegram não respondeu em 20 ms');
+	});
+});
+
+describe('telegramNotifier: foto', () => {
+	it('com photoUrl, manda sendPhoto com o texto como legenda e os mesmos botões', async () => {
+		const { fetcher, calls } = fakeFetch({ sendPhoto: ok });
+		await telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({
+			html: '<b>Calça</b>',
+			photoUrl: PHOTO,
+			buttons: [[{ text: 'Abrir na loja', url: 'https://loja.example/p' }]],
+		});
+
+		expect(calls).toHaveLength(1);
+		expect(calls[0].url).toBe(`https://api.telegram.org/bot${TOKEN}/sendPhoto`);
+		expect(calls[0].body).toEqual({
+			chat_id: '42',
+			photo: PHOTO,
+			caption: '<b>Calça</b>',
+			parse_mode: 'HTML',
+			reply_markup: { inline_keyboard: [[{ text: 'Abrir na loja', url: 'https://loja.example/p' }]] },
+		});
+	});
+
+	it('foto recusada (HTTP 400): manda de novo só com o texto e avisa no log', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const { fetcher, calls } = fakeFetch({
+			sendPhoto: refused(400, 'Bad Request: wrong type of the web page content'),
+			sendMessage: ok,
+		});
+		await telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({ html: '<b>Calça</b>', photoUrl: PHOTO });
+
+		expect(calls.map((c) => c.method)).toEqual(['sendPhoto', 'sendMessage']);
+		expect(calls[1].body).toMatchObject({ text: '<b>Calça</b>', parse_mode: 'HTML' });
+		expect(warn).toHaveBeenCalledWith(
+			expect.objectContaining({ message: 'foto recusada pelo Telegram', photoUrl: PHOTO, error: expect.stringContaining('wrong type') }),
+		);
+	});
+
+	it('se o texto também falhar, o erro é o do texto', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const { fetcher } = fakeFetch({
+			sendPhoto: refused(400, 'Bad Request: chat not found'),
+			sendMessage: refused(400, 'Bad Request: chat not found'),
+		});
+		await expect(telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({ html: 'oi', photoUrl: PHOTO })).rejects.toThrow(
+			'o Telegram recusou a mensagem (HTTP 400): Bad Request: chat not found',
+		);
+	});
+
+	it('outros erros na foto não tentam o texto', async () => {
+		for (const sendPhoto of [
+			refused(401, 'Unauthorized'),
+			refused(429, 'Too Many Requests: retry after 5'),
+			async () => {
+				throw new TypeError('rede caiu');
+			},
+		]) {
+			const { fetcher, calls } = fakeFetch({ sendPhoto, sendMessage: ok });
+			await expect(telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({ html: 'oi', photoUrl: PHOTO })).rejects.toThrow(
+				TelegramError,
+			);
+			expect(calls.map((c) => c.method)).toEqual(['sendPhoto']);
+		}
+	});
+
+	it('texto maior que o limite da legenda vai sem a foto', async () => {
+		const { fetcher, calls } = fakeFetch({ sendPhoto: ok, sendMessage: ok });
+		const notify = telegramNotifier({ token: TOKEN, chatId: '42', fetcher });
+		await notify({ html: 'a'.repeat(CAPTION_MAX_LENGTH), photoUrl: PHOTO });
+		await notify({ html: 'a'.repeat(CAPTION_MAX_LENGTH + 1), photoUrl: PHOTO });
+		expect(calls.map((c) => c.method)).toEqual(['sendPhoto', 'sendMessage']);
 	});
 });
 

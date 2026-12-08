@@ -49,7 +49,7 @@ export async function checkSource(db: D1Database, sourceId: number, now: number,
 		const state = toSourceState(result.snapshot, source.sizeLabel);
 		const next = nextCheckAt({ outcome: 'ok', state }, now, random);
 		const report = { sourceId, outcome: 'ok', title: result.snapshot.title, state, nextCheckAt: next } as const;
-		const alerts = notify && (await sendSourceAlerts(db, source, store, state, notify));
+		const alerts = notify && (await sendSourceAlerts(db, source, store, state, notify, result.snapshot.imageUrl));
 		if (alerts && alerts.report?.error) {
 			// O alerta não saiu: sem snapshot e sem estado novo, a próxima checagem enxerga a mesma mudança e tenta de novo.
 			await saveCheckOkKeepingState(db, sourceId, next, now);

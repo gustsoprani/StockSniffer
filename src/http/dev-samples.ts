@@ -7,26 +7,43 @@ import type { TelegramMessage } from '../telegram/client';
 
 const HOUR = 60 * 60 * 1000;
 
+/** Foto de uma calça da Loja Uoou, a mesma da fixture de teste. */
+const SAMPLE_PHOTO =
+	'https://adaptive-images.uooucdn.com.br/tr:w-1100,h-1594,c-at_max,pr-true,q-90/a00001-teste00001/pv/00/00/00/00000000000000000000000001.jpg';
+/** Página HTML no lugar da foto: o Telegram recusa, e a mensagem tem que chegar só com o texto. */
+const BROKEN_PHOTO = 'https://example.com/foto.jpg';
+
 export function sampleMessages(now: number): TelegramMessage[] {
 	const store = { name: 'Loja Exemplo', domain: 'example.com' };
 	const ctx = {
-		product: { id: 0, name: 'Calça de exemplo' },
+		product: { name: 'Calça de exemplo' },
 		store,
 		source: { url: 'https://example.com/produto/calca', sizeLabel: '42' },
 	};
 	return [
 		{
-			html: '<b>Teste do StockSniffer</b>\nO bot consegue falar com você. As próximas mensagens são exemplos de cada alerta, com dados fictícios.',
+			html: [
+				'<b>Teste do StockSniffer</b>',
+				'O bot consegue falar com você. As próximas mensagens são exemplos de cada alerta, com dados fictícios.',
+				'A segunda vem com foto. A terceira aponta para uma foto que não existe e deve chegar só com o texto.',
+			].join('\n'),
 		},
-		sourceAlertMessage(ctx, { priceCents: 21000, pixPriceCents: 19950, listPriceCents: 26000, available: true, stock: 1 }, [
-			{ type: 'restock' },
-			{ type: 'low_stock', stock: 1 },
-		]),
-		sourceAlertMessage(ctx, { priceCents: 21000, pixPriceCents: 19950, listPriceCents: 26000, available: true, stock: 5 }, [
-			{ type: 'price_drop', kind: 'pix', fromCents: 22680, toCents: 19950, lowestEver: true },
-			{ type: 'target_price', targetCents: 20000, price: { kind: 'pix', cents: 19950 } },
-			{ type: 'promo', listPriceCents: 26000, previousListPriceCents: null },
-		]),
+		sourceAlertMessage(
+			ctx,
+			{ priceCents: 21000, pixPriceCents: 19950, listPriceCents: 26000, available: true, stock: 1 },
+			[{ type: 'restock' }, { type: 'low_stock', stock: 1 }],
+			SAMPLE_PHOTO,
+		),
+		sourceAlertMessage(
+			ctx,
+			{ priceCents: 21000, pixPriceCents: 19950, listPriceCents: 26000, available: true, stock: 5 },
+			[
+				{ type: 'price_drop', kind: 'pix', fromCents: 22680, toCents: 19950, lowestEver: true },
+				{ type: 'target_price', targetCents: 20000, price: { kind: 'pix', cents: 19950 } },
+				{ type: 'promo', listPriceCents: 26000, previousListPriceCents: null },
+			],
+			BROKEN_PHOTO,
+		),
 		sourceFailingMessage(ctx, {
 			outcome: 'unknown_page',
 			error: {

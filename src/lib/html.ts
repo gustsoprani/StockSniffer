@@ -75,6 +75,34 @@ export function pageTitle(html: string): string | null {
 	return text === '' ? null : text.slice(0, MAX_TITLE_LENGTH);
 }
 
+/**
+ * O `content` da primeira <meta> com este `property` ou `name` (como "og:image"),
+ * com as entidades HTML decodificadas; null se não houver ou se estiver vazio.
+ */
+export function metaContent(html: string, key: string): string | null {
+	const wanted = key.toLowerCase();
+	for (const tag of html.matchAll(/<meta\b[^>]*>/gi)) {
+		const name = /\s(?:property|name)\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag[0]);
+		if ((name?.[1] ?? name?.[2])?.toLowerCase() !== wanted) continue;
+		const content = /\scontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag[0]);
+		const value = decodeEntities(content?.[1] ?? content?.[2] ?? '').trim();
+		return value === '' ? null : value;
+	}
+	return null;
+}
+
+/** A foto principal da página, pela tag `og:image`, quando é um link http(s) completo. */
+export function ogImageUrl(html: string): string | null {
+	const value = metaContent(html, 'og:image');
+	if (!value) return null;
+	try {
+		const url = new URL(value);
+		return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+	} catch {
+		return null;
+	}
+}
+
 const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
 function decodeEntities(text: string): string {

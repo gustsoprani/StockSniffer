@@ -30,6 +30,8 @@ export interface ProductSnapshot {
 	/** Preço "De:", quando há promoção. */
 	listPriceCents?: number;
 	sizes: SizeState[];
+	/** Foto principal, para os alertas. Não vai para o banco. */
+	imageUrl?: string;
 }
 
 export interface StoreAdapter {
