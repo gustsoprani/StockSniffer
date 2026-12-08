@@ -1,0 +1,102 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MAX_REDIRECTS } from '../src/config';
+import { FetchError, fetchPage } from '../src/fetcher';
+
+const URL_PRODUTO = 'https://www.loja-exemplo.com.br/produto/calca';
+
+type Handler = (url: string, init: RequestInit) => Response | Promise<Response>;
+
+/** Troca o fetch global; o fetchPage chama o fetch do Worker, então os testes não acessam a rede. */
+function mockFetch(handler: Handler) {
+	return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => handler(String(input), init ?? {}));
+}
+
+function redirect(location: string, status = 301): Response {
+	return new Response(null, { status, headers: { Location: location } });
+}
+
+async function expectFetchError(promise: Promise<unknown>, kind: FetchError['kind']) {
+	const error = await promise.then(
+		() => null,
+		(e: unknown) => e,
+	);
+	expect(error).toBeInstanceOf(FetchError);
+	expect((error as FetchError).kind).toBe(kind);
+}
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+describe('fetchPage', () => {
+	it('devolve status, HTML, cabeçalhos e a URL final', async () => {
+		mockFetch(() => new Response('<html>oi</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }));
+		const page = await fetchPage(URL_PRODUTO);
+		expect(page).toMatchObject({ requestedUrl: URL_PRODUTO, finalUrl: URL_PRODUTO, status: 200, html: '<html>oi</html>' });
+		expect(page.headers.get('content-type')).toBe('text/html');
+	});
+
+	it('se apresenta como navegador e não deixa o fetch seguir redirecionamentos sozinho', async () => {
+		const spy = mockFetch(() => new Response('ok'));
+		await fetchPage(URL_PRODUTO);
+		const init = spy.mock.calls[0][1] ?? {};
+		const headers = new Headers(init.headers);
+		expect(headers.get('User-Agent')).toMatch(/^Mozilla\/5\.0 .*Chrome\//);
+		expect(headers.get('Accept-Language')).toMatch(/^pt-BR/);
+		expect(init.redirect).toBe('manual');
+	});
+
+	it('segue redirecionamentos, inclusive com Location relativo, e guarda a URL final', async () => {
+		const spy = mockFetch((url) => {
+			if (url === URL_PRODUTO) return redirect('/acesso', 302);
+			if (url === 'https://www.loja-exemplo.com.br/acesso') return redirect('https://loja-exemplo.com.br/senha', 307);
+			return new Response('<title>Senha</title>');
+		});
+		const page = await fetchPage(URL_PRODUTO);
+		expect(page.requestedUrl).toBe(URL_PRODUTO);
+		expect(page.finalUrl).toBe('https://loja-exemplo.com.br/senha');
+		expect(page.html).toBe('<title>Senha</title>');
+		expect(spy).toHaveBeenCalledTimes(3);
+	});
+
+	it('devolve 3xx sem Location como página, sem seguir', async () => {
+		mockFetch(() => new Response('estranho', { status: 302 }));
+		const page = await fetchPage(URL_PRODUTO);
+		expect(page.status).toBe(302);
+		expect(page.finalUrl).toBe(URL_PRODUTO);
+	});
+
+	it('devolve 404 e 503 como página, sem lançar erro', async () => {
+		mockFetch(() => new Response('não achei', { status: 404 }));
+		expect((await fetchPage(URL_PRODUTO)).status).toBe(404);
+		vi.restoreAllMocks();
+		mockFetch(() => new Response('fora do ar', { status: 503 }));
+		expect((await fetchPage(URL_PRODUTO)).status).toBe(503);
+	});
+
+	it(`desiste depois de ${MAX_REDIRECTS} redirecionamentos`, async () => {
+		const spy = mockFetch((url) => redirect(`${url}x`));
+		await expectFetchError(fetchPage(URL_PRODUTO), 'redirect');
+		expect(spy).toHaveBeenCalledTimes(MAX_REDIRECTS + 1);
+	});
+
+	it('Location inválido é erro de redirecionamento', async () => {
+		mockFetch(() => redirect('http://[endereco-quebrado'));
+		await expectFetchError(fetchPage(URL_PRODUTO), 'redirect');
+	});
+
+	it('falha de conexão vira FetchError de rede', async () => {
+		mockFetch(() => Promise.reject(new TypeError('Network connection lost.')));
+		await expectFetchError(fetchPage(URL_PRODUTO), 'network');
+	});
+
+	it('sem resposta dentro do tempo vira FetchError de timeout', async () => {
+		mockFetch(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+				}),
+		);
+		await expectFetchError(fetchPage(URL_PRODUTO, 20), 'timeout');
+	});
+});

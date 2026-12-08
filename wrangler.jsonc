@@ -10,6 +10,14 @@
 	"compatibility_flags": [
 		"nodejs_compat"
 	],
+	// URL *.workers.dev ligada (o webhook do Telegram usa). Preview URLs desligadas: cada versão
+	// enviada ganharia uma URL pública rodando com o D1 de produção.
+	"workers_dev": true,
+	"preview_urls": false,
+	"vars": {
+		// Rotas /dev/*: desligadas. Para um teste, DEV_ROUTES=1 no .dev.vars ou wrangler deploy --var DEV_ROUTES:1.
+		"DEV_ROUTES": "0"
+	},
 	"d1_databases": [
 		{
 			"binding": "DB",

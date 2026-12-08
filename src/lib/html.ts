@@ -41,6 +41,26 @@ export function readBalancedDiv(src: string, start: number): string {
 	throw new Error(`<div> sem fechamento a partir da posição ${start}`);
 }
 
+const MAX_TITLE_LENGTH = 200;
+
+/** Texto do primeiro <title>, sem espaços sobrando e com as entidades HTML decodificadas; null se não houver. */
+export function pageTitle(html: string): string | null {
+	const m = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+	if (!m) return null;
+	const text = decodeEntities(m[1]).replace(/\s+/g, ' ').trim();
+	return text === '' ? null : text.slice(0, MAX_TITLE_LENGTH);
+}
+
+const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+function decodeEntities(text: string): string {
+	return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, code: string) => {
+		if (code[0] !== '#') return NAMED_ENTITIES[code.toLowerCase()] ?? whole;
+		const n = code[1] === 'x' || code[1] === 'X' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+		return n <= 0x10ffff ? String.fromCodePoint(n) : whole;
+	});
+}
+
 /** Todos os blocos <script type="application/ld+json"> que são JSON válido. */
 export function jsonLdBlocks(html: string): unknown[] {
 	const blocks: unknown[] = [];

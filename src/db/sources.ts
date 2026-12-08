@@ -1,4 +1,4 @@
-import { type LastError, type Source, parseOutcome } from './types';
+import { type LastError, type Outcome, type Source, type SourceState, parseOutcome } from './types';
 
 interface SourceRow {
 	id: number;
@@ -79,4 +79,47 @@ export async function listSourcesByProduct(db: D1Database, productId: number): P
 		.bind(productId)
 		.all<SourceRow>();
 	return results.map(toSource);
+}
+
+/** Grava uma checagem ok: estado atual da fonte, fail_count zerado e sem erro. */
+export async function saveCheckSuccess(db: D1Database, sourceId: number, state: SourceState, now: number): Promise<void> {
+	await db
+		.prepare(
+			`UPDATE sources SET
+			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0,
+			   price_cents = ?, pix_price_cents = ?, list_price_cents = ?, available = ?, stock = ?
+			 WHERE id = ?`,
+		)
+		.bind(
+			now,
+			state.priceCents,
+			state.pixPriceCents,
+			state.listPriceCents,
+			state.available ? 1 : 0,
+			state.stock,
+			sourceId,
+		)
+		.run();
+}
+
+/**
+ * Grava uma checagem que não deu ok. O último estado conhecido (preços e
+ * estoque) continua o mesmo. `countsAsFailure` falso não mexe no fail_count.
+ */
+export async function saveCheckFailure(
+	db: D1Database,
+	sourceId: number,
+	outcome: Exclude<Outcome, 'ok'>,
+	error: LastError,
+	countsAsFailure: boolean,
+	now: number,
+): Promise<void> {
+	await db
+		.prepare(
+			`UPDATE sources SET
+			   last_checked_at = ?, last_outcome = ?, last_error = ?, fail_count = fail_count + ?
+			 WHERE id = ?`,
+		)
+		.bind(now, outcome, JSON.stringify(error), countsAsFailure ? 1 : 0, sourceId)
+		.run();
 }

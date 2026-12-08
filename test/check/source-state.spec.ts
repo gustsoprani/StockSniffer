@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest';
+import { findSize, shouldRecordSnapshot, toSourceState } from '../../src/check/source-state';
+import { SNAPSHOT_MAX_AGE_MS } from '../../src/config';
+import type { Snapshot, SourceState } from '../../src/db/types';
+import { parseUoou } from '../../src/stores/uoou';
+import parcial from '../fixtures/uoou-produto-parcial.html?raw';
+
+const HOUR = 60 * 60 * 1000;
+const T0 = Date.UTC(2026, 10, 30, 12, 0, 0);
+
+describe('findSize', () => {
+	const sizes = [
+		{ label: ' M ', available: true, stock: 1 },
+		{ label: 'GG', available: false, stock: 0 },
+	];
+
+	it('acha pelo rótulo, sem diferenciar maiúsculas nem espaços nas pontas', () => {
+		expect(findSize(sizes, 'm')).toBe(sizes[0]);
+		expect(findSize(sizes, ' gg ')).toBe(sizes[1]);
+	});
+
+	it('undefined quando o rótulo não existe', () => {
+		expect(findSize(sizes, 'G')).toBeUndefined();
+	});
+});
+
+describe('toSourceState', () => {
+	const snap = parseUoou(parcial);
+
+	it('preços da página e a situação do meu tamanho', () => {
+		expect(toSourceState(snap, '42')).toEqual({
+			priceCents: 29741,
+			pixPriceCents: 28254,
+			listPriceCents: 34990,
+			available: true,
+			stock: 2,
+		});
+	});
+
+	it('meu tamanho esgotado', () => {
+		expect(toSourceState(snap, '44')).toMatchObject({ available: false, stock: 0 });
+	});
+
+	it('tamanho que não aparece na página conta como esgotado, sem estoque conhecido', () => {
+		expect(toSourceState(snap, 'GG')).toMatchObject({ available: false, stock: null });
+	});
+
+	it('sem Pix nem "De", os dois ficam nulos', () => {
+		const semPix = { ...snap, pixPriceCents: undefined, listPriceCents: undefined };
+		expect(toSourceState(semPix, '42')).toMatchObject({ pixPriceCents: null, listPriceCents: null });
+	});
+});
+
+describe('shouldRecordSnapshot', () => {
+	const STATE: SourceState = { priceCents: 29741, pixPriceCents: 28254, listPriceCents: 34990, available: true, stock: 2 };
+
+	/** Último snapshot gravado: o mesmo estado de STATE, gravado em T0. */
+	function previous(overrides: Partial<Snapshot> = {}): Snapshot {
+		return {
+			id: 1,
+			sourceId: 1,
+			checkedAt: T0,
+			...STATE,
+			sizes: [{ label: '42', available: true, stock: 2 }],
+			...overrides,
+		};
+	}
+
+	it('grava a primeira checagem da fonte', () => {
+		expect(shouldRecordSnapshot(null, STATE, T0)).toBe(true);
+	});
+
+	it('não grava quando nada mudou', () => {
+		expect(shouldRecordSnapshot(previous(), STATE, T0 + HOUR)).toBe(false);
+	});
+
+	it.each<[string, Partial<SourceState>]>([
+		['preço do cartão', { priceCents: 27990 }],
+		['Pix', { pixPriceCents: 26500 }],
+		['"De"', { listPriceCents: 39990 }],
+		['disponibilidade', { available: false, stock: 0 }],
+		['estoque do meu tamanho', { stock: 1 }],
+	])('grava quando muda: %s', (_campo, change) => {
+		expect(shouldRecordSnapshot(previous(), { ...STATE, ...change }, T0 + HOUR)).toBe(true);
+	});
+
+	it.each<[string, Partial<SourceState>]>([
+		['Pix some (produto esgotou inteiro)', { pixPriceCents: null }],
+		['"De" some (acabou a promoção)', { listPriceCents: null }],
+	])('grava quando um preço vira nulo: %s', (_caso, change) => {
+		expect(shouldRecordSnapshot(previous(), { ...STATE, ...change }, T0 + HOUR)).toBe(true);
+	});
+
+	it('grava quando um preço nulo ganha valor', () => {
+		const semPix = previous({ pixPriceCents: null });
+		expect(shouldRecordSnapshot(semPix, STATE, T0 + HOUR)).toBe(true);
+	});
+
+	it('não grava quando só o estoque de outro tamanho mudou', () => {
+		const outros = previous({ sizes: [{ label: '48', available: true, stock: 5 }] });
+		expect(shouldRecordSnapshot(outros, STATE, T0 + HOUR)).toBe(false);
+	});
+
+	it('sem mudança, grava quando o último registro completa 24 h', () => {
+		expect(shouldRecordSnapshot(previous(), STATE, T0 + SNAPSHOT_MAX_AGE_MS - 1)).toBe(false);
+		expect(shouldRecordSnapshot(previous(), STATE, T0 + SNAPSHOT_MAX_AGE_MS)).toBe(true);
+	});
+});

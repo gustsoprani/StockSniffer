@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findJsonLdProduct, jsonLdBlocks, readBalancedDiv, readBalancedJson } from '../../src/lib/html';
+import { findJsonLdProduct, jsonLdBlocks, pageTitle, readBalancedDiv, readBalancedJson } from '../../src/lib/html';
 
 describe('readBalancedJson', () => {
 	it('para no fechamento certo, ignorando chaves dentro de strings', () => {
@@ -40,5 +40,28 @@ describe('JSON-LD', () => {
 		expect(findJsonLdProduct(array)?.name).toBe('B');
 		expect(findJsonLdProduct(graph)?.name).toBe('C');
 		expect(findJsonLdProduct('<script type="application/ld+json">{"@type":"WebSite"}</script>')).toBeNull();
+	});
+});
+
+describe('pageTitle', () => {
+	it('lê o título, sem espaços sobrando', () => {
+		expect(pageTitle('<head><title>\n  CALÇA JEANS   Loja Uoou \n</title></head>')).toBe('CALÇA JEANS Loja Uoou');
+	});
+
+	it('decodifica entidades nomeadas e numéricas', () => {
+		expect(pageTitle('<title>Tom &amp; Jerry &#8211; P&#xE1;gina &quot;x&quot;</title>')).toBe('Tom & Jerry – Página "x"');
+	});
+
+	it('mantém entidade desconhecida como está', () => {
+		expect(pageTitle('<title>a &foo; b</title>')).toBe('a &foo; b');
+	});
+
+	it('null sem <title> ou com título vazio', () => {
+		expect(pageTitle('<html></html>')).toBeNull();
+		expect(pageTitle('<title>  </title>')).toBeNull();
+	});
+
+	it('corta títulos enormes', () => {
+		expect(pageTitle(`<title>${'a'.repeat(500)}</title>`)).toHaveLength(200);
 	});
 });
