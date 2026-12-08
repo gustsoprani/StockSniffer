@@ -56,6 +56,48 @@ export async function clearAlert(db: D1Database, key: AlertKey, now: number): Pr
 	return result.meta.changes > 0;
 }
 
+/** Tipos com alerta ativo para o assunto: os que não podem sair de novo. */
+export async function listActiveAlertTypes(db: D1Database, subjectType: AlertSubjectType, subjectId: number): Promise<Set<AlertType>> {
+	const { results } = await db
+		.prepare('SELECT type FROM alerts WHERE subject_type = ? AND subject_id = ? AND cleared_at IS NULL')
+		.bind(subjectType, subjectId)
+		.all<{ type: string }>();
+	return new Set(results.map((row) => parseAlertType(row.type)));
+}
+
+/** Alertas a abrir (já enviados, ou registrados em silêncio na primeira checagem) e a encerrar. */
+export interface AlertChanges {
+	open: Array<{ type: AlertType; value: string | null }>;
+	clear: AlertType[];
+}
+
+/** Aplica as mudanças de uma vez. Abrir um alerta que já está ativo não faz nada. */
+export async function applyAlertChanges(
+	db: D1Database,
+	subject: { subjectType: AlertSubjectType; subjectId: number },
+	changes: AlertChanges,
+	now: number,
+): Promise<void> {
+	const { subjectType, subjectId } = subject;
+	const statements = [
+		...changes.clear.map((type) =>
+			db
+				.prepare('UPDATE alerts SET cleared_at = ? WHERE subject_type = ? AND subject_id = ? AND type = ? AND cleared_at IS NULL')
+				.bind(now, subjectType, subjectId, type),
+		),
+		...changes.open.map(({ type, value }) =>
+			db
+				.prepare(
+					`INSERT INTO alerts (subject_type, subject_id, type, value, sent_at)
+					 VALUES (?, ?, ?, ?, ?)
+					 ON CONFLICT (subject_type, subject_id, type) WHERE cleared_at IS NULL DO NOTHING`,
+				)
+				.bind(subjectType, subjectId, type, value, now),
+		),
+	];
+	if (statements.length > 0) await db.batch(statements);
+}
+
 export async function getActiveAlert(db: D1Database, key: AlertKey): Promise<Alert | null> {
 	const row = await db
 		.prepare(

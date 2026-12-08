@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { type AlertKey, clearAlert, getActiveAlert, openAlert } from '../../src/db/alerts';
+import { type AlertKey, applyAlertChanges, clearAlert, getActiveAlert, listActiveAlertTypes, openAlert } from '../../src/db/alerts';
 import { NOW } from './helpers';
 
 const restock: AlertKey = { subjectType: 'source', subjectId: 1, type: 'restock' };
@@ -32,5 +32,35 @@ describe('alerts', () => {
 	it('rejeita subject_type inválido em vez de ignorar', async () => {
 		const invalido = { ...restock, subjectType: 'user' } as unknown as AlertKey;
 		await expect(openAlert(env.DB, invalido, null, NOW)).rejects.toThrow(/CHECK/);
+	});
+});
+
+describe('listActiveAlertTypes e applyAlertChanges', () => {
+	const fonte = { subjectType: 'source', subjectId: 1 } as const;
+
+	it('abre e encerra de uma vez; abrir o que já está ativo não faz nada', async () => {
+		await openAlert(env.DB, { ...fonte, type: 'low_stock' }, '2', NOW);
+		await applyAlertChanges(
+			env.DB,
+			fonte,
+			{
+				open: [
+					{ type: 'target_price', value: '28254' },
+					{ type: 'low_stock', value: '1' },
+				],
+				clear: ['source_failing'],
+			},
+			NOW + 1,
+		);
+		expect(await listActiveAlertTypes(env.DB, 'source', 1)).toEqual(new Set(['low_stock', 'target_price']));
+		expect(await getActiveAlert(env.DB, { ...fonte, type: 'low_stock' })).toMatchObject({ value: '2', sentAt: NOW });
+
+		await applyAlertChanges(env.DB, fonte, { open: [], clear: ['low_stock'] }, NOW + 2);
+		expect(await listActiveAlertTypes(env.DB, 'source', 1)).toEqual(new Set(['target_price']));
+		expect(await listActiveAlertTypes(env.DB, 'source', 2)).toEqual(new Set());
+	});
+
+	it('sem mudanças, não vai ao banco', async () => {
+		await expect(applyAlertChanges(env.DB, fonte, { open: [], clear: [] }, NOW)).resolves.toBeUndefined();
 	});
 });

@@ -1,0 +1,130 @@
+import { describe, expect, it } from 'vitest';
+import { escapeHtml, sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from '../../src/alerts/messages';
+import type { SourceState } from '../../src/db/types';
+
+const CTX = {
+	product: { id: 7, name: 'Calça <baggy> & cia' },
+	store: { name: 'Loja Exemplo' },
+	source: { url: 'https://loja.example/p/calca', sizeLabel: '42' },
+};
+
+const STATE: SourceState = { priceCents: 26242, pixPriceCents: 24930, listPriceCents: 34990, available: true, stock: 1 };
+
+const BUTTONS = [
+	[
+		{ text: 'Abrir na loja', url: 'https://loja.example/p/calca' },
+		{ text: 'Pausar', callbackData: 'pause:7' },
+	],
+];
+
+describe('escapeHtml', () => {
+	it('escapa o que o HTML do Telegram exige, e as aspas', () => {
+		expect(escapeHtml('a < b & c > "d"')).toBe('a &lt; b &amp; c &gt; &quot;d&quot;');
+	});
+});
+
+describe('sourceAlertMessage', () => {
+	it('junta os gatilhos numa mensagem, com os preços, o estoque e os botões', () => {
+		const message = sourceAlertMessage(CTX, STATE, [{ type: 'restock' }, { type: 'low_stock', stock: 1 }]);
+		expect(message.html).toBe(
+			[
+				'<b>Calça &lt;baggy&gt; &amp; cia</b>',
+				'Voltou ao estoque',
+				'Última unidade',
+				'',
+				'Loja Exemplo · tamanho 42',
+				'Pix: R$ 249,30',
+				'Cartão: R$ 262,42',
+				'De: R$ 349,90',
+				'Estoque: 1 unidade',
+			].join('\n'),
+		);
+		expect(message.buttons).toEqual(BUTTONS);
+	});
+
+	it('preço, promoção e queda, com o destaque do menor preço', () => {
+		const { html } = sourceAlertMessage(CTX, { ...STATE, stock: 5 }, [
+			{ type: 'target_price', targetCents: 25000, price: { kind: 'pix', cents: 24930 } },
+			{ type: 'price_drop', kind: 'pix', fromCents: 28254, toCents: 24930, lowestEver: true },
+			{ type: 'promo', listPriceCents: 34990, previousListPriceCents: 39990 },
+		]);
+		expect(html.split('\n').slice(1, 4)).toEqual([
+			'Chegou no preço-alvo de R$ 250,00',
+			'O preço no Pix caiu 12%: de R$ 282,54 para R$ 249,30, o menor desde o início do monitoramento',
+			'A promoção mudou: o preço &quot;De&quot; era R$ 399,90',
+		]);
+		expect(html).toContain('Estoque: 5 unidades');
+	});
+
+	it('sem Pix, sem "De" e sem estoque, essas linhas somem', () => {
+		const { html } = sourceAlertMessage(
+			CTX,
+			{ priceCents: 27000, pixPriceCents: null, listPriceCents: null, available: true, stock: null },
+			[
+				{ type: 'price_drop', kind: 'card', fromCents: 30000, toCents: 27000, lowestEver: false },
+				{ type: 'promo', listPriceCents: 34990, previousListPriceCents: null },
+			],
+		);
+		expect(html.split('\n')).toEqual([
+			'<b>Calça &lt;baggy&gt; &amp; cia</b>',
+			'O preço caiu 10%: de R$ 300,00 para R$ 270,00',
+			'Entrou em promoção',
+			'',
+			'Loja Exemplo · tamanho 42',
+			'Cartão: R$ 270,00',
+		]);
+	});
+});
+
+describe('sourceFailingMessage', () => {
+	it('página desconhecida traz status, título e URL final', () => {
+		const message = sourceFailingMessage(CTX, {
+			outcome: 'unknown_page',
+			error: { message: 'página sem marcadores de produto', status: 200, finalUrl: 'https://loja.example/x', title: 'Nova' },
+			failCount: 3,
+		});
+		expect(message.html).toBe(
+			[
+				'<b>Fonte com problema: Calça &lt;baggy&gt; &amp; cia</b>',
+				'Loja Exemplo · tamanho 42',
+				'3 falhas seguidas. A página não parece de produto: HTTP 200, título &quot;Nova&quot;, URL final https://loja.example/x.',
+			].join('\n'),
+		);
+		expect(message.buttons).toEqual(BUTTONS);
+	});
+
+	it.each([
+		['module_broken', 'O módulo da loja não conseguiu ler a página (preço: ausente).'],
+		['blocked', 'A loja bloqueou o robô (HTTP 403).'],
+		['product_removed', 'O produto saiu do ar (HTTP 404). A fonte continua sendo checada'],
+		['network_error', 'Erro de rede (sem resposta em 15000 ms).'],
+	] as const)('%s', (outcome, text) => {
+		const messages = {
+			module_broken: 'preço: ausente',
+			blocked: 'HTTP 403',
+			product_removed: 'HTTP 404',
+			network_error: 'sem resposta em 15000 ms',
+		};
+		const { html } = sourceFailingMessage(CTX, { outcome, error: { message: messages[outcome] }, failCount: 4 });
+		expect(html).toContain(`4 falhas seguidas. ${text}`);
+	});
+});
+
+describe('mensagens de loja', () => {
+	const store = { name: 'Loja Exemplo', domain: 'loja.example' };
+
+	it('loja fechou: desde quando, no horário de Brasília, e a página de bloqueio', () => {
+		const message = storeClosedMessage(store, { closedUrl: 'https://loja.example/password', since: Date.UTC(2026, 11, 8, 21, 39) });
+		expect(message.html).toBe(
+			['<b>Loja fechou: Loja Exemplo</b>', 'Fechada desde 08/12 às 18:39.', 'Página de bloqueio: https://loja.example/password'].join('\n'),
+		);
+		expect(message.buttons).toEqual([[{ text: 'Abrir na loja', url: 'https://loja.example/' }]]);
+	});
+
+	it('loja reabriu: quanto tempo ficou fechada', () => {
+		const { html } = storeReopenedMessage(store, 200 * 60 * 1000);
+		expect(html).toBe(
+			['<b>Loja reabriu: Loja Exemplo</b>', 'Ficou fechada por 3 h 20 min. As fontes dela entram na fila agora.'].join('\n'),
+		);
+	});
+});

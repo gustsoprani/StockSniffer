@@ -50,6 +50,28 @@ export async function insertSnapshot(db: D1Database, input: NewSnapshot): Promis
 	return toSnapshot(row);
 }
 
+/** O que o histórico diz dos preços da fonte, para os alertas. Tudo null sem nenhum snapshot. */
+export interface PriceHistory {
+	lowestPixCents: number | null;
+	lowestCardCents: number | null;
+	/** Último preço "De" visto. Na Loja Uoou ele some quando o produto esgota inteiro, por isso não basta olhar a checagem anterior. */
+	lastListPriceCents: number | null;
+}
+
+export async function getPriceHistory(db: D1Database, sourceId: number): Promise<PriceHistory> {
+	const row = await db
+		.prepare(
+			`SELECT MIN(pix_price_cents) AS lowest_pix, MIN(price_cents) AS lowest_card,
+			   (SELECT list_price_cents FROM snapshots
+			    WHERE source_id = ?1 AND list_price_cents IS NOT NULL
+			    ORDER BY checked_at DESC, id DESC LIMIT 1) AS last_list
+			 FROM snapshots WHERE source_id = ?1`,
+		)
+		.bind(sourceId)
+		.first<{ lowest_pix: number | null; lowest_card: number | null; last_list: number | null }>();
+	return { lowestPixCents: row?.lowest_pix ?? null, lowestCardCents: row?.lowest_card ?? null, lastListPriceCents: row?.last_list ?? null };
+}
+
 export async function getLatestSnapshot(db: D1Database, sourceId: number): Promise<Snapshot | null> {
 	const row = await db
 		.prepare('SELECT * FROM snapshots WHERE source_id = ? ORDER BY checked_at DESC, id DESC LIMIT 1')
