@@ -62,6 +62,21 @@ export async function getStore(db: D1Database, id: number): Promise<Store | null
 	return row ? toStore(row) : null;
 }
 
+/**
+ * Marca uma suspeita de loja fechada: o next_check_at da loja vai para `now`,
+ * e a próxima execução confere a home. Não faz nada com a loja já fechada, nem
+ * adia uma conferência já marcada para antes.
+ */
+export async function requestClosureCheck(db: D1Database, storeId: number, now: number): Promise<void> {
+	await db
+		.prepare(
+			`UPDATE stores SET next_check_at = ?1
+			 WHERE id = ?2 AND status = 'open' AND (next_check_at IS NULL OR next_check_at > ?1)`,
+		)
+		.bind(now, storeId)
+		.run();
+}
+
 /** Busca pelo domínio; aceita hostname ou URL, com ou sem "www.". */
 export async function getStoreByDomain(db: D1Database, hostOrUrl: string): Promise<Store | null> {
 	const row = await db

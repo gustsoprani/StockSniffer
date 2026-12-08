@@ -90,6 +90,15 @@ export interface Source {
 	createdAt: number;
 }
 
+/** O que uma checagem ok diz da fonte: preços e a situação do meu tamanho. */
+export interface SourceState {
+	priceCents: number;
+	pixPriceCents: number | null;
+	listPriceCents: number | null;
+	available: boolean;
+	stock: number | null;
+}
+
 export interface Snapshot {
 	id: number;
 	sourceId: number;

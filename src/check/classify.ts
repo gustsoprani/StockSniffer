@@ -1,0 +1,60 @@
+import type { LastError, Outcome } from '../db/types';
+import type { FetchError } from '../fetcher';
+import { pageTitle } from '../lib/html';
+import { isSamePage } from '../lib/url';
+import { type FetchedPage, ParseError, type ProductSnapshot, type StoreAdapter } from '../stores/types';
+
+/** O que a busca devolveu: a página, ou o erro que impediu de chegar nela. */
+export type FetchResult = { page: FetchedPage } | { error: FetchError };
+
+export type Classification = { outcome: 'ok'; snapshot: ProductSnapshot } | { outcome: Exclude<Outcome, 'ok'>; error: LastError };
+
+const BLOCKED_STATUSES = new Set([401, 403, 429]);
+
+/**
+ * Decide o resultado de uma checagem. As regras valem na ordem em que
+ * aparecem, e a primeira que casar decide.
+ */
+export function classify(result: FetchResult, productUrl: string, adapter: StoreAdapter): Classification {
+	if ('error' in result) return { outcome: 'network_error', error: { message: result.error.message } };
+
+	const { page } = result;
+	const fail = (outcome: Exclude<Outcome, 'ok'>, message: string): Classification => ({
+		outcome,
+		error: { message, status: page.status, finalUrl: page.finalUrl, title: pageTitle(page.html) ?? undefined },
+	});
+
+	// Antes do status: página de manutenção ou de drop pode vir com 503 ou 403.
+	if (adapter.detectClosed?.(page)) return fail('store_closed', 'o módulo da loja detectou a loja fechada');
+	// Antes do 5xx: o desafio da Cloudflare costuma vir com 403 ou 503.
+	if (isBotChallenge(page)) return fail('blocked', 'página anti-robô');
+	if (page.status >= 500) return fail('network_error', `HTTP ${page.status}`);
+	if (page.status === 404 || page.status === 410) return fail('product_removed', `HTTP ${page.status}`);
+
+	const redirected = !isSamePage(page.finalUrl, productUrl);
+	// Com redirecionamento, 401 ou 403 parece mais a página de senha de uma loja fechada que bloqueio de robô.
+	if (BLOCKED_STATUSES.has(page.status) && !redirected) return fail('blocked', `HTTP ${page.status}`);
+
+	const is2xx = page.status >= 200 && page.status < 300;
+	if (!is2xx || !adapter.isProductPage(page.html)) {
+		const what = is2xx ? 'página sem marcadores de produto' : `HTTP ${page.status}`;
+		// Suspeita de loja fechada; quem confirma é a checagem da home.
+		return redirected ? fail('store_closed', `redirecionou: ${what}`) : fail('unknown_page', what);
+	}
+
+	try {
+		return { outcome: 'ok', snapshot: adapter.parse(page.html) };
+	} catch (e) {
+		const message = e instanceof ParseError ? e.message : `erro inesperado no parse: ${(e as Error).message}`;
+		return fail('module_broken', message);
+	}
+}
+
+/** Desafio anti-robô da Cloudflare: header `cf-mitigated` ou marcadores da página "Just a moment...". */
+function isBotChallenge(page: FetchedPage): boolean {
+	if (page.headers.get('cf-mitigated') === 'challenge') return true;
+	return (
+		page.html.includes('window._cf_chl_opt') ||
+		/<title>\s*(?:Just a moment\.\.\.|Attention Required! \| Cloudflare)\s*<\/title>/i.test(page.html)
+	);
+}
