@@ -12,41 +12,89 @@
  * A página também traz cards de outros produtos com o próprio "De:" e Pix,
  * então esses dois valores só são lidos dentro dos slots do produto.
  */
-import { z } from 'zod';
 import { findJsonLdProduct, readBalancedDiv, readBalancedJson } from '../lib/html';
 import { parseBrl } from '../lib/money';
 import { ParseError, type ProductSnapshot, type SizeState, type StoreAdapter } from './types';
 
-const productInfoSchema = z.object({
-	name: z.string().min(1),
-	variants: z
-		.array(
-			z.object({
-				id: z.number().int(),
-				isMaster: z.boolean(),
-				price: z.number().int().positive(),
-			}),
-		)
-		.min(1),
-});
+interface ProductInfo {
+	name: string;
+	variants: Array<{ id: number; isMaster: boolean; price: number }>;
+}
 
-const optionGroupsSchema = z.array(
-	z.object({
-		name: z.string(),
-		type: z.string(),
-		options: z.array(
-			z.object({
-				value: z.string(),
-				variants: z.array(z.number().int()),
-			}),
-		),
-	}),
-);
+interface SizeOption {
+	value: string;
+	variants: number[];
+}
 
-type ProductInfo = z.infer<typeof productInfoSchema>;
+interface OptionGroup {
+	name: string;
+	type: string;
+	options: SizeOption[];
+}
+
+// Validação à mão, sem Zod: a primeira validação do Zod em cada isolate custava
+// ~1,7 ms dos 10 ms de CPU, e o Zod sozinho ocupava quase todo o pacote do Worker.
+
+function invalid(path: string, expected: string): never {
+	throw new Error(`${path}: esperava ${expected}`);
+}
+
+function asRecord(value: unknown, path: string): Record<string, unknown> {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) invalid(path, 'objeto');
+	return value as Record<string, unknown>;
+}
+
+function asArray(value: unknown, path: string): unknown[] {
+	if (!Array.isArray(value)) invalid(path, 'array');
+	return value;
+}
+
+function asString(value: unknown, path: string): string {
+	if (typeof value !== 'string') invalid(path, 'texto');
+	return value;
+}
+
+function asInt(value: unknown, path: string): number {
+	if (!Number.isInteger(value)) invalid(path, 'inteiro');
+	return value as number;
+}
+
+function toProductInfo(raw: unknown): ProductInfo {
+	const info = asRecord(raw, 'productInfo');
+	const name = asString(info.name, 'name');
+	if (name.trim() === '') invalid('name', 'texto não vazio');
+	const variants = asArray(info.variants, 'variants').map((item, i) => {
+		const v = asRecord(item, `variants[${i}]`);
+		if (typeof v.isMaster !== 'boolean') invalid(`variants[${i}].isMaster`, 'booleano');
+		const price = asInt(v.price, `variants[${i}].price`);
+		if (price <= 0) invalid(`variants[${i}].price`, 'preço positivo');
+		return { id: asInt(v.id, `variants[${i}].id`), isMaster: v.isMaster, price };
+	});
+	if (variants.length === 0) invalid('variants', 'pelo menos uma variante');
+	return { name, variants };
+}
+
+function toOptionGroups(raw: unknown): OptionGroup[] {
+	return asArray(raw, 'options').map((item, i) => {
+		const g = asRecord(item, `options[${i}]`);
+		return {
+			name: asString(g.name, `options[${i}].name`),
+			type: asString(g.type, `options[${i}].type`),
+			options: asArray(g.options, `options[${i}].options`).map((opt, j) => {
+				const o = asRecord(opt, `options[${i}].options[${j}]`);
+				return {
+					value: asString(o.value, `options[${i}].options[${j}].value`),
+					variants: asArray(o.variants, `options[${i}].options[${j}].variants`).map((id, k) =>
+						asInt(id, `options[${i}].options[${j}].variants[${k}]`),
+					),
+				};
+			}),
+		};
+	});
+}
 
 /** Acha o JSON depois de `marker` e valida; qualquer falha vira ParseError do campo. */
-function readJsonAfter<T>(html: string, marker: RegExp, schema: z.ZodType<T>, field: string): T {
+function readJsonAfter<T>(html: string, marker: RegExp, validate: (raw: unknown) => T, field: string): T {
 	const m = marker.exec(html);
 	if (!m) throw new ParseError(field, 'bloco não encontrado');
 	const start = m.index + m[0].length - 1; // o marcador termina no { ou [
@@ -56,22 +104,19 @@ function readJsonAfter<T>(html: string, marker: RegExp, schema: z.ZodType<T>, fi
 	} catch (e) {
 		throw new ParseError(field, `JSON inválido (${(e as Error).message})`);
 	}
-	const parsed = schema.safeParse(raw);
-	if (!parsed.success) throw new ParseError(field, `formato inesperado (${parsed.error.issues[0]?.message})`);
-	return parsed.data;
+	try {
+		return validate(raw);
+	} catch (e) {
+		throw new ParseError(field, `formato inesperado (${(e as Error).message})`);
+	}
 }
 
 function readProductInfo(html: string): ProductInfo {
-	return readJsonAfter(html, /window\.productInfo\s*=\s*\{/, productInfoSchema, 'productInfo');
+	return readJsonAfter(html, /window\.productInfo\s*=\s*\{/, toProductInfo, 'productInfo');
 }
 
-function readSizeOptions(html: string): Array<{ value: string; variants: number[] }> {
-	const groups = readJsonAfter(
-		html,
-		/el\s*:\s*['"]#option-selector['"][\s\S]{0,2000}?options\s*:\s*\[/,
-		optionGroupsSchema,
-		'opções',
-	);
+function readSizeOptions(html: string): SizeOption[] {
+	const groups = readJsonAfter(html, /el\s*:\s*['"]#option-selector['"][\s\S]{0,2000}?options\s*:\s*\[/, toOptionGroups, 'opções');
 	const size = groups.find((g) => g.type === 'size') ?? groups.find((g) => g.name === 'Tamanho');
 	if (!size || size.options.length === 0) throw new ParseError('tamanhos', 'grupo de tamanhos não encontrado');
 	return size.options;
@@ -91,7 +136,7 @@ function readStocks(html: string): Map<number, number> {
 	return stocks;
 }
 
-function buildSizes(options: Array<{ value: string; variants: number[] }>, stocks: Map<number, number>): SizeState[] {
+function buildSizes(options: SizeOption[], stocks: Map<number, number>): SizeState[] {
 	return options.map((option) => {
 		let stock = 0;
 		for (const id of option.variants) {
