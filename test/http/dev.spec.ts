@@ -86,6 +86,7 @@ describe('rotas /dev/*', () => {
 			'<b>Loja fechou: Loja Exemplo</b>',
 			'<b>Loja reabriu: Loja Exemplo</b>',
 		]);
+		expect(sent.map((m) => m.photoUrl !== undefined)).toEqual([false, true, true, false, false, false]);
 		expect((await handleRequest(request('/dev/telegram', { method: 'GET', token: TOKEN }), devEnv(), DEPS)).status).toBe(405);
 	});
 

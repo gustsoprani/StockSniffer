@@ -21,8 +21,9 @@ const MINUTE = 60 * 1000;
 
 /**
  * Visitas por execução do Cron (uma por minuto), nunca duas na mesma loja. Cada
- * visita gasta até 7 buscas externas (a página, 5 redirecionamentos e um envio
- * ao Telegram); com o limite de 50 por chamada, o teto seguro é 7.
+ * visita gasta até 8 buscas externas (a página, 5 redirecionamentos e o alerta,
+ * que pode ir com foto e, se a foto falhar, de novo só com o texto); com o
+ * limite de 50 por chamada, o teto seguro é 6.
  */
 export const SOURCES_PER_RUN = 3;
 

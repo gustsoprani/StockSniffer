@@ -173,3 +173,6 @@ docs/PROJETO.md
 
 # HTML completo das lojas, só para depuração (tem dados de clientes)
 test/fixtures/raw/
+
+# dados reais do monitoramento (SQL de cadastro, listas de produtos)
+local/

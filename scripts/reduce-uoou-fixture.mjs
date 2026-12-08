@@ -55,6 +55,10 @@ const reviewAuthors = new Set();
 // Título.
 parts.push(/<title>[\s\S]*?<\/title>/.exec(html)[0]);
 
+// Foto principal, para os alertas.
+const ogImage = /<meta\b[^>]*property="og:image"[^>]*>/.exec(html);
+if (ogImage) parts.push(ogImage[0]);
+
 // JSON-LD Product, sem avaliações e com descrição curta.
 for (const m of html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/g)) {
 	const data = JSON.parse(m[1]);

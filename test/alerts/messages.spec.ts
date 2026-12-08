@@ -3,19 +3,14 @@ import { escapeHtml, sourceAlertMessage, sourceFailingMessage, storeClosedMessag
 import type { SourceState } from '../../src/db/types';
 
 const CTX = {
-	product: { id: 7, name: 'Calça <baggy> & cia' },
+	product: { name: 'Calça <baggy> & cia' },
 	store: { name: 'Loja Exemplo' },
 	source: { url: 'https://loja.example/p/calca', sizeLabel: '42' },
 };
 
 const STATE: SourceState = { priceCents: 26242, pixPriceCents: 24930, listPriceCents: 34990, available: true, stock: 1 };
 
-const BUTTONS = [
-	[
-		{ text: 'Abrir na loja', url: 'https://loja.example/p/calca' },
-		{ text: 'Pausar', callbackData: 'pause:7' },
-	],
-];
+const BUTTONS = [[{ text: 'Abrir na loja', url: 'https://loja.example/p/calca' }]];
 
 describe('escapeHtml', () => {
 	it('escapa o que o HTML do Telegram exige, e as aspas', () => {
@@ -40,6 +35,12 @@ describe('sourceAlertMessage', () => {
 			].join('\n'),
 		);
 		expect(message.buttons).toEqual(BUTTONS);
+		expect(message).not.toHaveProperty('photoUrl');
+	});
+
+	it('com a foto da página, a mensagem leva photoUrl', () => {
+		const message = sourceAlertMessage(CTX, STATE, [{ type: 'restock' }], 'https://cdn.example/calca.jpg');
+		expect(message.photoUrl).toBe('https://cdn.example/calca.jpg');
 	});
 
 	it('preço, promoção e queda, com o destaque do menor preço', () => {

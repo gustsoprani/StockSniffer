@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { countInternalLinks, findJsonLdProduct, jsonLdBlocks, pageTitle, readBalancedDiv, readBalancedJson } from '../../src/lib/html';
+import {
+	countInternalLinks,
+	findJsonLdProduct,
+	jsonLdBlocks,
+	metaContent,
+	ogImageUrl,
+	pageTitle,
+	readBalancedDiv,
+	readBalancedJson,
+} from '../../src/lib/html';
 
 describe('readBalancedJson', () => {
 	it('para no fechamento certo, ignorando chaves dentro de strings', () => {
@@ -63,6 +72,44 @@ describe('pageTitle', () => {
 
 	it('corta títulos enormes', () => {
 		expect(pageTitle(`<title>${'a'.repeat(500)}</title>`)).toHaveLength(200);
+	});
+});
+
+describe('metaContent', () => {
+	const HTML = [
+		'<meta charset="utf-8">',
+		'<meta name="description" content="Calça jeans">',
+		'<meta property="og:image:width" content="1100">',
+		`<meta content='https://cdn.example/a.jpg?w=1&amp;h=2' property='og:image' />`,
+		'<meta property="og:image" content="https://cdn.example/segunda.jpg">',
+	].join('\n');
+
+	it('acha a meta por property ou name, com os atributos em qualquer ordem e as entidades decodificadas', () => {
+		expect(metaContent(HTML, 'description')).toBe('Calça jeans');
+		expect(metaContent(HTML, 'og:image')).toBe('https://cdn.example/a.jpg?w=1&h=2');
+		expect(metaContent(HTML, 'OG:Image')).toBe('https://cdn.example/a.jpg?w=1&h=2');
+	});
+
+	it('não confunde data-name com name', () => {
+		expect(metaContent('<meta data-name="og:image" content="x">', 'og:image')).toBeNull();
+	});
+
+	it('null sem a meta ou com content vazio', () => {
+		expect(metaContent(HTML, 'og:title')).toBeNull();
+		expect(metaContent('<meta property="og:image" content="  ">', 'og:image')).toBeNull();
+		expect(metaContent('<meta property="og:image">', 'og:image')).toBeNull();
+	});
+});
+
+describe('ogImageUrl', () => {
+	const og = (content: string) => `<meta property="og:image" content="${content}">`;
+
+	it('aceita só link http(s) completo', () => {
+		expect(ogImageUrl(og('https://cdn.example/tr:w-1100/a.jpg'))).toBe('https://cdn.example/tr:w-1100/a.jpg');
+		expect(ogImageUrl(og('http://cdn.example/a.jpg'))).toBe('http://cdn.example/a.jpg');
+		expect(ogImageUrl(og('/img/a.jpg'))).toBeNull();
+		expect(ogImageUrl(og('data:image/png;base64,AAAA'))).toBeNull();
+		expect(ogImageUrl('<html></html>')).toBeNull();
 	});
 });
 

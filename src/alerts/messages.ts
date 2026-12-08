@@ -13,7 +13,7 @@ export function escapeHtml(text: string): string {
 }
 
 export interface SourceContext {
-	product: Pick<Product, 'id' | 'name'>;
+	product: Pick<Product, 'name'>;
 	store: Pick<Store, 'name'>;
 	source: Pick<Source, 'url' | 'sizeLabel'>;
 }
@@ -43,21 +43,24 @@ function units(stock: number): string {
 	return stock === 1 ? '1 unidade' : `${stock} unidades`;
 }
 
-function sourceButtons({ product, source }: SourceContext): InlineButton[][] {
-	return [
-		[
-			{ text: 'Abrir na loja', url: source.url },
-			{ text: 'Pausar', callbackData: `pause:${product.id}` },
-		],
-	];
+function sourceButtons({ source }: SourceContext): InlineButton[][] {
+	return [[{ text: 'Abrir na loja', url: source.url }]];
 }
 
 function sourceHeader({ store, source }: SourceContext): string {
 	return `${escapeHtml(store.name)} · tamanho ${escapeHtml(source.sizeLabel)}`;
 }
 
-/** Alertas de preço e estoque de uma checagem, numa mensagem só, uma linha por gatilho, na ordem recebida. */
-export function sourceAlertMessage(ctx: SourceContext, state: SourceState, triggers: readonly SourceTrigger[]): TelegramMessage {
+/**
+ * Alertas de preço e estoque de uma checagem, numa mensagem só, uma linha por
+ * gatilho, na ordem recebida. Com `photoUrl`, a mensagem leva a foto da peça.
+ */
+export function sourceAlertMessage(
+	ctx: SourceContext,
+	state: SourceState,
+	triggers: readonly SourceTrigger[],
+	photoUrl?: string,
+): TelegramMessage {
 	const lines = triggers.map(triggerLine);
 	const details = [
 		sourceHeader(ctx),
@@ -67,7 +70,7 @@ export function sourceAlertMessage(ctx: SourceContext, state: SourceState, trigg
 		...(state.stock !== null ? [`Estoque: ${units(state.stock)}`] : []),
 	];
 	const html = [`<b>${escapeHtml(ctx.product.name)}</b>`, ...lines.map(escapeHtml), '', ...details].join('\n');
-	return { html, buttons: sourceButtons(ctx) };
+	return { html, buttons: sourceButtons(ctx), ...(photoUrl && { photoUrl }) };
 }
 
 function failureDetail(outcome: Exclude<Outcome, 'ok' | 'store_closed'>, error: LastError): string {

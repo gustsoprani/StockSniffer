@@ -7,12 +7,14 @@
  *   (tamanho esgotado vem com `variants: []`);
  * - estoque por variante: `#product-variants > div[data-variant-stock]`;
  * - Pix e preço "De": dentro de `div[slot="<variante>"]`. Produto todo
- *   esgotado não tem slots, e aí Pix e "De" ficam sem valor.
+ *   esgotado não tem slots, e aí Pix e "De" ficam sem valor;
+ * - foto principal: `<meta property="og:image">`. É opcional: sem ela, o
+ *   alerta sai só com o texto.
  *
  * A página também traz cards de outros produtos com o próprio "De:" e Pix,
  * então esses dois valores só são lidos dentro dos slots do produto.
  */
-import { findJsonLdProduct, readBalancedDiv, readBalancedJson } from '../lib/html';
+import { findJsonLdProduct, ogImageUrl, readBalancedDiv, readBalancedJson } from '../lib/html';
 import { parseBrl } from '../lib/money';
 import { ParseError, type ProductSnapshot, type SizeState, type StoreAdapter } from './types';
 
@@ -187,6 +189,8 @@ export function parseUoou(html: string): ProductSnapshot {
 
 	const master = info.variants.find((v) => v.isMaster) ?? info.variants[0];
 	const snapshot: ProductSnapshot = { title: info.name.trim(), priceCents: master.price, sizes };
+	const imageUrl = ogImageUrl(html);
+	if (imageUrl) snapshot.imageUrl = imageUrl;
 
 	// Prefere o slot de uma variante com estoque: o Pix informado é o de algo que dá para comprar.
 	const slots = slotContents(html);

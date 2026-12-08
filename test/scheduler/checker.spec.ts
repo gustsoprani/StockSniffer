@@ -51,7 +51,8 @@ describe('Checker (Durable Object)', () => {
 		await getChecker(env).runDue(NOW);
 
 		// Os testes usam um token falso (vitest.config.mts), e o fetch falso devolve HTML em vez do JSON do Telegram.
-		expect(fetchSpy).toHaveBeenCalledWith('https://api.telegram.org/bottelegram-token-de-teste/sendMessage', expect.anything());
+		// A fixture tem foto, então o alerta sai pelo sendPhoto.
+		expect(fetchSpy).toHaveBeenCalledWith('https://api.telegram.org/bottelegram-token-de-teste/sendPhoto', expect.anything());
 		expect(error).toHaveBeenCalledWith(
 			expect.objectContaining({
 				message: 'alerta',
