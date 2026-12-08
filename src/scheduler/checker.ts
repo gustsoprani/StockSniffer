@@ -12,6 +12,8 @@ export class Checker extends DurableObject<Env> {
 	/** Uma execução do agendador. */
 	async runDue(now: number): Promise<RunReport> {
 		const report = await runDueChecks(this.env.DB, now);
+		// O D1 só guarda o último resultado de cada fonte; o histórico das checagens fica no log.
+		for (const check of report.checked) console.log(checkLog(check, now));
 		for (const { sourceId, message } of report.errors) console.error(`checagem da fonte ${sourceId} falhou: ${message}`);
 		return report;
 	}
@@ -20,6 +22,13 @@ export class Checker extends DurableObject<Env> {
 	async checkOne(sourceId: number, now: number): Promise<CheckReport> {
 		return checkSource(this.env.DB, sourceId, now);
 	}
+}
+
+/** O Observability indexa os campos do objeto: dá para filtrar e agrupar por `outcome`, por exemplo. */
+function checkLog(check: CheckReport, now: number) {
+	const { sourceId, outcome, state, error, snapshotRecorded, nextCheckAt } = check;
+	const nextCheckInMin = Number(((nextCheckAt - now) / 60_000).toFixed(1));
+	return { message: 'checagem', sourceId, outcome, state, error, snapshotRecorded, nextCheckInMin };
 }
 
 /** Todas as chamadas vão para a mesma instância. */

@@ -35,6 +35,14 @@ describe('Checker (Durable Object)', () => {
 		expect(fetchSpy).toHaveBeenCalledOnce();
 	});
 
+	it('runDue registra cada checagem no log', async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		await getChecker(env).runDue(NOW);
+		expect(log).toHaveBeenCalledWith(
+			expect.objectContaining({ message: 'checagem', sourceId: source.id, outcome: 'ok', nextCheckInMin: expect.any(Number) }),
+		);
+	});
+
 	it('runDue sem fonte vencida não checa nada', async () => {
 		expect(await getChecker(env).runDue(NOW - 1)).toEqual({ checked: [], errors: [] });
 		expect(fetchSpy).not.toHaveBeenCalled();
