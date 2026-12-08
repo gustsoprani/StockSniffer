@@ -109,6 +109,21 @@ export async function saveCheckSuccess(
 		.run();
 }
 
+/**
+ * Checagem ok cujo alerta não saiu (o Telegram falhou). Atualiza a agenda, mas
+ * não o estado: a próxima checagem compara de novo com o estado anterior e
+ * tenta mandar o alerta outra vez.
+ */
+export async function saveCheckOkKeepingState(db: D1Database, sourceId: number, nextCheckAt: number, now: number): Promise<void> {
+	await db
+		.prepare(
+			`UPDATE sources SET last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, next_check_at = ?
+			 WHERE id = ?`,
+		)
+		.bind(now, nextCheckAt, sourceId)
+		.run();
+}
+
 export interface CheckFailure {
 	outcome: Exclude<Outcome, 'ok'>;
 	error: LastError;

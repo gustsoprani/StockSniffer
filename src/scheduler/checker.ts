@@ -1,6 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
-import { type CheckReport, checkSource } from '../check/check-source';
+import type { AlertReport } from '../alerts/send';
+import { type CheckDeps, type CheckReport, checkSource } from '../check/check-source';
 import { type StoreCheckReport, checkStore } from '../check/check-store';
+import { notifierFromEnv } from '../telegram/client';
 import { type RunReport, runDueChecks } from './run';
 
 /**
@@ -12,25 +14,43 @@ import { type RunReport, runDueChecks } from './run';
 export class Checker extends DurableObject<Env> {
 	/** Uma execução do agendador. */
 	async runDue(now: number): Promise<RunReport> {
-		const report = await runDueChecks(this.env.DB, now);
+		const report = await runDueChecks(this.env.DB, now, this.deps());
 		// O D1 só guarda o último resultado de cada fonte; o histórico das checagens fica no log.
-		for (const store of report.stores) console.log(storeLog(store, now));
-		for (const check of report.checked) console.log(checkLog(check, now));
+		for (const store of report.stores) {
+			console.log(storeLog(store, now));
+			logAlerts({ storeId: store.storeId }, store.alerts);
+		}
+		for (const check of report.checked) {
+			console.log(checkLog(check, now));
+			logAlerts({ sourceId: check.sourceId }, check.alerts);
+		}
 		for (const { subject, id, message } of report.errors) {
 			console.error(`checagem da ${subject === 'store' ? 'loja' : 'fonte'} ${id} falhou: ${message}`);
 		}
 		return report;
 	}
 
-	/** Checa uma fonte agora, fora da fila. */
+	/** Checa uma fonte agora, fora da fila. Os alertas saem como numa checagem do Cron. */
 	async checkOne(sourceId: number, now: number): Promise<CheckReport> {
-		return checkSource(this.env.DB, sourceId, now);
+		return checkSource(this.env.DB, sourceId, now, this.deps());
 	}
 
 	/** Checa a home de uma loja agora, fora da fila. */
 	async checkStoreOne(storeId: number, now: number): Promise<StoreCheckReport> {
-		return checkStore(this.env.DB, storeId, now);
+		return checkStore(this.env.DB, storeId, now, this.deps());
 	}
+
+	private deps(): Partial<CheckDeps> {
+		return { notify: notifierFromEnv(this.env) };
+	}
+}
+
+/** Uma linha por mensagem; a que não saiu vai como erro, para aparecer no filtro de erros do Observability. */
+function logAlerts(subject: { sourceId: number } | { storeId: number }, alerts: AlertReport | undefined) {
+	if (!alerts) return;
+	const line = { message: 'alerta', ...subject, types: alerts.types, error: alerts.error };
+	if (alerts.error) console.error(line);
+	else console.log(line);
 }
 
 function minutesUntil(at: number, now: number): number {

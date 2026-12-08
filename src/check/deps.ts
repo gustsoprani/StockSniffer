@@ -1,4 +1,5 @@
 import { FetchError, type PageFetcher, fetchPage } from '../fetcher';
+import type { Notifier } from '../telegram/client';
 import type { FetchResult } from './classify';
 
 /** O que as checagens recebem de fora; os testes trocam o buscador e o sorteio. */
@@ -6,6 +7,11 @@ export interface CheckDeps {
 	fetcher: PageFetcher;
 	/** Número em [0, 1), como o Math.random; sorteia a variação do intervalo até a próxima checagem. */
 	random: () => number;
+	/**
+	 * Envio dos alertas. Sem ele, a checagem não avalia alerta nenhum: é o caso
+	 * dos testes que não tratam de alerta. O Checker sempre passa o do Telegram.
+	 */
+	notify?: Notifier;
 }
 
 const DEFAULT_DEPS: CheckDeps = { fetcher: fetchPage, random: Math.random };

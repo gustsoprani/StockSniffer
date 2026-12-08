@@ -1,5 +1,7 @@
+import { type AlertReport, sendSourceAlerts, sendSourceFailingAlert, sendStoreClosedAlert } from '../alerts/send';
+import { applyAlertChanges } from '../db/alerts';
 import { insertSnapshot, getLatestSnapshot } from '../db/snapshots';
-import { getSource, saveCheckFailure, saveCheckSuccess } from '../db/sources';
+import { getSource, saveCheckFailure, saveCheckOkKeepingState, saveCheckSuccess } from '../db/sources';
 import { closeStore, getStore, requestClosureCheck } from '../db/stores';
 import type { LastError, Outcome, SourceState } from '../db/types';
 import { nextCheckAt, nextStoreCheckAt } from '../scheduler/next-check';
@@ -22,16 +24,18 @@ export interface CheckReport {
 	nextCheckAt: number;
 	/** Esta checagem fechou a loja (o `detectClosed` do módulo reconheceu a página de bloqueio). */
 	storeClosed?: boolean;
+	/** Alertas mandados, ou que tentaram sair, nesta checagem. */
+	alerts?: AlertReport;
 }
 
 /**
  * Checa uma fonte: busca a página, classifica e grava o resultado e a próxima
  * checagem na fonte e no histórico. Com `store_closed`, mexe também na loja:
  * fecha direto quando o módulo reconheceu a página de bloqueio; senão, marca a
- * confirmação pela home.
+ * confirmação pela home. Com `deps.notify`, manda os alertas da seção 7.2.
  */
 export async function checkSource(db: D1Database, sourceId: number, now: number, deps: Partial<CheckDeps> = {}): Promise<CheckReport> {
-	const { fetcher, random } = resolveDeps(deps);
+	const { fetcher, random, notify } = resolveDeps(deps);
 	const source = await getSource(db, sourceId);
 	if (!source) throw new Error(`fonte ${sourceId} não existe`);
 	const store = await getStore(db, source.storeId);
@@ -44,10 +48,18 @@ export async function checkSource(db: D1Database, sourceId: number, now: number,
 	if (result.outcome === 'ok') {
 		const state = toSourceState(result.snapshot, source.sizeLabel);
 		const next = nextCheckAt({ outcome: 'ok', state }, now, random);
+		const report = { sourceId, outcome: 'ok', title: result.snapshot.title, state, nextCheckAt: next } as const;
+		const alerts = notify && (await sendSourceAlerts(db, source, store, state, notify));
+		if (alerts && alerts.report?.error) {
+			// O alerta não saiu: sem snapshot e sem estado novo, a próxima checagem enxerga a mesma mudança e tenta de novo.
+			await saveCheckOkKeepingState(db, sourceId, next, now);
+			return { ...report, snapshotRecorded: false, alerts: alerts.report };
+		}
 		const record = shouldRecordSnapshot(await getLatestSnapshot(db, sourceId), state, now);
 		if (record) await insertSnapshot(db, { sourceId, checkedAt: now, ...state, sizes: result.snapshot.sizes });
 		await saveCheckSuccess(db, sourceId, { state, nextCheckAt: next }, now);
-		return { sourceId, outcome: 'ok', title: result.snapshot.title, state, snapshotRecorded: record, nextCheckAt: next };
+		if (alerts) await applyAlertChanges(db, { subjectType: 'source', subjectId: sourceId }, alerts.changes, now);
+		return { ...report, snapshotRecorded: record, ...(alerts?.report && { alerts: alerts.report }) };
 	}
 
 	const storeClosed = result.outcome === 'store_closed';
@@ -55,12 +67,19 @@ export async function checkSource(db: D1Database, sourceId: number, now: number,
 	const next = nextCheckAt({ outcome: result.outcome, failCount }, now, random);
 	await saveCheckFailure(db, sourceId, { outcome: result.outcome, error: result.error, failCount, nextCheckAt: next }, now);
 	const report: CheckReport = { sourceId, outcome: result.outcome, error: result.error, snapshotRecorded: false, nextCheckAt: next };
-	if (!storeClosed) return report;
+	if (result.outcome !== 'store_closed') {
+		const failure = { outcome: result.outcome, error: result.error, failCount };
+		const alerts = notify && (await sendSourceFailingAlert(db, source, store, failure, notify, now));
+		return alerts ? { ...report, alerts } : report;
+	}
 
 	if (!result.storeClosedConfirmed) {
 		await requestClosureCheck(db, store.id, now);
 		return report;
 	}
 	const closure = { closedUrl: result.error.finalUrl ?? source.url, nextCheckAt: nextStoreCheckAt(now, random) };
-	return { ...report, storeClosed: await closeStore(db, store.id, closure, now) };
+	const closed = await closeStore(db, store.id, closure, now);
+	const alerts =
+		closed && notify ? await sendStoreClosedAlert(db, store, { closedUrl: closure.closedUrl, since: now }, notify, now) : undefined;
+	return { ...report, storeClosed: closed, ...(alerts && { alerts }) };
 }

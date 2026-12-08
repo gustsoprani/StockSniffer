@@ -4,6 +4,7 @@ import { type CheckDeps, type CheckReport, checkSource } from '../../src/check/c
 import { type StoreCheckReport, checkStore } from '../../src/check/check-store';
 import { type RouterDeps, type RouterEnv, handleRequest } from '../../src/http/router';
 import { type RunReport, runDueChecks } from '../../src/scheduler/run';
+import type { Notifier, TelegramMessage } from '../../src/telegram/client';
 import { NOW, seed } from '../db/helpers';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
@@ -16,13 +17,18 @@ const CHECK_DEPS: CheckDeps = {
 };
 
 /** O Checker roda aqui mesmo, com o buscador falso, em vez de no Durable Object. */
+const CHECKER: RouterDeps['checker'] = {
+	checkOne: (sourceId, now) => checkSource(env.DB, sourceId, now, CHECK_DEPS),
+	checkStoreOne: (storeId, now) => checkStore(env.DB, storeId, now, CHECK_DEPS),
+	runDue: (now) => runDueChecks(env.DB, now, CHECK_DEPS),
+};
+
 const DEPS: RouterDeps = {
-	checker: {
-		checkOne: (sourceId, now) => checkSource(env.DB, sourceId, now, CHECK_DEPS),
-		checkStoreOne: (storeId, now) => checkStore(env.DB, storeId, now, CHECK_DEPS),
-		runDue: (now) => runDueChecks(env.DB, now, CHECK_DEPS),
-	},
+	checker: CHECKER,
 	now: () => NOW,
+	notify: async () => {
+		throw new Error('este teste não manda mensagem');
+	},
 };
 
 function devEnv(overrides: Partial<RouterEnv> = {}): RouterEnv {
@@ -60,6 +66,37 @@ describe('rotas /dev/*', () => {
 		const report = await response.json<RunReport>();
 		expect(report.checked).toMatchObject([{ sourceId: source.id, outcome: 'ok' }]);
 		expect(report.errors).toEqual([]);
+	});
+
+	it('/dev/telegram manda as mensagens de exemplo, na ordem', async () => {
+		const sent: TelegramMessage[] = [];
+		const notify: Notifier = async (message) => {
+			sent.push(message);
+		};
+		const response = await handleRequest(request('/dev/telegram', { token: TOKEN }), devEnv(), { ...DEPS, notify });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ sent: 6 });
+		expect(sent).toHaveLength(6);
+		expect(sent[0].html).toContain('Teste do StockSniffer');
+		expect(sent.map((m) => m.html.split('\n')[0])).toEqual([
+			'<b>Teste do StockSniffer</b>',
+			'<b>Calça de exemplo</b>',
+			'<b>Calça de exemplo</b>',
+			'<b>Fonte com problema: Calça de exemplo</b>',
+			'<b>Loja fechou: Loja Exemplo</b>',
+			'<b>Loja reabriu: Loja Exemplo</b>',
+		]);
+		expect((await handleRequest(request('/dev/telegram', { method: 'GET', token: TOKEN }), devEnv(), DEPS)).status).toBe(405);
+	});
+
+	it('/dev/telegram para na primeira falha e devolve o erro', async () => {
+		let calls = 0;
+		const notify: Notifier = async () => {
+			if (++calls === 3) throw new Error('o Telegram recusou a mensagem (HTTP 400): Bad Request');
+		};
+		const response = await handleRequest(request('/dev/telegram', { token: TOKEN }), devEnv(), { ...DEPS, notify });
+		expect(response.status).toBe(502);
+		expect(await response.json()).toEqual({ sent: 2, error: 'o Telegram recusou a mensagem (HTTP 400): Bad Request' });
 	});
 
 	it.each([['0'], [undefined]])('DEV_ROUTES=%s: 404, mesmo com o token certo', async (devRoutes) => {

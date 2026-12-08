@@ -3,6 +3,7 @@
  * depois, o webhook do Telegram), então um switch simples basta e evita dependência.
  */
 import { getChecker } from '../scheduler/checker';
+import { notifierFromEnv } from '../telegram/client';
 import { type DevDeps, type DevEnv, handleDev } from './dev';
 
 export type RouterEnv = DevEnv;
@@ -16,7 +17,7 @@ export async function handleRequest(request: Request, env: RouterEnv, deps?: Rou
 		return Response.json({ ok: true });
 	}
 	if (url.pathname.startsWith('/dev/')) {
-		return handleDev(request, env, url.pathname, deps ?? { checker: getChecker(env), now: () => Date.now() });
+		return handleDev(request, env, url.pathname, deps ?? { checker: getChecker(env), now: () => Date.now(), notify: notifierFromEnv(env) });
 	}
 
 	return new Response('Not Found', { status: 404 });
