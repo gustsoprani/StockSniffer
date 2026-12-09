@@ -22,7 +22,7 @@ export interface WebhookEnv {
 }
 
 export interface WebhookDeps {
-	checker: Pick<CheckerApi, 'checkOne'>;
+	checker: Pick<CheckerApi, 'checkOne' | 'preview'>;
 	now: () => number;
 	bot: TelegramBot;
 }

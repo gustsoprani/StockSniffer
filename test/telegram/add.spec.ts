@@ -1,0 +1,466 @@
+import { env } from 'cloudflare:workers';
+import { describe, expect, it } from 'vitest';
+import { checkSource } from '../../src/check/check-source';
+import { previewPage } from '../../src/check/preview';
+import { PENDING_ACTION_TTL_MS } from '../../src/config';
+import { listActiveAlertTypes } from '../../src/db/alerts';
+import { getPendingAction, setPendingAction } from '../../src/db/pending';
+import { createProduct, createTrackedProduct, listProducts } from '../../src/db/products';
+import { createSource, getSourceByUrl } from '../../src/db/sources';
+import { createStore, getStoreByDomain } from '../../src/db/stores';
+import type { PageFetcher } from '../../src/fetcher';
+import { uoou } from '../../src/stores/uoou';
+import { productName } from '../../src/telegram/add';
+import type { InlineButton } from '../../src/telegram/client';
+import { type BotContext, handleUpdate } from '../../src/telegram/commands';
+import { NOW } from '../db/helpers';
+import categoria from '../fixtures/uoou-categoria.html?raw';
+import parcial from '../fixtures/uoou-produto-parcial.html?raw';
+import { CHAT_ID, callbackUpdate, fakeBot, messageUpdate } from './helpers';
+
+const MINUTE = 60 * 1000;
+
+const URL_PRODUTO = 'https://www.loja-uoou.com.br/produto/calca-teste-escura';
+
+/** og:image da fixture parcial. */
+const PHOTO =
+	'https://adaptive-images.uooucdn.com.br/tr:w-1100,h-1594,c-at_max,pr-true,q-90/a00001-teste00001/pv/62/72/8e/8546bfbdc2084556d8313c3abe.jpg';
+
+const PRICES = 'Pix R$ 282,54 · cartão R$ 297,41';
+
+/** Bot falso e prévia que lê a fixture no lugar da loja, como o Durable Object faria. */
+function setup(html = parcial) {
+	const telegram = fakeBot();
+	const previewed: string[] = [];
+	const fetcher: PageFetcher = async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html });
+	const ctx: BotContext = {
+		db: env.DB,
+		bot: telegram.bot,
+		checker: {
+			checkOne: (sourceId, now) => checkSource(env.DB, sourceId, now, { fetcher, random: () => 0.5 }),
+			preview: async (url) => {
+				previewed.push(url);
+				return previewPage(url, uoou, fetcher);
+			},
+		},
+		chatId: CHAT_ID,
+		now: NOW,
+		random: () => 0.5,
+	};
+	return {
+		...telegram,
+		ctx,
+		previewed,
+		run: (text: string) => handleUpdate(messageUpdate(text), ctx),
+		click: (data: string, buttons?: InlineButton[][]) => handleUpdate(callbackUpdate(data, buttons), ctx),
+	};
+}
+
+async function seedUoouStore() {
+	return createStore(env.DB, { domain: 'loja-uoou.com.br', adapterId: 'uoou', name: 'Loja Uoou' }, NOW - 1000);
+}
+
+/** A marca do cadastro, lida dos botões da prévia. */
+function tokenOf(buttons: InlineButton[][] | undefined): string {
+	const data = buttons?.flat().find((b) => 'callbackData' in b)?.callbackData ?? '';
+	const match = /^add:([0-9a-f]{8}):/.exec(data);
+	if (!match) throw new Error(`sem botão do /add: ${data}`);
+	return match[1];
+}
+
+async function count(table: string): Promise<number> {
+	const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>();
+	return row?.n ?? 0;
+}
+
+describe('/add: prévia', () => {
+	it('mostra a foto, os preços e um botão por tamanho, e espera a escolha', async () => {
+		await seedUoouStore();
+		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}?utm_source=instagram#fotos`);
+
+		expect(s.previewed).toEqual([URL_PRODUTO]);
+		expect(s.sent).toHaveLength(1);
+		const [preview] = s.sent;
+		const token = tokenOf(preview.buttons);
+		expect(preview).toEqual({
+			html: ['<b>Calça de teste escura</b>', `Loja Uoou · ${PRICES} · De R$ 349,90`, '', 'Qual o seu tamanho?'].join('\n'),
+			photoUrl: PHOTO,
+			buttons: [
+				[
+					{ text: '36 · esgotado', callbackData: `add:${token}:0` },
+					{ text: '38 · esgotado', callbackData: `add:${token}:1` },
+				],
+				[
+					{ text: '40 · esgotado', callbackData: `add:${token}:2` },
+					{ text: '42 · 2 un.', callbackData: `add:${token}:3` },
+				],
+				[
+					{ text: '44 · esgotado', callbackData: `add:${token}:4` },
+					{ text: '46 · esgotado', callbackData: `add:${token}:5` },
+				],
+				[
+					{ text: '48 · 3 un.', callbackData: `add:${token}:6` },
+					{ text: '50 · esgotado', callbackData: `add:${token}:7` },
+				],
+				[
+					{ text: '52 · esgotado', callbackData: `add:${token}:8` },
+					{ text: '54 · esgotado', callbackData: `add:${token}:9` },
+				],
+				[{ text: 'Cancelar', callbackData: `add:${token}:cancel` }],
+			],
+		});
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({ kind: 'add_size', draft: { token, url: URL_PRODUTO } });
+		// Nada é gravado antes do fim.
+		expect(await count('products')).toBe(0);
+		expect(await count('sources')).toBe(0);
+	});
+
+	it('/add sem o link (pelo menu) pergunta, e o link vem na mensagem seguinte, mesmo no meio de um texto', async () => {
+		const s = setup();
+		await s.run('/add');
+		expect(s.sent.map((m) => m.html)).toEqual(['Mande o link da peça. Para desistir, /cancelar.']);
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toEqual({ kind: 'add_url' });
+
+		await s.run(`Olha essa calça: ${URL_PRODUTO}`);
+		expect(s.previewed).toEqual([URL_PRODUTO]);
+		// Sem a loja no banco, o nome vem do domínio (a fixture não tem og:site_name).
+		expect(s.sent[1].html.split('\n')[1]).toBe(`loja-uoou.com.br · ${PRICES} · De R$ 349,90`);
+	});
+
+	it('mensagem sem link pede de novo e continua esperando', async () => {
+		const s = setup();
+		await s.run('/add');
+		await s.run('quero aquela calça');
+		await s.run('/add calça');
+		expect(s.sent.slice(1).map((m) => m.html)).toEqual([
+			'Não achei um link nessa mensagem. Mande o link da peça, ou /cancelar para desistir.',
+			'Não achei um link nessa mensagem. Mande o link da peça, ou /cancelar para desistir.',
+		]);
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toEqual({ kind: 'add_url' });
+		expect(s.previewed).toEqual([]);
+	});
+
+	it('loja sem módulo não chega a ser buscada', async () => {
+		const s = setup();
+		await s.run('/add https://www.outraloja.com.br/produto/camiseta');
+		expect(s.sent.map((m) => m.html)).toEqual(['A loja outraloja.com.br ainda não é suportada. Nada foi cadastrado.']);
+		expect(s.previewed).toEqual([]);
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toBeNull();
+	});
+
+	it('peça já cadastrada, mesmo com parâmetros de rastreio no link', async () => {
+		const store = await seedUoouStore();
+		const product = await createProduct(env.DB, { name: 'Calça baggy', desiredSize: '52' }, NOW);
+		await createSource(env.DB, { productId: product.id, storeId: store.id, url: URL_PRODUTO, sizeLabel: '52' }, NOW);
+
+		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}?fbclid=abc`);
+		expect(s.sent.map((m) => m.html)).toEqual([
+			`Essa peça já está cadastrada: #${product.id} Calça baggy, tamanho 52. O /status ${product.id} mostra os detalhes.`,
+		]);
+		expect(s.previewed).toEqual([]);
+	});
+
+	it('loja fechada: não busca a página, que seria a de bloqueio', async () => {
+		const store = await seedUoouStore();
+		await env.DB.prepare(`UPDATE stores SET status = 'closed', status_since = ? WHERE id = ?`)
+			.bind(NOW - 60 * MINUTE, store.id)
+			.run();
+		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}`);
+		expect(s.sent.map((m) => m.html)).toEqual(['A loja Loja Uoou está fechada desde 30/11 às 08:00. Tente de novo quando ela reabrir.']);
+		expect(s.previewed).toEqual([]);
+	});
+
+	it.each([
+		['uma página que não é de produto', categoria, 'Essa página não parece ser de um produto (página sem marcadores de produto).'],
+		[
+			'uma página que o módulo não consegue ler',
+			parcial.replace('id="product-variants"', 'id="outro"'),
+			'Não consegui ler os dados da peça (estoque: bloco #product-variants não encontrado).',
+		],
+	])('%s não entra no banco', async (_name, html, reason) => {
+		const s = setup(html);
+		await s.run(`/add ${URL_PRODUTO}`);
+		expect(s.sent.map((m) => m.html)).toEqual([`${reason} Nada foi cadastrado.`]);
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toBeNull();
+		expect(await count('stores')).toBe(0);
+	});
+
+	it('erro na busca pelo Durable Object vira resposta', async () => {
+		const s = setup();
+		s.ctx.checker = {
+			...s.ctx.checker,
+			preview: async () => {
+				throw new Error('o Durable Object caiu');
+			},
+		};
+		await s.run(`/add ${URL_PRODUTO}`);
+		expect(s.sent.map((m) => m.html)).toEqual(['Não consegui abrir a página (o Durable Object caiu). Nada foi cadastrado.']);
+	});
+});
+
+describe('/add: tamanho, preço-alvo e cadastro', () => {
+	/** Prévia, toque no 42 e a pergunta do preço-alvo. */
+	async function untilTarget() {
+		const store = await seedUoouStore();
+		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}`);
+		const token = tokenOf(s.sent[0].buttons);
+		await s.click(`add:${token}:3`, s.sent[0].buttons);
+		return { s, token, store };
+	}
+
+	it('o toque no tamanho tira os botões da prévia e pergunta o preço-alvo', async () => {
+		const { s, token } = await untilTarget();
+		expect(s.edits).toEqual([{ messageId: 50, buttons: [] }]);
+		expect(s.answers).toEqual([{ callbackId: 'clique-1', text: 'Tamanho 42' }]);
+		expect(s.sent[1]).toEqual({
+			html: [
+				`Tamanho 42: 2 unidades · ${PRICES}.`,
+				'Qual o preço-alvo? O bot avisa quando o preço (no Pix, se a loja tiver) chegar nele. Mande o valor, como 189,90, ou toque em Pular.',
+			].join('\n'),
+			buttons: [
+				[
+					{ text: 'Pular', callbackData: `add:${token}:skip` },
+					{ text: 'Cancelar', callbackData: `add:${token}:cancel` },
+				],
+			],
+		});
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({ kind: 'add_target', sizeLabel: '42' });
+	});
+
+	it('com o preço-alvo, grava tudo, com a prévia como a primeira checagem', async () => {
+		const { s, store } = await untilTarget();
+		await s.run('300');
+
+		const [product] = await listProducts(env.DB);
+		expect(product).toMatchObject({ name: 'Calça de teste escura', desiredSize: '42', targetPriceCents: 30000, active: true });
+		const source = await getSourceByUrl(env.DB, URL_PRODUTO);
+		expect(source).toMatchObject({
+			productId: product.id,
+			storeId: store.id,
+			sizeLabel: '42',
+			lastOutcome: 'ok',
+			lastCheckedAt: NOW,
+			// 2 unidades: estoque baixo, próxima checagem em 10 min, e não logo em seguida.
+			nextCheckAt: NOW + 10 * MINUTE,
+			priceCents: 29741,
+			pixPriceCents: 28254,
+			listPriceCents: 34990,
+			available: true,
+			stock: 2,
+			imageUrl: PHOTO,
+		});
+		expect(await count('snapshots')).toBe(1);
+		// O Pix já está abaixo do alvo e o estoque está baixo: os dois nascem ativos, para não saírem na próxima checagem.
+		expect(await listActiveAlertTypes(env.DB, 'source', source!.id)).toEqual(new Set(['target_price', 'low_stock']));
+
+		expect(s.sent.at(-1)).toEqual({
+			html: [
+				'Cadastrado.',
+				`<b>#${product.id} Calça de teste escura</b>`,
+				'Tamanho 42 · alvo R$ 300,00',
+				`Loja Uoou: 2 unidades · ${PRICES}`,
+				'Próxima checagem: 30/11 às 09:10',
+				'O preço já está no alvo.',
+			].join('\n'),
+			buttons: [
+				[
+					{ text: 'Abrir na loja', url: URL_PRODUTO },
+					{ text: 'Pausar', callbackData: `pause:${product.id}` },
+				],
+			],
+		});
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toBeNull();
+	});
+
+	it('a checagem seguinte compara com a prévia e não repete os alertas', async () => {
+		const { s } = await untilTarget();
+		await s.run('300');
+		const source = await getSourceByUrl(env.DB, URL_PRODUTO);
+		const notified: unknown[] = [];
+		const report = await checkSource(env.DB, source!.id, NOW + 10 * MINUTE, {
+			fetcher: async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html: parcial }),
+			random: () => 0.5,
+			notify: async (m) => {
+				notified.push(m);
+			},
+		});
+		expect(report).toMatchObject({ outcome: 'ok', snapshotRecorded: false });
+		expect(notified).toEqual([]);
+	});
+
+	it('o botão Pular cadastra sem preço-alvo', async () => {
+		const { s, token } = await untilTarget();
+		await s.click(`add:${token}:skip`);
+
+		const [product] = await listProducts(env.DB);
+		expect(product.targetPriceCents).toBeNull();
+		expect(s.sent.at(-1)?.html.split('\n').slice(0, 3)).toEqual([
+			'Cadastrado.',
+			`<b>#${product.id} Calça de teste escura</b>`,
+			'Tamanho 42 · sem preço-alvo',
+		]);
+		expect(s.sent.at(-1)?.html).not.toContain('alvo.');
+		const source = await getSourceByUrl(env.DB, URL_PRODUTO);
+		expect(await listActiveAlertTypes(env.DB, 'source', source!.id)).toEqual(new Set(['low_stock']));
+	});
+
+	it('"pular" escrito também segue sem alvo; preço inválido pergunta de novo', async () => {
+		const { s } = await untilTarget();
+		await s.run('barato');
+		await s.run('');
+		expect(s.sent.slice(2).map((m) => m.html)).toEqual([
+			'Preço inválido: barato. Mande o valor, como 189,90, ou pular para seguir sem alvo. Para desistir, /cancelar.',
+			'Mande o preço-alvo em texto. Mande o valor, como 189,90, ou pular para seguir sem alvo. Para desistir, /cancelar.',
+		]);
+		expect(await count('products')).toBe(0);
+
+		await s.run('Pular');
+		expect((await listProducts(env.DB))[0].targetPriceCents).toBeNull();
+	});
+
+	it('o tamanho pode vir escrito; tamanho que não existe recebe a dica', async () => {
+		await seedUoouStore();
+		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run('56');
+		expect(s.sent[1].html).toBe('Toque num dos tamanhos da mensagem com a foto, ou mande o tamanho escrito. Para desistir, /cancelar.');
+		await s.run(' 48 ');
+		expect(s.sent[2].html.split('\n')[0]).toBe(`Tamanho 48: 3 unidades · ${PRICES}.`);
+
+		// O botão da prévia, tocado depois, já não vale.
+		await s.click(`add:${tokenOf(s.sent[0].buttons)}:3`);
+		expect(s.answers).toEqual([{ callbackId: 'clique-1', text: 'Esse passo já foi respondido.' }]);
+		expect(s.edits).toEqual([{ messageId: 50, buttons: [] }]);
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({ kind: 'add_target', sizeLabel: '48' });
+	});
+
+	it('peça esgotada no meu tamanho: cadastra com o intervalo de esgotado da Uoou', async () => {
+		await seedUoouStore();
+		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}`);
+		await s.click(`add:${tokenOf(s.sent[0].buttons)}:8`);
+		expect(s.sent[1].html.split('\n')[0]).toBe(`Tamanho 52: esgotado · ${PRICES}.`);
+		await s.run('200');
+		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ available: false, stock: 0, nextCheckAt: NOW + 30 * MINUTE });
+		expect(s.sent.at(-1)?.html).not.toContain('O preço já está no alvo.');
+	});
+
+	it('sem a loja no banco, ela é criada junto, aberta', async () => {
+		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}`);
+		await s.click(`add:${tokenOf(s.sent[0].buttons)}:3`);
+		await s.run('pular');
+		const store = await getStoreByDomain(env.DB, 'loja-uoou.com.br');
+		expect(store).toMatchObject({ name: 'loja-uoou.com.br', adapterId: 'uoou', status: 'open', statusSince: NOW });
+		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ storeId: store!.id });
+	});
+});
+
+describe('/add: desistir', () => {
+	it('o botão Cancelar encerra sem gravar nada', async () => {
+		await seedUoouStore();
+		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}`);
+		const buttons = s.sent[0].buttons;
+		await s.click(`add:${tokenOf(buttons)}:cancel`, buttons);
+		expect(s.edits).toEqual([{ messageId: 50, buttons: [] }]);
+		expect(s.sent.at(-1)?.html).toBe('Cadastro cancelado. Nada foi gravado.');
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toBeNull();
+		expect(await count('products')).toBe(0);
+	});
+
+	it('/cancelar e qualquer outro comando encerram o cadastro; os botões antigos deixam de valer', async () => {
+		await seedUoouStore();
+		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}`);
+		const token = tokenOf(s.sent[0].buttons);
+		await s.run('/cancelar');
+		expect(s.sent.at(-1)?.html).toBe('Cancelado.');
+
+		await s.click(`add:${token}:3`);
+		expect(s.answers).toEqual([{ callbackId: 'clique-1', text: 'Esse cadastro já terminou. Para outra peça, /add.' }]);
+		expect(s.edits).toEqual([{ messageId: 50, buttons: [] }]);
+
+		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run('/lista');
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toBeNull();
+		expect(await count('products')).toBe(0);
+	});
+
+	it('botão de outro cadastro não mexe no atual', async () => {
+		await seedUoouStore();
+		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}`);
+		const old = tokenOf(s.sent[0].buttons);
+		await s.run(`/add ${URL_PRODUTO}`);
+		const current = tokenOf(s.sent[1].buttons);
+		expect(current).not.toBe(old);
+
+		await s.click(`add:${old}:cancel`);
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({ kind: 'add_size', draft: { token: current } });
+	});
+
+	it('depois de 15 min sem resposta, o cadastro expira', async () => {
+		await seedUoouStore();
+		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}`);
+		s.ctx.now = NOW + PENDING_ACTION_TTL_MS;
+		await s.run('42');
+		expect(s.sent.at(-1)?.html).toBe('Não entendi. O /ajuda mostra os comandos.');
+	});
+});
+
+describe('createTrackedProduct', () => {
+	const input = {
+		name: 'Calça',
+		sizeLabel: '42',
+		targetPriceCents: null,
+		url: URL_PRODUTO,
+		store: { domain: 'www.loja-uoou.com.br', adapterId: 'uoou', name: 'Loja Uoou' },
+		check: {
+			checkedAt: NOW,
+			state: { priceCents: 29741, pixPriceCents: null, listPriceCents: null, available: true, stock: 5 },
+			sizes: [{ label: '42', available: true, stock: 5 }],
+			imageUrl: null,
+			nextCheckAt: NOW + 30 * MINUTE,
+			alerts: [],
+		},
+	};
+
+	it('usa a loja que já existe', async () => {
+		const store = await seedUoouStore();
+		const productId = await createTrackedProduct(env.DB, input, NOW);
+		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ productId, storeId: store.id });
+		expect(await count('stores')).toBe(1);
+	});
+
+	it('com a URL repetida, nada fica gravado, nem o produto', async () => {
+		await createTrackedProduct(env.DB, input, NOW);
+		await expect(createTrackedProduct(env.DB, { ...input, name: 'Outra' }, NOW)).rejects.toThrow(/UNIQUE/);
+		expect((await listProducts(env.DB)).map((p) => p.name)).toEqual(['Calça']);
+		expect(await count('snapshots')).toBe(1);
+	});
+});
+
+describe('pending_actions do /add', () => {
+	it('payload de um formato antigo é descartado', async () => {
+		await setPendingAction(env.DB, CHAT_ID, { kind: 'add_url' }, NOW + PENDING_ACTION_TTL_MS, NOW);
+		await env.DB.prepare(`UPDATE pending_actions SET kind = 'add_size', payload_json = '{"draft":{"url":"x"}}'`).run();
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toBeNull();
+	});
+});
+
+describe('productName', () => {
+	it.each([
+		['CALÇA DE TESTE ESCURA', 'Calça de teste escura'],
+		['  CAMISETA   OVERSIZED ', 'Camiseta oversized'],
+		['Calça Baggy Dark', 'Calça Baggy Dark'],
+		['2025', '2025'],
+	])('%j vira %j', (title, name) => {
+		expect(productName(title)).toBe(name);
+	});
+});

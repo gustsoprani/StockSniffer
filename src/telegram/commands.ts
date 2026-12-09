@@ -9,10 +9,11 @@ import { deleteProduct, getProduct, listProducts, setProductActive, setTargetPri
 import { getPriceHistory, listRecentSnapshots } from '../db/snapshots';
 import { type SourceWithStore, listSourcesWithStore, postponeSources } from '../db/sources';
 import type { Product } from '../db/types';
-import { formatBrl, parseBrl } from '../lib/money';
-import type { CheckerApi } from '../scheduler/checker';
+import { formatBrl, parsePriceInput } from '../lib/money';
+import { askForUrl, handleAddCallback, handleAddText, startAdd } from './add';
 import { type PickableCommand, parseCallbackData, pauseButton, resumeButton } from './callbacks';
-import type { InlineButton, TelegramBot, TelegramMessage } from './client';
+import type { InlineButton, TelegramMessage } from './client';
+import { type BotContext, type Reply, editButtons, editTextOrSend, errorMessage, sendAll, toList } from './context';
 import { type BotUpdate, type Command, parseCommand } from './update';
 import {
 	type ProductView,
@@ -28,15 +29,7 @@ import {
 	text,
 } from './views';
 
-export interface BotContext {
-	db: D1Database;
-	bot: TelegramBot;
-	/** O /checar passa pelo Durable Object, como o Cron: o parse da página não cabe nos 10 ms de CPU do Worker. */
-	checker: Pick<CheckerApi, 'checkOne'>;
-	/** Chat do dono. Chave da pergunta que o bot espera responder (`pending_actions`). */
-	chatId: string;
-	now: number;
-}
+export type { BotContext };
 
 /** Registros por fonte no /historico. */
 const HISTORY_LIMIT = 10;
@@ -54,17 +47,13 @@ export async function handleUpdate(update: BotUpdate, ctx: BotContext): Promise<
 	await sendAll(ctx.bot, replies);
 }
 
-async function sendAll(bot: TelegramBot, replies: readonly TelegramMessage[]): Promise<void> {
-	for (const reply of replies) await bot.send(reply);
-}
-
-type Reply = TelegramMessage | TelegramMessage[];
 type Handler = (args: string[], ctx: BotContext) => Promise<Reply>;
 type ProductHandler = (product: Product, args: string[], ctx: BotContext) => Promise<Reply>;
 
 const COMMANDS: Record<string, Handler> = {
 	ajuda: async () => helpMessage(),
 	start: async () => helpMessage(),
+	add: async (args, ctx) => (args.length === 0 ? askForUrl(ctx) : startAdd(args.join(' '), ctx)),
 	lista: list,
 	status: withProduct('status', status),
 	historico: withProduct('historico', history),
@@ -82,8 +71,7 @@ export async function runCommand(command: Command, ctx: BotContext): Promise<Tel
 	if (command.name === 'cancelar') return [text(hadPending ? 'Cancelado.' : 'Nada para cancelar.')];
 	const handler = Object.hasOwn(COMMANDS, command.name) ? COMMANDS[command.name] : undefined;
 	if (!handler) return [text(`Comando desconhecido: /${command.name}. O /ajuda mostra os comandos.`)];
-	const reply = await handler(command.args, ctx);
-	return Array.isArray(reply) ? reply : [reply];
+	return toList(await handler(command.args, ctx));
 }
 
 /**
@@ -195,29 +183,21 @@ async function applyTarget(db: D1Database, product: Product, value: string): Pro
 		await setTargetPrice(db, product.id, null);
 		return { ok: true, reply: text(`Preço-alvo de ${label} removido.`) };
 	}
-	const cents = parsePrice(value);
+	const cents = parsePriceInput(value);
 	if (cents === null || cents === 0) return { ok: false, reply: text(`Preço inválido: ${value}. Exemplos: 189,90, 189 ou R$ 1.189,90.`) };
 	await setTargetPrice(db, product.id, cents);
 	return { ok: true, reply: text(`Preço-alvo de ${label}: ${formatBrl(cents)}. Vale a partir da próxima checagem.`) };
-}
-
-/** Como o parseBrl, mas aceita "189.90": no celular é fácil digitar ponto no lugar da vírgula. */
-function parsePrice(value: string): number | null {
-	const normalized = value.replace(/^(R\$\s*)?(\d+)\.(\d{2})$/, '$1$2,$3');
-	try {
-		return parseBrl(normalized);
-	} catch {
-		return null;
-	}
 }
 
 /**
  * Texto sem comando: é a resposta à pergunta que o bot fez, se houver uma
  * ainda válida. Resposta inválida mantém a pergunta, para tentar de novo.
  */
-async function handleText(message: string, { db, chatId, now }: BotContext): Promise<TelegramMessage[]> {
+async function handleText(message: string, ctx: BotContext): Promise<TelegramMessage[]> {
+	const { db, chatId, now } = ctx;
 	const pending = await getPendingAction(db, chatId, now);
 	if (!pending) return [text('Não entendi. O /ajuda mostra os comandos.')];
+	if (pending.kind !== 'target_price') return toList(await handleAddText(message, pending, ctx));
 	const product = await getProduct(db, pending.productId);
 	if (!product) {
 		await clearPendingAction(db, chatId, now);
@@ -251,6 +231,7 @@ async function handleCallback(update: Extract<BotUpdate, { kind: 'callback' }>, 
 	const action = parseCallbackData(update.data);
 	console.log({ message: 'botão', action: action?.action ?? 'desconhecido' });
 	if (!action) return answer('Esse botão não faz nada.');
+	if (action.action === 'add') return handleAddCallback(update, action, ctx, answer);
 
 	if (action.action === 'command') {
 		// Responde ao toque antes: o /checar leva uns segundos, e o botão ficaria girando.
@@ -288,30 +269,4 @@ async function handleCallback(update: Extract<BotUpdate, { kind: 'callback' }>, 
 /** Troca o botão tocado por outro e mantém os demais (o "Abrir na loja", por exemplo). */
 function swapButton(buttons: InlineButton[][], data: string, replacement: InlineButton): InlineButton[][] {
 	return buttons.map((row) => row.map((b) => ('callbackData' in b && b.callbackData === data ? replacement : b)));
-}
-
-/**
- * Trocar os botões é só acabamento: se falhar (mensagem antiga demais, ou já
- * com esses botões), a ação já foi feita e o aviso do clique sai do mesmo jeito.
- */
-async function editButtons(bot: TelegramBot, messageId: number, buttons: InlineButton[][]): Promise<void> {
-	try {
-		await bot.editButtons(messageId, buttons);
-	} catch (e) {
-		console.warn({ message: 'não deu para trocar os botões', messageId, error: errorMessage(e) });
-	}
-}
-
-/** A mensagem dos botões passa a dizer o que aconteceu; se não der para editar, o texto vai numa mensagem nova. */
-async function editTextOrSend(bot: TelegramBot, messageId: number, message: TelegramMessage): Promise<void> {
-	try {
-		await bot.editText(messageId, message);
-	} catch (e) {
-		console.warn({ message: 'não deu para editar a mensagem', messageId, error: errorMessage(e) });
-		await bot.send(message);
-	}
-}
-
-function errorMessage(e: unknown): string {
-	return e instanceof Error ? e.message : String(e);
 }

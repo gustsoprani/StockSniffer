@@ -63,6 +63,14 @@ describe('Checker (Durable Object)', () => {
 		);
 	});
 
+	it('preview lê a página com o módulo da loja e não grava nada', async () => {
+		const url = 'https://www.loja-uoou.com.br/produto/calca';
+		const preview = await getChecker(env).preview(url);
+		expect(preview).toMatchObject({ outcome: 'ok', snapshot: { title: 'CALÇA DE TESTE ESCURA', priceCents: 29741 }, siteName: null });
+		expect(fetchSpy).toHaveBeenCalledOnce();
+		expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM sources').first('n')).toBe(1);
+	});
+
 	it('runDue sem fonte vencida não checa nada', async () => {
 		expect(await getChecker(env).runDue(NOW - 1)).toEqual({ stores: [], checked: [], errors: [] });
 		expect(fetchSpy).not.toHaveBeenCalled();

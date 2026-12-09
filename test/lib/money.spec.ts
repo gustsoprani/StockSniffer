@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBrl, parseBrl } from '../../src/lib/money';
+import { formatBrl, parseBrl, parsePriceInput } from '../../src/lib/money';
 
 describe('parseBrl', () => {
 	it.each([
@@ -83,5 +83,22 @@ describe('formatBrl', () => {
 
 	it.each([0, 1, 29, 99, 100, 29741, 123456, 100000000])('ida e volta: parseBrl(formatBrl(%i)) devolve o mesmo valor', (centavos) => {
 		expect(parseBrl(formatBrl(centavos))).toBe(centavos);
+	});
+});
+
+describe('parsePriceInput', () => {
+	it.each([
+		['189,90', 18990],
+		['189', 18900],
+		['189.90', 18990],
+		['R$ 189.90', 18990],
+		['R$ 1.189,90', 118990],
+		[' 0,99 ', 99],
+	])('%j vale %i centavos', (text, cents) => {
+		expect(parsePriceInput(text)).toBe(cents);
+	});
+
+	it.each(['', 'abc', '189,9', '1.189.90', '-10', 'pular'])('%j não é preço', (text) => {
+		expect(parsePriceInput(text)).toBeNull();
 	});
 });

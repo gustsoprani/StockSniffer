@@ -2,6 +2,9 @@ import { DurableObject } from 'cloudflare:workers';
 import type { AlertReport } from '../alerts/send';
 import { type CheckDeps, type CheckReport, checkSource } from '../check/check-source';
 import { type StoreCheckReport, checkStore } from '../check/check-store';
+import { type Preview, previewPage } from '../check/preview';
+import { fetchPage } from '../fetcher';
+import { findAdapterForUrl } from '../stores/registry';
 import { notifierFromEnv } from '../telegram/client';
 import { type RunReport, runDueChecks } from './run';
 
@@ -40,6 +43,13 @@ export class Checker extends DurableObject<Env> {
 		return checkStore(this.env.DB, storeId, now, this.deps());
 	}
 
+	/** Lê a página de uma peça sem gravar nada (a prévia do /add). */
+	async preview(url: string): Promise<Preview> {
+		const adapter = findAdapterForUrl(url);
+		if (!adapter) throw new Error(`nenhum módulo de loja para ${url}`);
+		return previewPage(url, adapter, fetchPage);
+	}
+
 	private deps(): Partial<CheckDeps> {
 		return { notify: notifierFromEnv(this.env) };
 	}
@@ -75,6 +85,7 @@ export interface CheckerApi {
 	checkOne(sourceId: number, now: number): Promise<CheckReport>;
 	checkStoreOne(storeId: number, now: number): Promise<StoreCheckReport>;
 	runDue(now: number): Promise<RunReport>;
+	preview(url: string): Promise<Preview>;
 }
 
 /** Todas as chamadas vão para a mesma instância. */

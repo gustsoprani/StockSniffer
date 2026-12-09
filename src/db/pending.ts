@@ -2,9 +2,30 @@
  * Conversa de várias etapas no bot: o que ele está esperando na próxima
  * mensagem de texto. Uma linha por chat, que expira sozinha.
  */
+import type { ProductSnapshot } from '../stores/types';
 
-/** O que o bot espera. Novos tipos entram aqui (o `/add` da Etapa 6b, por exemplo). */
-export type PendingAction = { kind: 'target_price'; productId: number };
+/** Peça lida na prévia do /add, guardada enquanto o cadastro não termina. */
+export interface AddDraft {
+	/** Marca da conversa, que vai nos botões: o botão de um cadastro antigo não vale para o atual. */
+	token: string;
+	url: string;
+	/** Domínio normalizado da loja. */
+	domain: string;
+	adapterId: string;
+	/** Nome da loja, usado se ela ainda não existir no banco. */
+	storeName: string;
+	snapshot: ProductSnapshot;
+	/** Quando a página foi lida. A prévia vale como a primeira checagem da fonte. */
+	checkedAt: number;
+}
+
+/** O que o bot espera. */
+export type PendingAction =
+	| { kind: 'target_price'; productId: number }
+	/** O /add veio sem o link. */
+	| { kind: 'add_url' }
+	| { kind: 'add_size'; draft: AddDraft }
+	| { kind: 'add_target'; draft: AddDraft; sizeLabel: string };
 
 interface PendingRow {
 	kind: string;
@@ -31,16 +52,52 @@ export async function setPendingAction(
 		.run();
 }
 
-/** O que o bot espera agora; null se nada, se expirou ou se é de um tipo que esta versão não conhece. */
+/** O que o bot espera agora; null se nada, se expirou ou se é de um tipo ou formato que esta versão não conhece. */
 export async function getPendingAction(db: D1Database, chatId: string, now: number): Promise<PendingAction | null> {
 	const row = await db
 		.prepare('SELECT kind, payload_json, expires_at FROM pending_actions WHERE chat_id = ?')
 		.bind(chatId)
 		.first<PendingRow>();
 	if (!row || row.expires_at <= now) return null;
-	const payload = JSON.parse(row.payload_json) as Record<string, unknown>;
-	if (row.kind === 'target_price' && typeof payload.productId === 'number') return { kind: 'target_price', productId: payload.productId };
-	return null;
+	return toAction(row.kind, JSON.parse(row.payload_json) as Record<string, unknown>);
+}
+
+function toAction(kind: string, payload: Record<string, unknown>): PendingAction | null {
+	switch (kind) {
+		case 'target_price':
+			return typeof payload.productId === 'number' ? { kind, productId: payload.productId } : null;
+		case 'add_url':
+			return { kind };
+		case 'add_size':
+			return isAddDraft(payload.draft) ? { kind, draft: payload.draft } : null;
+		case 'add_target':
+			return isAddDraft(payload.draft) && typeof payload.sizeLabel === 'string'
+				? { kind, draft: payload.draft, sizeLabel: payload.sizeLabel }
+				: null;
+		default:
+			return null;
+	}
+}
+
+/** O payload é gravado pelo próprio bot. A conferência só descarta o formato de uma versão anterior. */
+function isAddDraft(value: unknown): value is AddDraft {
+	if (!isRecord(value) || !isRecord(value.snapshot)) return false;
+	const { snapshot } = value;
+	return (
+		typeof value.token === 'string' &&
+		typeof value.url === 'string' &&
+		typeof value.domain === 'string' &&
+		typeof value.adapterId === 'string' &&
+		typeof value.storeName === 'string' &&
+		typeof value.checkedAt === 'number' &&
+		typeof snapshot.title === 'string' &&
+		typeof snapshot.priceCents === 'number' &&
+		Array.isArray(snapshot.sizes)
+	);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Esquece o que o bot esperava. Devolve true se havia algo ainda válido. */

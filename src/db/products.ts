@@ -1,4 +1,6 @@
-import { type Product } from './types';
+import { normalizeDomain } from '../lib/domain';
+import type { AlertChanges } from './alerts';
+import { type Product, type SizeState, type SourceState } from './types';
 
 interface ProductRow {
 	id: number;
@@ -80,4 +82,90 @@ export async function deleteProduct(db: D1Database, id: number): Promise<boolean
 		db.prepare('DELETE FROM products WHERE id = ?').bind(id),
 	]);
 	return results[2].meta.changes > 0;
+}
+
+/** Produto novo com a fonte e a primeira checagem dela (o /add). */
+export interface TrackedProductInput {
+	name: string;
+	sizeLabel: string;
+	targetPriceCents: number | null;
+	url: string;
+	/** Loja da URL. É criada aberta se ainda não existir. */
+	store: { domain: string; adapterId: string; name: string };
+	/** A checagem já feita na prévia. */
+	check: {
+		checkedAt: number;
+		state: SourceState;
+		sizes: SizeState[];
+		imageUrl: string | null;
+		nextCheckAt: number;
+		alerts: AlertChanges['open'];
+	};
+}
+
+/**
+ * Cadastra loja (se faltar), produto, fonte, snapshot e alertas num batch só.
+ * O batch do D1 é uma transação: se um comando falhar (a URL repetida, por
+ * exemplo), nada fica gravado e não sobra produto sem fonte. Devolve o id do produto.
+ */
+export async function createTrackedProduct(db: D1Database, input: TrackedProductInput, now: number): Promise<number> {
+	const { store, check } = input;
+	const { state } = check;
+	const domain = normalizeDomain(store.domain);
+	const sourceId = '(SELECT id FROM sources WHERE url = ?)';
+	const results = await db.batch([
+		db
+			.prepare(
+				`INSERT INTO stores (domain, adapter_id, name, status_since, created_at) VALUES (?, ?, ?, ?, ?)
+				 ON CONFLICT (domain) DO NOTHING`,
+			)
+			.bind(domain, store.adapterId, store.name, now, now),
+		db
+			.prepare('INSERT INTO products (name, desired_size, target_price_cents, created_at) VALUES (?, ?, ?, ?) RETURNING id')
+			.bind(input.name, input.sizeLabel, input.targetPriceCents, now),
+		db
+			.prepare(
+				`INSERT INTO sources (
+				   product_id, store_id, url, size_label, next_check_at, last_checked_at, last_outcome,
+				   price_cents, pix_price_cents, list_price_cents, available, stock, image_url, created_at
+				 ) VALUES (last_insert_rowid(), (SELECT id FROM stores WHERE domain = ?), ?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?, ?, ?)`,
+			)
+			.bind(
+				domain,
+				input.url,
+				input.sizeLabel,
+				check.nextCheckAt,
+				check.checkedAt,
+				state.priceCents,
+				state.pixPriceCents,
+				state.listPriceCents,
+				state.available ? 1 : 0,
+				state.stock,
+				check.imageUrl,
+				now,
+			),
+		db
+			.prepare(
+				`INSERT INTO snapshots (source_id, checked_at, price_cents, pix_price_cents, list_price_cents, available, stock, sizes_json)
+				 VALUES (${sourceId}, ?, ?, ?, ?, ?, ?, ?)`,
+			)
+			.bind(
+				input.url,
+				check.checkedAt,
+				state.priceCents,
+				state.pixPriceCents,
+				state.listPriceCents,
+				state.available ? 1 : 0,
+				state.stock,
+				JSON.stringify(check.sizes),
+			),
+		...check.alerts.map(({ type, value }) =>
+			db
+				.prepare(`INSERT INTO alerts (subject_type, subject_id, type, value, sent_at) VALUES ('source', ${sourceId}, ?, ?, ?)`)
+				.bind(input.url, type, value, now),
+		),
+	]);
+	const row = results[1].results[0] as { id: number } | undefined;
+	if (!row) throw new Error('INSERT em products não devolveu linha');
+	return row.id;
 }

@@ -35,6 +35,9 @@ function setup() {
 				checked.push(sourceId);
 				return checkSource(env.DB, sourceId, now, { fetcher: fixtureFetcher(), random: () => 0.5, notify: telegram.bot.send });
 			},
+			preview: async () => {
+				throw new Error('os testes do /add ficam em add.spec.ts');
+			},
 		},
 		chatId: CHAT_ID,
 		now: NOW,
@@ -348,6 +351,7 @@ describe('/checar', () => {
 		let nextBeforeCheck: number | undefined;
 		const checkOne = s.ctx.checker.checkOne;
 		s.ctx.checker = {
+			...s.ctx.checker,
 			checkOne: async (id, now) => {
 				nextBeforeCheck = (await getSource(env.DB, id))?.nextCheckAt;
 				return checkOne(id, now);
@@ -375,6 +379,7 @@ describe('/checar', () => {
 		);
 		const s = setup();
 		s.ctx.checker = {
+			...s.ctx.checker,
 			checkOne: async () => {
 				throw new Error('o Durable Object caiu');
 			},

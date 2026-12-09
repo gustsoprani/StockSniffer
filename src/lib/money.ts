@@ -21,6 +21,19 @@ export function parseBrl(text: string): number {
 	return wholePart * 100 + centsPart;
 }
 
+/**
+ * Valor digitado no bot. Como o parseBrl, mas aceita "189.90": no celular é
+ * fácil digitar ponto no lugar da vírgula. null quando não é um valor válido.
+ */
+export function parsePriceInput(text: string): number | null {
+	const normalized = text.trim().replace(/^(R\$\s*)?(\d+)\.(\d{2})$/, '$1$2,$3');
+	try {
+		return parseBrl(normalized);
+	} catch {
+		return null;
+	}
+}
+
 /** "R$" opcional, reais com ou sem ponto de milhar (grupo 1) e ",dd" opcional (grupo 2). */
 const BRL_PATTERN = /^(?:R\$)?\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?$/;
 

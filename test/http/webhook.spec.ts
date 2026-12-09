@@ -20,6 +20,9 @@ function setup(envOverrides: Partial<RouterEnv> = {}) {
 			runDue: async () => {
 				throw new Error('este teste não checa');
 			},
+			preview: async () => {
+				throw new Error('este teste não checa');
+			},
 		},
 		now: () => NOW,
 		notify: telegram.bot.send,
