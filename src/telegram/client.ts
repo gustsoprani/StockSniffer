@@ -1,6 +1,6 @@
 /**
- * Envio de mensagens pelo Bot API do Telegram. Não passa pelo `fetchPage`,
- * que é só para as lojas.
+ * Chamadas ao Bot API do Telegram: mensagens para o dono do bot e as respostas
+ * do webhook. Não passa pelo `fetchPage`, que é só para as lojas.
  */
 import { TELEGRAM_TIMEOUT_MS } from '../config';
 
@@ -49,7 +49,7 @@ interface TelegramConfig {
 export function telegramNotifier(config: TelegramConfig): Notifier {
 	const { chatId } = config;
 	return async (message) => {
-		const markup = message.buttons && { reply_markup: { inline_keyboard: message.buttons.map((row) => row.map(toApiButton)) } };
+		const markup = message.buttons && { reply_markup: inlineKeyboard(message.buttons) };
 		if (message.photoUrl && message.html.length <= CAPTION_MAX_LENGTH) {
 			try {
 				await callApi(config, 'sendPhoto', {
@@ -77,9 +77,30 @@ export function telegramNotifier(config: TelegramConfig): Notifier {
 	};
 }
 
+/** O que o webhook usa do Bot API, sempre no chat do dono. */
+export interface TelegramBot {
+	send: Notifier;
+	/** Responde ao clique num botão. Sem resposta, o Telegram deixa o botão carregando. O texto aparece como um aviso rápido. */
+	answerCallback(callbackQueryId: string, text?: string): Promise<void>;
+	/** Troca os botões de uma mensagem já enviada. Lista vazia tira todos. */
+	editButtons(messageId: number, buttons: InlineButton[][]): Promise<void>;
+}
+
+export function telegramBot(config: TelegramConfig): TelegramBot {
+	return {
+		send: telegramNotifier(config),
+		answerCallback: (callbackQueryId, text) =>
+			callApi(config, 'answerCallbackQuery', { callback_query_id: callbackQueryId, ...(text && { text }) }),
+		editButtons: (messageId, buttons) =>
+			callApi(config, 'editMessageReplyMarkup', { chat_id: config.chatId, message_id: messageId, reply_markup: inlineKeyboard(buttons) }),
+	};
+}
+
+type ApiMethod = 'sendMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup';
+
 async function callApi(
 	{ token, fetcher = fetch, timeoutMs = TELEGRAM_TIMEOUT_MS }: TelegramConfig,
-	method: 'sendMessage' | 'sendPhoto',
+	method: ApiMethod,
 	body: Record<string, unknown>,
 ): Promise<void> {
 	// Mesmo cuidado do fetchPage: um timer que dá para cancelar, senão o evento do Durable Object espera por ele.
@@ -112,17 +133,29 @@ async function callApi(
 	}
 }
 
+function inlineKeyboard(buttons: InlineButton[][]) {
+	return { inline_keyboard: buttons.map((row) => row.map(toApiButton)) };
+}
+
 function toApiButton(button: InlineButton) {
 	return 'url' in button ? { text: button.text, url: button.url } : { text: button.text, callback_data: button.callbackData };
 }
 
+type TelegramEnv = { TELEGRAM_TOKEN?: string; TELEGRAM_CHAT_ID?: string };
+
 /** Notificador com os secrets do Worker. Sem eles, cada envio falha com um erro que diz o que falta. */
-export function notifierFromEnv(env: { TELEGRAM_TOKEN?: string; TELEGRAM_CHAT_ID?: string }): Notifier {
+export function notifierFromEnv(env: TelegramEnv): Notifier {
+	return botFromEnv(env).send;
+}
+
+/** Bot com os secrets do Worker. Sem eles, cada chamada falha com um erro que diz o que falta. */
+export function botFromEnv(env: TelegramEnv): TelegramBot {
 	const { TELEGRAM_TOKEN: token, TELEGRAM_CHAT_ID: chatId } = env;
 	if (!token || !chatId) {
-		return async () => {
+		const missing = async () => {
 			throw new TelegramError('TELEGRAM_TOKEN ou TELEGRAM_CHAT_ID não configurado');
 		};
+		return { send: missing, answerCallback: missing, editButtons: missing };
 	}
-	return telegramNotifier({ token, chatId });
+	return telegramBot({ token, chatId });
 }

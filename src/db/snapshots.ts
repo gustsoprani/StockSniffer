@@ -79,3 +79,12 @@ export async function getLatestSnapshot(db: D1Database, sourceId: number): Promi
 		.first<SnapshotRow>();
 	return row ? toSnapshot(row) : null;
 }
+
+/** Os últimos `limit` registros da fonte, do mais novo para o mais antigo. */
+export async function listRecentSnapshots(db: D1Database, sourceId: number, limit: number): Promise<Snapshot[]> {
+	const { results } = await db
+		.prepare('SELECT * FROM snapshots WHERE source_id = ? ORDER BY checked_at DESC, id DESC LIMIT ?')
+		.bind(sourceId, limit)
+		.all<SnapshotRow>();
+	return results.map(toSnapshot);
+}

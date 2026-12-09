@@ -1,4 +1,4 @@
-import { type LastError, type Outcome, type Source, type SourceState, parseOutcome } from './types';
+import { type LastError, type Outcome, type Source, type SourceState, type Store, parseOutcome } from './types';
 
 interface SourceRow {
 	id: number;
@@ -79,6 +79,50 @@ export async function listSourcesByProduct(db: D1Database, productId: number): P
 		.bind(productId)
 		.all<SourceRow>();
 	return results.map(toSource);
+}
+
+/** O que as respostas do bot mostram da loja de cada fonte. */
+export type SourceStore = Pick<Store, 'id' | 'name' | 'domain' | 'status' | 'statusSince'>;
+
+export interface SourceWithStore extends Source {
+	store: SourceStore;
+}
+
+/** Fontes com a loja de cada uma, por produto e depois por id. Com `productId`, só as do produto. */
+export async function listSourcesWithStore(db: D1Database, productId?: number): Promise<SourceWithStore[]> {
+	const { results } = await db
+		.prepare(
+			`SELECT s.*, st.name AS store_name, st.domain AS store_domain, st.status AS store_status, st.status_since AS store_status_since
+			 FROM sources s JOIN stores st ON st.id = s.store_id
+			 WHERE ?1 IS NULL OR s.product_id = ?1
+			 ORDER BY s.product_id, s.id`,
+		)
+		.bind(productId ?? null)
+		.all<SourceRow & { store_name: string; store_domain: string; store_status: Store['status']; store_status_since: number }>();
+	return results.map((row) => ({
+		...toSource(row),
+		store: {
+			id: row.store_id,
+			name: row.store_name,
+			domain: row.store_domain,
+			status: row.store_status,
+			statusSince: row.store_status_since,
+		},
+	}));
+}
+
+/**
+ * Adia as fontes para `until`, vencidas ou não. Vem antes de uma checagem
+ * pedida no bot, para o Cron não pegar a mesma fonte enquanto ela acontece. A
+ * checagem grava a próxima de verdade quando termina.
+ */
+export async function postponeSources(db: D1Database, ids: readonly number[], until: number): Promise<void> {
+	if (ids.length === 0) return;
+	const placeholders = ids.map((_, i) => `?${i + 2}`).join(', ');
+	await db
+		.prepare(`UPDATE sources SET next_check_at = ?1 WHERE id IN (${placeholders})`)
+		.bind(until, ...ids)
+		.run();
 }
 
 /** Grava uma checagem ok: estado atual da fonte, fail_count zerado, sem erro e a próxima checagem. */

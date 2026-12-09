@@ -2,6 +2,7 @@
 import type { LastError, Outcome, Product, Source, SourceState, Store } from '../db/types';
 import { formatBrl } from '../lib/money';
 import { formatDateTime, formatDuration } from '../lib/time';
+import { pauseButton } from '../telegram/callbacks';
 import type { InlineButton, TelegramMessage } from '../telegram/client';
 import type { SourceTrigger } from './rules';
 
@@ -13,7 +14,7 @@ export function escapeHtml(text: string): string {
 }
 
 export interface SourceContext {
-	product: Pick<Product, 'name'>;
+	product: Pick<Product, 'id' | 'name'>;
 	store: Pick<Store, 'name'>;
 	source: Pick<Source, 'url' | 'sizeLabel'>;
 }
@@ -43,8 +44,9 @@ function units(stock: number): string {
 	return stock === 1 ? '1 unidade' : `${stock} unidades`;
 }
 
-function sourceButtons({ source }: SourceContext): InlineButton[][] {
-	return [[{ text: 'Abrir na loja', url: source.url }]];
+/** O "Pausar" pausa o produto pelo webhook e vira "Retomar" na mesma mensagem. */
+function sourceButtons({ product, source }: SourceContext): InlineButton[][] {
+	return [[{ text: 'Abrir na loja', url: source.url }, pauseButton(product.id)]];
 }
 
 function sourceHeader({ store, source }: SourceContext): string {

@@ -2,13 +2,11 @@
  * Rotas /dev/*, para testar a checagem sem esperar o Cron. Ficam desligadas
  * por padrão; ligar só em teste, com DEV_ROUTES=1 e um DEV_TOKEN.
  */
-import type { CheckReport } from '../check/check-source';
-import type { StoreCheckReport } from '../check/check-store';
 import { getSource } from '../db/sources';
 import { getStore } from '../db/stores';
-import type { Checker } from '../scheduler/checker';
-import type { RunReport } from '../scheduler/run';
+import type { Checker, CheckerApi } from '../scheduler/checker';
 import type { Notifier } from '../telegram/client';
+import { MIN_SECRET_LENGTH, safeEqual } from './auth';
 import { sampleMessages } from './dev-samples';
 
 export interface DevEnv {
@@ -21,21 +19,11 @@ export interface DevEnv {
 	TELEGRAM_CHAT_ID?: string;
 }
 
-/** O que as rotas usam do Checker. Os testes trocam por uma versão que roda no próprio teste. */
-export interface CheckerApi {
-	checkOne(sourceId: number, now: number): Promise<CheckReport>;
-	checkStoreOne(storeId: number, now: number): Promise<StoreCheckReport>;
-	runDue(now: number): Promise<RunReport>;
-}
-
 export interface DevDeps {
 	checker: CheckerApi;
 	now: () => number;
 	notify: Notifier;
 }
-
-/** Token curto é recusado, para um valor de exemplo não abrir a rota. */
-const MIN_TOKEN_LENGTH = 32;
 
 /**
  * POST /dev/check/:id checa a fonte na hora; POST /dev/store/:id checa a home
@@ -73,18 +61,9 @@ export async function handleDev(request: Request, env: DevEnv, pathname: string,
 	return Response.json(await deps.checker.checkOne(id, deps.now()));
 }
 
-/**
- * Compara o header com o token em tempo constante. O timingSafeEqual exige
- * entradas do mesmo tamanho, então compara o SHA-256 dos dois.
- */
 async function isAuthorized(request: Request, token: string | undefined): Promise<boolean> {
-	if (!token || token.length < MIN_TOKEN_LENGTH) return false;
-	const [received, expected] = await Promise.all([sha256(request.headers.get('Authorization') ?? ''), sha256(`Bearer ${token}`)]);
-	return crypto.subtle.timingSafeEqual(received, expected);
-}
-
-function sha256(text: string): Promise<ArrayBuffer> {
-	return crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+	if (!token || token.length < MIN_SECRET_LENGTH) return false;
+	return safeEqual(request.headers.get('Authorization') ?? '', `Bearer ${token}`);
 }
 
 /** Uma de cada vez, para chegarem na ordem. Para na primeira que falhar. */

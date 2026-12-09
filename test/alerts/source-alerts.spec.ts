@@ -57,7 +57,12 @@ describe('alertas de preço e estoque', () => {
 		expect(report.alerts).toEqual({ types: ['price_drop'] });
 		expect(bot.sent).toHaveLength(1);
 		expect(bot.sent[0].html).toContain('O preço no Pix caiu 12%: de R$ 282,54 para R$ 249,30, o menor desde o início do monitoramento');
-		expect(bot.sent[0].buttons).toEqual([[{ text: 'Abrir na loja', url: source.url }]]);
+		expect(bot.sent[0].buttons).toEqual([
+			[
+				{ text: 'Abrir na loja', url: source.url },
+				{ text: 'Pausar', callbackData: `pause:${source.productId}` },
+			],
+		]);
 		expect(bot.sent[0].photoUrl).toBe(
 			'https://adaptive-images.uooucdn.com.br/tr:w-1100,h-1594,c-at_max,pr-true,q-90/a00001-teste00001/pv/62/72/8e/8546bfbdc2084556d8313c3abe.jpg',
 		);

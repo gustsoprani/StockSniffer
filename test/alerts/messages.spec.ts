@@ -3,14 +3,19 @@ import { escapeHtml, sourceAlertMessage, sourceFailingMessage, storeClosedMessag
 import type { SourceState } from '../../src/db/types';
 
 const CTX = {
-	product: { name: 'Calça <baggy> & cia' },
+	product: { id: 7, name: 'Calça <baggy> & cia' },
 	store: { name: 'Loja Exemplo' },
 	source: { url: 'https://loja.example/p/calca', sizeLabel: '42' },
 };
 
 const STATE: SourceState = { priceCents: 26242, pixPriceCents: 24930, listPriceCents: 34990, available: true, stock: 1 };
 
-const BUTTONS = [[{ text: 'Abrir na loja', url: 'https://loja.example/p/calca' }]];
+const BUTTONS = [
+	[
+		{ text: 'Abrir na loja', url: 'https://loja.example/p/calca' },
+		{ text: 'Pausar', callbackData: 'pause:7' },
+	],
+];
 
 describe('escapeHtml', () => {
 	it('escapa o que o HTML do Telegram exige, e as aspas', () => {
