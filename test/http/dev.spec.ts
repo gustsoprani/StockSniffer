@@ -21,6 +21,9 @@ const CHECKER: RouterDeps['checker'] = {
 	checkOne: (sourceId, now) => checkSource(env.DB, sourceId, now, CHECK_DEPS),
 	checkStoreOne: (storeId, now) => checkStore(env.DB, storeId, now, CHECK_DEPS),
 	runDue: (now) => runDueChecks(env.DB, now, CHECK_DEPS),
+	preview: async () => {
+		throw new Error('as rotas /dev não usam a prévia');
+	},
 };
 
 const noMessages = async () => {

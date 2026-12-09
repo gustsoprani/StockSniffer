@@ -14,3 +14,38 @@ export function comparableUrl(url: string): string {
 export function isSamePage(a: string, b: string): boolean {
 	return comparableUrl(a) === comparableUrl(b);
 }
+
+/** Parâmetros de rastreio que os links compartilhados trazem e que não mudam a página. */
+const TRACKING_PARAMS = /^(?:utm_\w+|fbclid|gclid|gbraid|wbraid|srsltid)$/i;
+
+/**
+ * URL da peça como ela é guardada: sem o fragmento e sem os parâmetros de
+ * rastreio. Os outros parâmetros ficam (`?cor=` escolhe a cor, por exemplo).
+ * null se não for um link http(s).
+ */
+export function cleanProductUrl(raw: string): string | null {
+	let url: URL;
+	try {
+		url = new URL(raw.trim());
+	} catch {
+		return null;
+	}
+	if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+	url.hash = '';
+	for (const key of [...url.searchParams.keys()]) {
+		if (TRACKING_PARAMS.test(key)) url.searchParams.delete(key);
+	}
+	return url.href;
+}
+
+/**
+ * O primeiro link de uma mensagem. Ao compartilhar pelo app da loja, o link
+ * costuma vir no meio de um texto. Sem "https://", aceita algo como
+ * "www.loja.com.br/produto".
+ */
+export function findUrlInText(text: string): string | null {
+	const withScheme = /https?:\/\/\S+/i.exec(text);
+	if (withScheme) return withScheme[0];
+	const bare = /(?:^|\s)((?:[a-z0-9-]+\.)+[a-z]{2,}\/\S*)/i.exec(text);
+	return bare ? `https://${bare[1]}` : null;
+}

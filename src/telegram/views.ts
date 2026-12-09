@@ -1,12 +1,25 @@
 /** Texto das respostas aos comandos, no HTML do Telegram. Funções puras. */
 import { escapeHtml } from '../alerts/messages';
 import type { CheckReport } from '../check/check-source';
+import type { ClassifiedFailure } from '../check/classify';
+import type { AddDraft } from '../db/pending';
 import type { PriceHistory } from '../db/snapshots';
 import type { SourceWithStore } from '../db/sources';
-import type { AlertType, Outcome, Product, Snapshot } from '../db/types';
+import type { AlertType, Outcome, Product, Snapshot, SourceState } from '../db/types';
 import { formatBrl } from '../lib/money';
 import { formatDateTime } from '../lib/time';
-import { type PickableCommand, cancelRemoveButton, pauseButton, pickButton, removeButton, resumeButton } from './callbacks';
+import type { SizeState } from '../stores/types';
+import {
+	type PickableCommand,
+	addCancelButton,
+	addSizeButton,
+	addSkipButton,
+	cancelRemoveButton,
+	pauseButton,
+	pickButton,
+	removeButton,
+	resumeButton,
+} from './callbacks';
 import type { InlineButton, TelegramMessage } from './client';
 
 /** Limite de uma mensagem. O Telegram conta o texto sem as tags, então medir o HTML deixa folga. */
@@ -46,6 +59,7 @@ export function text(plain: string): TelegramMessage {
 export function helpMessage(): TelegramMessage {
 	const html = [
 		'<b>Comandos</b>',
+		'/add: cadastra uma peça pelo link da loja',
 		'/lista: produtos monitorados',
 		'/status: detalhes de um produto, com foto',
 		'/historico: últimos registros de preço e estoque',
@@ -171,6 +185,66 @@ export function removeConfirmMessage(product: Product): TelegramMessage {
 		].join('\n'),
 		buttons: [[removeButton(product.id), cancelRemoveButton(product.id)]],
 	};
+}
+
+/** Prévia do /add: foto, nome, preços e um botão por tamanho. */
+export function addPreviewMessage(draft: AddDraft, productName: string): TelegramMessage {
+	const { snapshot, token } = draft;
+	const prices = [pricesText({ priceCents: snapshot.priceCents, pixPriceCents: snapshot.pixPriceCents ?? null })];
+	if (snapshot.listPriceCents !== undefined) prices.push(`De ${formatBrl(snapshot.listPriceCents)}`);
+	const html = [
+		`<b>${escapeHtml(productName)}</b>`,
+		`${escapeHtml(draft.storeName)} · ${prices.join(' · ')}`,
+		'',
+		'Qual o seu tamanho?',
+	].join('\n');
+	const sizeButtons = snapshot.sizes.map((size, i) => addSizeButton(token, i, sizeButtonText(size)));
+	const buttons = [...rows(sizeButtons, SIZE_BUTTONS_PER_ROW), [addCancelButton(token)]];
+	return snapshot.imageUrl ? { html, buttons, photoUrl: snapshot.imageUrl } : { html, buttons };
+}
+
+export function addTargetQuestion(token: string, sizeLabel: string, state: SourceState): TelegramMessage {
+	return {
+		html: [
+			`Tamanho ${escapeHtml(sizeLabel)}: ${sizeText(state.available, state.stock)} · ${pricesText(state)}.`,
+			'Qual o preço-alvo? O bot avisa quando o preço (no Pix, se a loja tiver) chegar nele. Mande o valor, como 189,90, ou toque em Pular.',
+		].join('\n'),
+		buttons: [[addSkipButton(token), addCancelButton(token)]],
+	};
+}
+
+/** Fim do /add: o cartão do produto, sem a foto, que já veio na prévia. */
+export function addedMessage(view: ProductView, now: number, onTarget: boolean): TelegramMessage {
+	const lines = ['Cadastrado.', productBlock(view, now)];
+	if (onTarget) lines.push('O preço já está no alvo.');
+	return { html: lines.join('\n'), buttons: productButtons(view) };
+}
+
+const PREVIEW_FAILURES: Record<ClassifiedFailure['outcome'], string> = {
+	network_error: 'Não consegui abrir a página',
+	blocked: 'A loja bloqueou o robô',
+	product_removed: 'A página não existe. Confira o link',
+	unknown_page: 'Essa página não parece ser de um produto',
+	store_closed: 'A loja parece fechada',
+	module_broken: 'Não consegui ler os dados da peça',
+};
+
+export function previewFailureMessage(failure: ClassifiedFailure): TelegramMessage {
+	return text(`${PREVIEW_FAILURES[failure.outcome]} (${failure.error.message}). Nada foi cadastrado.`);
+}
+
+/** Os rótulos de tamanho são curtos, então cabem dois botões por linha mesmo com o "esgotado". */
+const SIZE_BUTTONS_PER_ROW = 2;
+
+function sizeButtonText(size: SizeState): string {
+	if (!size.available) return `${size.label} · esgotado`;
+	return size.stock === undefined ? size.label : `${size.label} · ${size.stock} un.`;
+}
+
+function rows<T>(items: readonly T[], perRow: number): T[][] {
+	const result: T[][] = [];
+	for (let i = 0; i < items.length; i += perRow) result.push(items.slice(i, i + perRow));
+	return result;
 }
 
 function productBlock(view: ProductView, now: number): string {

@@ -90,12 +90,30 @@ describe('parseCallbackData', () => {
 		expect(parseCallbackData('cancel:7')).toEqual({ action: 'cancel', productId: 7 });
 		expect(parseCallbackData('cmd:status:3')).toEqual({ action: 'command', command: 'status', productId: 3 });
 		expect(parseCallbackData('cmd:alvo:3')).toEqual({ action: 'command', command: 'alvo', productId: 3 });
+		expect(parseCallbackData('add:0a1b2c3d:0')).toEqual({ action: 'add', token: '0a1b2c3d', choice: 0 });
+		expect(parseCallbackData('add:0a1b2c3d:12')).toEqual({ action: 'add', token: '0a1b2c3d', choice: 12 });
+		expect(parseCallbackData('add:0a1b2c3d:skip')).toEqual({ action: 'add', token: '0a1b2c3d', choice: 'skip' });
+		expect(parseCallbackData('add:0a1b2c3d:cancel')).toEqual({ action: 'add', token: '0a1b2c3d', choice: 'cancel' });
 	});
 
-	it.each(['', 'pause', 'pause:', 'pause:abc', 'comprar:1', 'pause:1:2', 'cmd:lista:1', 'cmd:status:', 'cmd:constructor:1'])(
-		'%j não é de nenhum botão',
-		(data) => {
-			expect(parseCallbackData(data)).toBeNull();
-		},
-	);
+	it.each([
+		'',
+		'pause',
+		'pause:',
+		'pause:abc',
+		'comprar:1',
+		'pause:1:2',
+		'cmd:lista:1',
+		'cmd:status:',
+		'cmd:constructor:1',
+		'add:0a1b2c3d',
+		'add:0a1b2c3d:',
+		'add:curto:0',
+		'add:0A1B2C3D:0',
+		'add:0a1b2c3d:-1',
+		'add:0a1b2c3d:1234',
+		'add:0a1b2c3d:pular',
+	])('%j não é de nenhum botão', (data) => {
+		expect(parseCallbackData(data)).toBeNull();
+	});
 });
