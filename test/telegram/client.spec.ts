@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CAPTION_MAX_LENGTH, TelegramError, notifierFromEnv, telegramNotifier } from '../../src/telegram/client';
+import { CAPTION_MAX_LENGTH, TelegramError, botFromEnv, notifierFromEnv, telegramBot, telegramNotifier } from '../../src/telegram/client';
 
 /** Valor de teste, não é segredo de verdade. */
 const TOKEN = '123456:token-de-teste';
@@ -7,11 +7,13 @@ const PHOTO = 'https://cdn.example/calca.jpg';
 
 type Reply = () => Response | Promise<Response>;
 
-/** fetch falso que responde por método da API (`sendMessage`, `sendPhoto`) e guarda as chamadas. */
-function fakeFetch(replies: Partial<Record<'sendMessage' | 'sendPhoto', Reply>>) {
+type ApiMethod = 'sendMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup';
+
+/** fetch falso que responde por método da API (`sendMessage`, `sendPhoto`...) e guarda as chamadas. */
+function fakeFetch(replies: Partial<Record<ApiMethod, Reply>>) {
 	const calls: Array<{ method: string; url: string; init: RequestInit; body: Record<string, unknown> }> = [];
 	const fetcher = (async (url: string, init: RequestInit) => {
-		const method = url.slice(url.lastIndexOf('/') + 1) as 'sendMessage' | 'sendPhoto';
+		const method = url.slice(url.lastIndexOf('/') + 1) as ApiMethod;
 		calls.push({ method, url, init, body: JSON.parse(init.body as string) });
 		const reply = replies[method];
 		if (!reply) throw new Error(`método inesperado: ${method}`);
@@ -178,5 +180,45 @@ describe('notifierFromEnv', () => {
 	it('sem os secrets, cada envio falha dizendo o que falta', async () => {
 		await expect(notifierFromEnv({})({ html: 'oi' })).rejects.toThrow('TELEGRAM_TOKEN ou TELEGRAM_CHAT_ID não configurado');
 		await expect(notifierFromEnv({ TELEGRAM_TOKEN: TOKEN, TELEGRAM_CHAT_ID: '' })({ html: 'oi' })).rejects.toThrow(TelegramError);
+	});
+});
+
+describe('telegramBot', () => {
+	it('answerCallback responde ao clique, com ou sem texto', async () => {
+		const { fetcher, calls } = fakeFetch({ answerCallbackQuery: ok });
+		const bot = telegramBot({ token: TOKEN, chatId: '42', fetcher });
+		await bot.answerCallback('clique-1', 'Pausado');
+		await bot.answerCallback('clique-2');
+		expect(calls.map((c) => [c.method, c.body])).toEqual([
+			['answerCallbackQuery', { callback_query_id: 'clique-1', text: 'Pausado' }],
+			['answerCallbackQuery', { callback_query_id: 'clique-2' }],
+		]);
+	});
+
+	it('editButtons troca os botões da mensagem no chat do dono', async () => {
+		const { fetcher, calls } = fakeFetch({ editMessageReplyMarkup: ok });
+		const bot = telegramBot({ token: TOKEN, chatId: '42', fetcher });
+		await bot.editButtons(77, [[{ text: 'Retomar', callbackData: 'resume:3' }]]);
+		await bot.editButtons(77, []);
+		expect(calls.map((c) => c.body)).toEqual([
+			{ chat_id: '42', message_id: 77, reply_markup: { inline_keyboard: [[{ text: 'Retomar', callback_data: 'resume:3' }]] } },
+			{ chat_id: '42', message_id: 77, reply_markup: { inline_keyboard: [] } },
+		]);
+	});
+
+	it('erro do Telegram vira TelegramError com o status', async () => {
+		const { fetcher } = fakeFetch({ editMessageReplyMarkup: refused(400, 'Bad Request: message is not modified') });
+		const error = await telegramBot({ token: TOKEN, chatId: '42', fetcher })
+			.editButtons(77, [])
+			.catch((e: unknown) => e);
+		expect(error).toBeInstanceOf(TelegramError);
+		expect(error).toMatchObject({ status: 400 });
+	});
+
+	it('botFromEnv sem os secrets: toda chamada falha dizendo o que falta', async () => {
+		const bot = botFromEnv({ TELEGRAM_CHAT_ID: '42' });
+		await expect(bot.send({ html: 'oi' })).rejects.toThrow('TELEGRAM_TOKEN ou TELEGRAM_CHAT_ID não configurado');
+		await expect(bot.answerCallback('x')).rejects.toThrow(TelegramError);
+		await expect(bot.editButtons(1, [])).rejects.toThrow(TelegramError);
 	});
 });

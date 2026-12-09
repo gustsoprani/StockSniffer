@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import { parseCallbackData } from '../../src/telegram/callbacks';
+import { parseCommand, parseUpdate } from '../../src/telegram/update';
+
+describe('parseUpdate', () => {
+	it('mensagem de texto', () => {
+		const update = {
+			update_id: 10,
+			message: { message_id: 5, date: 0, chat: { id: 123456789, type: 'private' }, from: { id: 123456789 }, text: '/lista' },
+		};
+		expect(parseUpdate(update)).toEqual({ kind: 'message', chatId: '123456789', messageId: 5, text: '/lista' });
+	});
+
+	it('mensagem sem texto (foto, figurinha) vem com texto vazio', () => {
+		const update = { update_id: 10, message: { message_id: 5, chat: { id: 1 }, photo: [] } };
+		expect(parseUpdate(update)).toEqual({ kind: 'message', chatId: '1', messageId: 5, text: '' });
+	});
+
+	it('clique num botão, com os botões da mensagem', () => {
+		const update = {
+			update_id: 11,
+			callback_query: {
+				id: '4382bfdwdsb323b2d9',
+				from: { id: 1 },
+				data: 'pause:3',
+				message: {
+					message_id: 77,
+					chat: { id: 1 },
+					reply_markup: {
+						inline_keyboard: [
+							[
+								{ text: 'Abrir na loja', url: 'https://loja.example/p' },
+								{ text: 'Pausar', callback_data: 'pause:3' },
+								{ text: 'Outro tipo', switch_inline_query: '' },
+							],
+						],
+					},
+				},
+			},
+		};
+		expect(parseUpdate(update)).toEqual({
+			kind: 'callback',
+			chatId: '1',
+			messageId: 77,
+			callbackId: '4382bfdwdsb323b2d9',
+			data: 'pause:3',
+			buttons: [
+				[
+					{ text: 'Abrir na loja', url: 'https://loja.example/p' },
+					{ text: 'Pausar', callbackData: 'pause:3' },
+				],
+			],
+		});
+	});
+
+	it('ignora o que o bot não trata', () => {
+		expect(parseUpdate(null)).toBeNull();
+		expect(parseUpdate('texto')).toBeNull();
+		expect(parseUpdate([])).toBeNull();
+		expect(parseUpdate({ update_id: 1, edited_message: { message_id: 1, chat: { id: 1 } } })).toBeNull();
+		expect(parseUpdate({ update_id: 1, message: { chat: { id: 1 } } })).toBeNull();
+		expect(parseUpdate({ update_id: 1, message: { message_id: 1, chat: {} } })).toBeNull();
+		// Clique sem a mensagem: não dá para saber o chat.
+		expect(parseUpdate({ update_id: 1, callback_query: { id: 'x', data: 'cancel', from: { id: 1 } } })).toBeNull();
+	});
+});
+
+describe('parseCommand', () => {
+	it.each([
+		['/lista', { name: 'lista', args: [] }],
+		['  /status 3  ', { name: 'status', args: ['3'] }],
+		['/alvo 3 R$  189,90', { name: 'alvo', args: ['3', 'R$', '189,90'] }],
+		['/Histórico 2', { name: 'historico', args: ['2'] }],
+		['/LISTA@stock_sniffer_bot', { name: 'lista', args: [] }],
+	])('%j', (text, expected) => {
+		expect(parseCommand(text)).toEqual(expected);
+	});
+
+	it.each(['lista', '', '/ lista', '/123', 'oi /lista'])('%j não é comando', (text) => {
+		expect(parseCommand(text)).toBeNull();
+	});
+});
+
+describe('parseCallbackData', () => {
+	it('ações dos botões do bot', () => {
+		expect(parseCallbackData('pause:12')).toEqual({ action: 'pause', productId: 12 });
+		expect(parseCallbackData('resume:1')).toEqual({ action: 'resume', productId: 1 });
+		expect(parseCallbackData('remove:7')).toEqual({ action: 'remove', productId: 7 });
+		expect(parseCallbackData('cancel')).toEqual({ action: 'cancel' });
+	});
+
+	it.each(['', 'pause', 'pause:', 'pause:abc', 'comprar:1', 'pause:1:2'])('%j não é de nenhum botão', (data) => {
+		expect(parseCallbackData(data)).toBeNull();
+	});
+});

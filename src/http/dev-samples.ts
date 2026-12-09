@@ -16,7 +16,8 @@ const BROKEN_PHOTO = 'https://example.com/foto.jpg';
 export function sampleMessages(now: number): TelegramMessage[] {
 	const store = { name: 'Loja Exemplo', domain: 'example.com' };
 	const ctx = {
-		product: { name: 'Calça de exemplo' },
+		// Nenhum produto tem id 0: o "Pausar" das amostras responde que o produto não existe.
+		product: { id: 0, name: 'Calça de exemplo' },
 		store,
 		source: { url: 'https://example.com/produto/calca', sizeLabel: '42' },
 	};

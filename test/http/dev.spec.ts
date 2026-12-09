@@ -23,12 +23,15 @@ const CHECKER: RouterDeps['checker'] = {
 	runDue: (now) => runDueChecks(env.DB, now, CHECK_DEPS),
 };
 
+const noMessages = async () => {
+	throw new Error('este teste não manda mensagem');
+};
+
 const DEPS: RouterDeps = {
 	checker: CHECKER,
 	now: () => NOW,
-	notify: async () => {
-		throw new Error('este teste não manda mensagem');
-	},
+	notify: noMessages,
+	bot: { send: noMessages, answerCallback: noMessages, editButtons: noMessages },
 };
 
 function devEnv(overrides: Partial<RouterEnv> = {}): RouterEnv {

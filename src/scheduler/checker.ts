@@ -70,6 +70,13 @@ function storeLog(check: StoreCheckReport, now: number) {
 	return { message: 'loja', storeId, verdict, reason, linkCount, change, nextCheckInMin };
 }
 
+/** O que as rotas HTTP e o bot usam do Checker. Os testes trocam por uma versão que roda no próprio teste. */
+export interface CheckerApi {
+	checkOne(sourceId: number, now: number): Promise<CheckReport>;
+	checkStoreOne(storeId: number, now: number): Promise<StoreCheckReport>;
+	runDue(now: number): Promise<RunReport>;
+}
+
 /** Todas as chamadas vão para a mesma instância. */
 export function getChecker(env: { CHECKER: DurableObjectNamespace<Checker> }): DurableObjectStub<Checker> {
 	return env.CHECKER.getByName('checker');

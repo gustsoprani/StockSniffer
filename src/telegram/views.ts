@@ -1,0 +1,236 @@
+/** Texto das respostas aos comandos, no HTML do Telegram. Funções puras. */
+import { escapeHtml } from '../alerts/messages';
+import type { CheckReport } from '../check/check-source';
+import type { PriceHistory } from '../db/snapshots';
+import type { SourceWithStore } from '../db/sources';
+import type { AlertType, Outcome, Product, Snapshot } from '../db/types';
+import { formatBrl } from '../lib/money';
+import { formatDateTime } from '../lib/time';
+import { CANCEL_BUTTON, pauseButton, removeButton, resumeButton } from './callbacks';
+import type { InlineButton, TelegramMessage } from './client';
+
+/** Limite de uma mensagem. O Telegram conta o texto sem as tags, então medir o HTML deixa folga. */
+export const MESSAGE_MAX_LENGTH = 4096;
+
+export interface ProductView {
+	product: Product;
+	sources: SourceWithStore[];
+}
+
+const OUTCOME_LABELS: Record<Outcome, string> = {
+	ok: 'ok',
+	store_closed: 'loja fechada',
+	product_removed: 'produto fora do ar',
+	blocked: 'robô bloqueado',
+	module_broken: 'o módulo não conseguiu ler a página',
+	unknown_page: 'página desconhecida',
+	network_error: 'erro de rede',
+};
+
+const ALERT_LABELS: Record<AlertType, string> = {
+	target_price: 'preço-alvo',
+	price_drop: 'queda de preço',
+	promo: 'promoção',
+	restock: 'reposição',
+	low_stock: 'estoque baixo',
+	cheapest_source: 'fonte mais barata',
+	source_failing: 'fonte com problema',
+	store_closed: 'loja fechada',
+	store_reopened: 'loja reabriu',
+};
+
+export function text(plain: string): TelegramMessage {
+	return { html: escapeHtml(plain) };
+}
+
+export function helpMessage(): TelegramMessage {
+	const html = [
+		'<b>Comandos</b>',
+		'/lista: produtos monitorados',
+		'/status &lt;id&gt;: detalhes de um produto',
+		'/historico &lt;id&gt;: últimos registros de preço e estoque',
+		'/checar &lt;id&gt;: checa agora',
+		'/alvo &lt;id&gt; &lt;preço&gt;: define o preço-alvo (/alvo &lt;id&gt; off tira)',
+		'/pausar &lt;id&gt; e /retomar &lt;id&gt;',
+		'/remover &lt;id&gt;: apaga o produto e o histórico',
+		'',
+		'O /lista mostra o id de cada produto.',
+	].join('\n');
+	return { html };
+}
+
+/** Um bloco por produto. Se não couber numa mensagem, continua em outras. */
+export function productListMessages(views: readonly ProductView[], now: number): TelegramMessage[] {
+	if (views.length === 0) return [text('Nenhum produto cadastrado.')];
+	const blocks = views.map((view) => {
+		const sourceLines = view.sources.map((s) => `${escapeHtml(s.store.name)}: ${sourceSummary(s)}`);
+		const next = nextCheckAt(view);
+		return [
+			productTitle(view.product),
+			productLine(view.product),
+			...sourceLines,
+			...(next !== null ? [`Próxima checagem: ${when(next, now)}`] : []),
+		].join('\n');
+	});
+	const messages: string[] = [];
+	for (const block of blocks) {
+		const last = messages.length - 1;
+		if (last >= 0 && messages[last].length + 2 + block.length <= MESSAGE_MAX_LENGTH) messages[last] += `\n\n${block}`;
+		else messages.push(block);
+	}
+	return messages.map((html) => ({ html }));
+}
+
+export function productStatusMessage(
+	view: ProductView,
+	activeAlerts: ReadonlyMap<number, ReadonlySet<AlertType>>,
+	now: number,
+): TelegramMessage {
+	const { product, sources } = view;
+	const lines = [productTitle(product), productLine(product), `Cadastrado em ${formatDateTime(product.createdAt)}`];
+	for (const s of sources) {
+		lines.push('', `<b>${escapeHtml(s.store.name)}</b> · tamanho ${escapeHtml(s.sizeLabel)}${s.active ? '' : ' · fonte pausada'}`);
+		if (s.store.status === 'closed') lines.push(`Loja fechada desde ${formatDateTime(s.store.statusSince)}`);
+		if (s.priceCents !== null) {
+			if (s.pixPriceCents !== null) lines.push(`Pix: ${formatBrl(s.pixPriceCents)}`);
+			lines.push(`Cartão: ${formatBrl(s.priceCents)}`);
+			if (s.listPriceCents !== null) lines.push(`De: ${formatBrl(s.listPriceCents)}`);
+			lines.push(`Meu tamanho: ${sizeText(s.available ?? false, s.stock)}`);
+		}
+		lines.push(lastCheckLine(s));
+		if (s.lastOutcome !== null && s.lastOutcome !== 'ok' && s.lastError) lines.push(`Erro: ${escapeHtml(s.lastError.message)}`);
+		if (isScheduled(product, s)) lines.push(`Próxima checagem: ${when(s.nextCheckAt, now)}`);
+		const alerts = activeAlerts.get(s.id);
+		if (alerts && alerts.size > 0) lines.push(`Alertas ativos: ${[...alerts].map((t) => ALERT_LABELS[t]).join(', ')}`);
+	}
+	if (sources.length === 0) lines.push('', 'Nenhuma fonte cadastrada.');
+
+	const linkButtons: InlineButton[][] = sources.map((s) => [
+		{ text: sources.length > 1 ? `Abrir na ${s.store.name}` : 'Abrir na loja', url: s.url },
+	]);
+	const toggle = product.active ? pauseButton(product.id) : resumeButton(product.id);
+	return { html: lines.join('\n'), buttons: [...linkButtons, [toggle]] };
+}
+
+export interface SourceHistory {
+	source: SourceWithStore;
+	/** Do mais novo para o mais antigo. */
+	snapshots: Snapshot[];
+	lowest: PriceHistory;
+}
+
+export function historyMessage(product: Product, histories: readonly SourceHistory[]): TelegramMessage {
+	const lines = [
+		`<b>Histórico: #${product.id} ${escapeHtml(product.name)}</b>`,
+		'Entram as mudanças de preço e do meu tamanho, e um registro por dia.',
+	];
+	for (const { source, snapshots, lowest } of histories) {
+		lines.push('', `<b>${escapeHtml(source.store.name)}</b> · tamanho ${escapeHtml(source.sizeLabel)}`);
+		if (snapshots.length === 0) lines.push('Sem registros ainda.');
+		for (const snap of snapshots) {
+			lines.push(`${formatDateTime(snap.checkedAt)} · ${sizeText(snap.available, snap.stock)} · ${pricesText(snap)}`);
+		}
+		const lowestParts = [
+			...(lowest.lowestPixCents !== null ? [`Pix ${formatBrl(lowest.lowestPixCents)}`] : []),
+			...(lowest.lowestCardCents !== null ? [`cartão ${formatBrl(lowest.lowestCardCents)}`] : []),
+		];
+		if (lowestParts.length > 0) lines.push(`Menor preço desde o início: ${lowestParts.join(' · ')}`);
+	}
+	if (histories.length === 0) lines.push('', 'Nenhuma fonte cadastrada.');
+	return { html: lines.join('\n') };
+}
+
+/** Resultado de uma fonte no /checar. */
+export type SourceCheck =
+	| { source: SourceWithStore; report: CheckReport }
+	| { source: SourceWithStore; skipped: 'store_closed' }
+	| { source: SourceWithStore; error: string };
+
+export function checkResultMessage(product: Product, checks: readonly SourceCheck[]): TelegramMessage {
+	const lines = [`<b>Checagem: #${product.id} ${escapeHtml(product.name)}</b>`];
+	for (const check of checks) {
+		const store = escapeHtml(check.source.store.name);
+		if ('skipped' in check) {
+			lines.push(`${store}: loja fechada desde ${formatDateTime(check.source.store.statusSince)}. A home é checada a cada 15 min.`);
+		} else if ('error' in check) {
+			lines.push(`${store}: a checagem falhou (${escapeHtml(check.error)}).`);
+		} else {
+			lines.push(`${store}: ${escapeHtml(reportSummary(check.report))}`);
+			if (check.report.alerts?.error) lines.push(`O alerta não saiu: ${escapeHtml(check.report.alerts.error)}`);
+		}
+	}
+	if (checks.length === 0) lines.push('Nenhuma fonte ativa para checar.');
+	return { html: lines.join('\n') };
+}
+
+export function removeConfirmMessage(product: Product): TelegramMessage {
+	return {
+		html: [
+			`<b>Remover #${product.id} ${escapeHtml(product.name)}?</b>`,
+			'Apaga o produto, as fontes, o histórico e os alertas. Não dá para desfazer.',
+		].join('\n'),
+		buttons: [[removeButton(product.id), CANCEL_BUTTON]],
+	};
+}
+
+function productTitle(product: Product): string {
+	return `<b>#${product.id} ${escapeHtml(product.name)}</b>`;
+}
+
+function productLine(product: Product): string {
+	const target = product.targetPriceCents !== null ? `alvo ${formatBrl(product.targetPriceCents)}` : 'sem preço-alvo';
+	return [`Tamanho ${escapeHtml(product.desiredSize)}`, target, ...(product.active ? [] : ['pausado'])].join(' · ');
+}
+
+/** O último estado conhecido da fonte numa linha, mais o problema, se houver. */
+function sourceSummary(s: SourceWithStore): string {
+	if (s.store.status === 'closed') return `loja fechada desde ${formatDateTime(s.store.statusSince)}`;
+	const parts: string[] = [];
+	if (s.priceCents !== null) {
+		parts.push(sizeText(s.available ?? false, s.stock), pricesText({ priceCents: s.priceCents, pixPriceCents: s.pixPriceCents }));
+	}
+	if (s.lastOutcome === null) parts.push('ainda não checada');
+	else if (s.lastOutcome !== 'ok') parts.push(`última checagem: ${OUTCOME_LABELS[s.lastOutcome]}`);
+	if (!s.active) parts.push('fonte pausada');
+	return parts.join(' · ');
+}
+
+function reportSummary(report: CheckReport): string {
+	const next = `Próxima checagem: ${formatDateTime(report.nextCheckAt)}.`;
+	if (report.outcome === 'ok' && report.state) {
+		return `${sizeText(report.state.available, report.state.stock)} · ${pricesText(report.state)}. ${next}`;
+	}
+	const detail = report.error ? ` (${report.error.message})` : '';
+	return `${OUTCOME_LABELS[report.outcome]}${detail}. ${next}`;
+}
+
+function lastCheckLine(s: SourceWithStore): string {
+	if (s.lastCheckedAt === null || s.lastOutcome === null) return 'Ainda não checada';
+	const failures = s.failCount === 0 ? '' : s.failCount === 1 ? ', 1 falha' : `, ${s.failCount} falhas seguidas`;
+	return `Última checagem: ${formatDateTime(s.lastCheckedAt)} (${OUTCOME_LABELS[s.lastOutcome]}${failures})`;
+}
+
+function sizeText(available: boolean, stock: number | null): string {
+	if (!available) return 'esgotado';
+	if (stock === null) return 'disponível';
+	return stock === 1 ? '1 unidade' : `${stock} unidades`;
+}
+
+function pricesText(p: { priceCents: number; pixPriceCents: number | null }): string {
+	const card = `cartão ${formatBrl(p.priceCents)}`;
+	return p.pixPriceCents !== null ? `Pix ${formatBrl(p.pixPriceCents)} · ${card}` : card;
+}
+
+/** A fonte está na fila do Cron: produto e fonte ativos, loja aberta. */
+function isScheduled(product: Product, s: SourceWithStore): boolean {
+	return product.active && s.active && s.store.status === 'open';
+}
+
+function nextCheckAt(view: ProductView): number | null {
+	const times = view.sources.filter((s) => isScheduled(view.product, s)).map((s) => s.nextCheckAt);
+	return times.length > 0 ? Math.min(...times) : null;
+}
+
+function when(at: number, now: number): string {
+	return at <= now ? 'na fila agora' : formatDateTime(at);
+}

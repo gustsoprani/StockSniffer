@@ -42,3 +42,42 @@ export async function getProduct(db: D1Database, id: number): Promise<Product | 
 	const row = await db.prepare('SELECT * FROM products WHERE id = ?').bind(id).first<ProductRow>();
 	return row ? toProduct(row) : null;
 }
+
+export async function listProducts(db: D1Database): Promise<Product[]> {
+	const { results } = await db.prepare('SELECT * FROM products ORDER BY id').all<ProductRow>();
+	return results.map(toProduct);
+}
+
+/**
+ * Pausa ou retoma o produto. A seleção do Cron ignora produto pausado. Ao
+ * retomar, as fontes ativas vencem na hora e entram na fila do Cron.
+ */
+export async function setProductActive(db: D1Database, id: number, active: boolean, now: number): Promise<void> {
+	const update = db.prepare('UPDATE products SET active = ? WHERE id = ?').bind(active ? 1 : 0, id);
+	if (!active) {
+		await update.run();
+		return;
+	}
+	await db.batch([
+		update,
+		db.prepare('UPDATE sources SET next_check_at = MIN(next_check_at, ?) WHERE product_id = ? AND active = 1').bind(now, id),
+	]);
+}
+
+/** null tira o preço-alvo. A regra do alvo é avaliada de novo a cada checagem, então os alertas não precisam mudar aqui. */
+export async function setTargetPrice(db: D1Database, id: number, targetPriceCents: number | null): Promise<void> {
+	await db.prepare('UPDATE products SET target_price_cents = ? WHERE id = ?').bind(targetPriceCents, id).run();
+}
+
+/**
+ * Apaga o produto. Fontes e histórico saem pelo ON DELETE CASCADE; os alertas,
+ * que não têm chave estrangeira, saem aqui. Devolve false se o produto não existia.
+ */
+export async function deleteProduct(db: D1Database, id: number): Promise<boolean> {
+	const results = await db.batch([
+		db.prepare(`DELETE FROM alerts WHERE subject_type = 'source' AND subject_id IN (SELECT id FROM sources WHERE product_id = ?)`).bind(id),
+		db.prepare(`DELETE FROM alerts WHERE subject_type = 'product' AND subject_id = ?`).bind(id),
+		db.prepare('DELETE FROM products WHERE id = ?').bind(id),
+	]);
+	return results[2].meta.changes > 0;
+}
