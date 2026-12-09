@@ -84,6 +84,8 @@ export interface TelegramBot {
 	answerCallback(callbackQueryId: string, text?: string): Promise<void>;
 	/** Troca os botões de uma mensagem já enviada. Lista vazia tira todos. */
 	editButtons(messageId: number, buttons: InlineButton[][]): Promise<void>;
+	/** Troca o texto de uma mensagem já enviada (só de texto, não de foto). Sem `buttons`, ela fica sem botões. */
+	editText(messageId: number, message: Omit<TelegramMessage, 'photoUrl'>): Promise<void>;
 }
 
 export function telegramBot(config: TelegramConfig): TelegramBot {
@@ -93,10 +95,19 @@ export function telegramBot(config: TelegramConfig): TelegramBot {
 			callApi(config, 'answerCallbackQuery', { callback_query_id: callbackQueryId, ...(text && { text }) }),
 		editButtons: (messageId, buttons) =>
 			callApi(config, 'editMessageReplyMarkup', { chat_id: config.chatId, message_id: messageId, reply_markup: inlineKeyboard(buttons) }),
+		editText: (messageId, message) =>
+			callApi(config, 'editMessageText', {
+				chat_id: config.chatId,
+				message_id: messageId,
+				text: message.html,
+				parse_mode: 'HTML',
+				link_preview_options: { is_disabled: true },
+				reply_markup: inlineKeyboard(message.buttons ?? []),
+			}),
 	};
 }
 
-type ApiMethod = 'sendMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup';
+type ApiMethod = 'sendMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup' | 'editMessageText';
 
 async function callApi(
 	{ token, fetcher = fetch, timeoutMs = TELEGRAM_TIMEOUT_MS }: TelegramConfig,
@@ -155,7 +166,7 @@ export function botFromEnv(env: TelegramEnv): TelegramBot {
 		const missing = async () => {
 			throw new TelegramError('TELEGRAM_TOKEN ou TELEGRAM_CHAT_ID não configurado');
 		};
-		return { send: missing, answerCallback: missing, editButtons: missing };
+		return { send: missing, answerCallback: missing, editButtons: missing, editText: missing };
 	}
 	return telegramBot({ token, chatId });
 }

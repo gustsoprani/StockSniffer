@@ -94,6 +94,8 @@ export interface Source {
 	listPriceCents: number | null;
 	available: boolean | null;
 	stock: number | null;
+	/** Foto da peça na última checagem ok que trouxe uma. */
+	imageUrl: string | null;
 	createdAt: number;
 }
 

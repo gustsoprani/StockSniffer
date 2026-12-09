@@ -17,6 +17,7 @@ interface SourceRow {
 	list_price_cents: number | null;
 	available: number | null;
 	stock: number | null;
+	image_url: string | null;
 	created_at: number;
 }
 
@@ -38,6 +39,7 @@ function toSource(row: SourceRow): Source {
 		listPriceCents: row.list_price_cents,
 		available: row.available === null ? null : row.available === 1,
 		stock: row.stock,
+		imageUrl: row.image_url,
 		createdAt: row.created_at,
 	};
 }
@@ -125,11 +127,14 @@ export async function postponeSources(db: D1Database, ids: readonly number[], un
 		.run();
 }
 
-/** Grava uma checagem ok: estado atual da fonte, fail_count zerado, sem erro e a próxima checagem. */
+/**
+ * Grava uma checagem ok: estado atual da fonte, fail_count zerado, sem erro e
+ * a próxima checagem. Sem `imageUrl` nesta checagem, a foto anterior fica.
+ */
 export async function saveCheckSuccess(
 	db: D1Database,
 	sourceId: number,
-	check: { state: SourceState; nextCheckAt: number },
+	check: { state: SourceState; nextCheckAt: number; imageUrl?: string },
 	now: number,
 ): Promise<void> {
 	const { state } = check;
@@ -137,7 +142,8 @@ export async function saveCheckSuccess(
 		.prepare(
 			`UPDATE sources SET
 			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, next_check_at = ?,
-			   price_cents = ?, pix_price_cents = ?, list_price_cents = ?, available = ?, stock = ?
+			   price_cents = ?, pix_price_cents = ?, list_price_cents = ?, available = ?, stock = ?,
+			   image_url = COALESCE(?, image_url)
 			 WHERE id = ?`,
 		)
 		.bind(
@@ -148,6 +154,7 @@ export async function saveCheckSuccess(
 			state.listPriceCents,
 			state.available ? 1 : 0,
 			state.stock,
+			check.imageUrl ?? null,
 			sourceId,
 		)
 		.run();

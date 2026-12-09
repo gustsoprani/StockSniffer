@@ -6,7 +6,7 @@ import type { SourceWithStore } from '../db/sources';
 import type { AlertType, Outcome, Product, Snapshot } from '../db/types';
 import { formatBrl } from '../lib/money';
 import { formatDateTime } from '../lib/time';
-import { CANCEL_BUTTON, pauseButton, removeButton, resumeButton } from './callbacks';
+import { type PickableCommand, cancelRemoveButton, pauseButton, pickButton, removeButton, resumeButton } from './callbacks';
 import type { InlineButton, TelegramMessage } from './client';
 
 /** Limite de uma mensagem. O Telegram conta o texto sem as tags, então medir o HTML deixa folga. */
@@ -47,31 +47,23 @@ export function helpMessage(): TelegramMessage {
 	const html = [
 		'<b>Comandos</b>',
 		'/lista: produtos monitorados',
-		'/status &lt;id&gt;: detalhes de um produto',
-		'/historico &lt;id&gt;: últimos registros de preço e estoque',
-		'/checar &lt;id&gt;: checa agora',
-		'/alvo &lt;id&gt; &lt;preço&gt;: define o preço-alvo (/alvo &lt;id&gt; off tira)',
-		'/pausar &lt;id&gt; e /retomar &lt;id&gt;',
-		'/remover &lt;id&gt;: apaga o produto e o histórico',
+		'/status: detalhes de um produto, com foto',
+		'/historico: últimos registros de preço e estoque',
+		'/checar: checa agora',
+		'/alvo: define o preço-alvo (off tira)',
+		'/pausar e /retomar',
+		'/remover: apaga o produto e o histórico',
+		'/cancelar: desiste de uma pergunta do bot',
 		'',
-		'O /lista mostra o id de cada produto.',
+		'Sem o id, o bot mostra os produtos para escolher. Com ele, vai direto: /status 1, /alvo 1 189,90.',
 	].join('\n');
 	return { html };
 }
 
-/** Um bloco por produto. Se não couber numa mensagem, continua em outras. */
+/** Um bloco de texto por produto, sem foto. Se não couber numa mensagem, continua em outras. */
 export function productListMessages(views: readonly ProductView[], now: number): TelegramMessage[] {
 	if (views.length === 0) return [text('Nenhum produto cadastrado.')];
-	const blocks = views.map((view) => {
-		const sourceLines = view.sources.map((s) => `${escapeHtml(s.store.name)}: ${sourceSummary(s)}`);
-		const next = nextCheckAt(view);
-		return [
-			productTitle(view.product),
-			productLine(view.product),
-			...sourceLines,
-			...(next !== null ? [`Próxima checagem: ${when(next, now)}`] : []),
-		].join('\n');
-	});
+	const blocks = views.map((view) => productBlock(view, now));
 	const messages: string[] = [];
 	for (const block of blocks) {
 		const last = messages.length - 1;
@@ -79,6 +71,11 @@ export function productListMessages(views: readonly ProductView[], now: number):
 		else messages.push(block);
 	}
 	return messages.map((html) => ({ html }));
+}
+
+/** O produto numa mensagem própria, com a foto da peça e os botões. */
+export function productCardMessage(view: ProductView, now: number): TelegramMessage {
+	return withPhoto(view, { html: productBlock(view, now), buttons: productButtons(view) });
 }
 
 export function productStatusMessage(
@@ -105,11 +102,14 @@ export function productStatusMessage(
 	}
 	if (sources.length === 0) lines.push('', 'Nenhuma fonte cadastrada.');
 
-	const linkButtons: InlineButton[][] = sources.map((s) => [
-		{ text: sources.length > 1 ? `Abrir na ${s.store.name}` : 'Abrir na loja', url: s.url },
-	]);
-	const toggle = product.active ? pauseButton(product.id) : resumeButton(product.id);
-	return { html: lines.join('\n'), buttons: [...linkButtons, [toggle]] };
+	return withPhoto(view, { html: lines.join('\n'), buttons: productButtons(view) });
+}
+
+/** "Qual produto?", com um botão por produto que roda o comando. */
+export function pickProductMessage(command: PickableCommand, products: readonly Product[], omitted: number): TelegramMessage {
+	const lines = [`Qual produto para o /${command}?`];
+	if (omitted > 0) lines.push(`Mais ${omitted} ficaram de fora; para eles, use /${command} &lt;id&gt; (o /lista mostra os ids).`);
+	return { html: lines.join('\n'), buttons: products.map((p) => [pickButton(command, p)]) };
 }
 
 export interface SourceHistory {
@@ -169,8 +169,32 @@ export function removeConfirmMessage(product: Product): TelegramMessage {
 			`<b>Remover #${product.id} ${escapeHtml(product.name)}?</b>`,
 			'Apaga o produto, as fontes, o histórico e os alertas. Não dá para desfazer.',
 		].join('\n'),
-		buttons: [[removeButton(product.id), CANCEL_BUTTON]],
+		buttons: [[removeButton(product.id), cancelRemoveButton(product.id)]],
 	};
+}
+
+function productBlock(view: ProductView, now: number): string {
+	const sourceLines = view.sources.map((s) => `${escapeHtml(s.store.name)}: ${sourceSummary(s)}`);
+	const next = nextCheckAt(view);
+	return [
+		productTitle(view.product),
+		productLine(view.product),
+		...sourceLines,
+		...(next !== null ? [`Próxima checagem: ${when(next, now)}`] : []),
+	].join('\n');
+}
+
+/** "Abrir na loja" de cada fonte e "Pausar" (ou "Retomar"). Com uma fonte só, tudo numa linha, como nos alertas. */
+function productButtons({ product, sources }: ProductView): InlineButton[][] {
+	const toggle = product.active ? pauseButton(product.id) : resumeButton(product.id);
+	if (sources.length === 1) return [[{ text: 'Abrir na loja', url: sources[0].url }, toggle]];
+	return [...sources.map((s): InlineButton[] => [{ text: `Abrir na ${s.store.name}`, url: s.url }]), [toggle]];
+}
+
+/** A foto da primeira fonte que tem uma. O Telegram baixa pela URL; se não conseguir, a mensagem sai só com o texto. */
+function withPhoto(view: ProductView, message: TelegramMessage): TelegramMessage {
+	const photoUrl = view.sources.find((s) => s.imageUrl !== null)?.imageUrl;
+	return photoUrl ? { ...message, photoUrl } : message;
 }
 
 function productTitle(product: Product): string {

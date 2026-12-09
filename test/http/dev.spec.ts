@@ -31,7 +31,7 @@ const DEPS: RouterDeps = {
 	checker: CHECKER,
 	now: () => NOW,
 	notify: noMessages,
-	bot: { send: noMessages, answerCallback: noMessages, editButtons: noMessages },
+	bot: { send: noMessages, answerCallback: noMessages, editButtons: noMessages, editText: noMessages },
 };
 
 function devEnv(overrides: Partial<RouterEnv> = {}): RouterEnv {

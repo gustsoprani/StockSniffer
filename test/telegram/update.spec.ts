@@ -87,9 +87,15 @@ describe('parseCallbackData', () => {
 		expect(parseCallbackData('resume:1')).toEqual({ action: 'resume', productId: 1 });
 		expect(parseCallbackData('remove:7')).toEqual({ action: 'remove', productId: 7 });
 		expect(parseCallbackData('cancel')).toEqual({ action: 'cancel' });
+		expect(parseCallbackData('cancel:7')).toEqual({ action: 'cancel', productId: 7 });
+		expect(parseCallbackData('cmd:status:3')).toEqual({ action: 'command', command: 'status', productId: 3 });
+		expect(parseCallbackData('cmd:alvo:3')).toEqual({ action: 'command', command: 'alvo', productId: 3 });
 	});
 
-	it.each(['', 'pause', 'pause:', 'pause:abc', 'comprar:1', 'pause:1:2'])('%j não é de nenhum botão', (data) => {
-		expect(parseCallbackData(data)).toBeNull();
-	});
+	it.each(['', 'pause', 'pause:', 'pause:abc', 'comprar:1', 'pause:1:2', 'cmd:lista:1', 'cmd:status:', 'cmd:constructor:1'])(
+		'%j não é de nenhum botão',
+		(data) => {
+			expect(parseCallbackData(data)).toBeNull();
+		},
+	);
 });

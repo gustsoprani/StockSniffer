@@ -93,5 +93,18 @@ export const SOURCE_FAILING_ALERT_AT = 3;
 /** Tempo máximo de um envio ao Telegram. */
 export const TELEGRAM_TIMEOUT_MS = 10_000;
 
+// Bot (seção 7.3).
+
+/** Tempo que o bot espera a resposta de uma pergunta (o valor do /alvo, por exemplo). */
+export const PENDING_ACTION_TTL_MS = 15 * MINUTE;
+
+/**
+ * Até esta quantidade de produtos, o /lista manda um cartão com foto por
+ * produto; acima, volta para o texto compacto. Cada cartão gasta até 2 buscas
+ * externas (a foto e, se ela falhar, o texto), dentro do limite de 50 por
+ * chamada, e o Telegram aceita cerca de 1 mensagem por segundo no mesmo chat.
+ */
+export const LIST_CARDS_MAX = 10;
+
 /** Variação aleatória de todos os intervalos (0,15 = ±15%), para as checagens não andarem em bloco. */
 export const INTERVAL_JITTER = 0.15;
