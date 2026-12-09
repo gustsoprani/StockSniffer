@@ -48,7 +48,7 @@ export async function handleWebhook(request: Request, env: WebhookEnv, deps: Web
 	}
 
 	try {
-		await handleUpdate(update, { db: env.DB, bot: deps.bot, checker: deps.checker, now: deps.now() });
+		await handleUpdate(update, { db: env.DB, bot: deps.bot, checker: deps.checker, chatId: update.chatId, now: deps.now() });
 	} catch (e) {
 		const message = e instanceof Error ? e.message : String(e);
 		console.error({ message: 'comando falhou', error: message });

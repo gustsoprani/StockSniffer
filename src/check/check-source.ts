@@ -57,7 +57,7 @@ export async function checkSource(db: D1Database, sourceId: number, now: number,
 		}
 		const record = shouldRecordSnapshot(await getLatestSnapshot(db, sourceId), state, now);
 		if (record) await insertSnapshot(db, { sourceId, checkedAt: now, ...state, sizes: result.snapshot.sizes });
-		await saveCheckSuccess(db, sourceId, { state, nextCheckAt: next }, now);
+		await saveCheckSuccess(db, sourceId, { state, nextCheckAt: next, imageUrl: result.snapshot.imageUrl }, now);
 		if (alerts) await applyAlertChanges(db, { subjectType: 'source', subjectId: sourceId }, alerts.changes, now);
 		return { ...report, snapshotRecorded: record, ...(alerts?.report && { alerts: alerts.report }) };
 	}

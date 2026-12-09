@@ -1,10 +1,23 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { getLatestSnapshot, getPriceHistory, insertSnapshot } from '../../src/db/snapshots';
-import { createSource, getSource, getSourceByUrl, listSourcesByProduct } from '../../src/db/sources';
+import { createSource, getSource, getSourceByUrl, listSourcesByProduct, saveCheckSuccess } from '../../src/db/sources';
 import { NOW, seed } from './helpers';
 
 describe('sources', () => {
+	it('a foto vem da última checagem ok que trouxe uma', async () => {
+		const { source } = await seed(env.DB);
+		expect(source.imageUrl).toBeNull();
+		const state = { priceCents: 100, pixPriceCents: null, listPriceCents: null, available: true, stock: 3 };
+		await saveCheckSuccess(env.DB, source.id, { state, nextCheckAt: NOW + 1, imageUrl: 'https://cdn.example/a.jpg' }, NOW);
+		expect((await getSource(env.DB, source.id))?.imageUrl).toBe('https://cdn.example/a.jpg');
+		// Página sem og:image nesta checagem: a foto anterior fica.
+		await saveCheckSuccess(env.DB, source.id, { state, nextCheckAt: NOW + 2 }, NOW + 1);
+		expect((await getSource(env.DB, source.id))?.imageUrl).toBe('https://cdn.example/a.jpg');
+		await saveCheckSuccess(env.DB, source.id, { state, nextCheckAt: NOW + 3, imageUrl: 'https://cdn.example/b.jpg' }, NOW + 2);
+		expect((await getSource(env.DB, source.id))?.imageUrl).toBe('https://cdn.example/b.jpg');
+	});
+
 	it('cria com valores iniciais: checagem agora, sem falhas e sem estado', async () => {
 		const { source, product, store } = await seed(env.DB);
 		expect(source).toMatchObject({

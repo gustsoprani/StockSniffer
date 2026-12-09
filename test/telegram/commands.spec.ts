@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { checkSource } from '../../src/check/check-source';
-import { RESERVATION_MS } from '../../src/config';
+import { LIST_CARDS_MAX, PENDING_ACTION_TTL_MS, RESERVATION_MS } from '../../src/config';
 import { openAlert } from '../../src/db/alerts';
 import { createProduct, getProduct, setProductActive } from '../../src/db/products';
 import { createSource, getSource } from '../../src/db/sources';
@@ -10,10 +10,14 @@ import { type BotContext, handleUpdate } from '../../src/telegram/commands';
 import type { InlineButton } from '../../src/telegram/client';
 import { NOW, seed } from '../db/helpers';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
-import { callbackUpdate, fakeBot, messageUpdate } from './helpers';
+import { CHAT_ID, callbackUpdate, fakeBot, messageUpdate } from './helpers';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
+
+/** og:image da fixture parcial. */
+const PHOTO =
+	'https://adaptive-images.uooucdn.com.br/tr:w-1100,h-1594,c-at_max,pr-true,q-90/a00001-teste00001/pv/62/72/8e/8546bfbdc2084556d8313c3abe.jpg';
 
 function fixtureFetcher(html = parcial): PageFetcher {
 	return async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html });
@@ -32,6 +36,7 @@ function setup() {
 				return checkSource(env.DB, sourceId, now, { fetcher: fixtureFetcher(), random: () => 0.5, notify: telegram.bot.send });
 			},
 		},
+		chatId: CHAT_ID,
 		now: NOW,
 	};
 	return {
@@ -47,6 +52,8 @@ function setup() {
 async function checkAtNow(sourceId: number, html = parcial) {
 	return checkSource(env.DB, sourceId, NOW, { fetcher: fixtureFetcher(html), random: () => 0.5, notify: async () => {} });
 }
+
+const BROKEN = parcial.replace('id="product-variants"', 'id="outro"');
 
 async function closeStore(storeId: number, since: number) {
 	await env.DB.prepare(`UPDATE stores SET status = 'closed', status_since = ?, closed_url = 'https://x/senha' WHERE id = ?`)
@@ -65,7 +72,7 @@ describe('ajuda e mensagens sem comando', () => {
 		await run(command);
 		expect(sent).toHaveLength(1);
 		expect(sent[0].html.split('\n')[0]).toBe('<b>Comandos</b>');
-		expect(sent[0].html).toContain('/alvo &lt;id&gt; &lt;preço&gt;');
+		expect(sent[0].html).toContain('/cancelar: desiste de uma pergunta do bot');
 	});
 
 	it('texto sem comando e comando desconhecido', async () => {
@@ -88,11 +95,11 @@ describe('/lista', () => {
 		expect(sent.map((m) => m.html)).toEqual(['Nenhum produto cadastrado.']);
 	});
 
-	it('um bloco por produto, com o estado do meu tamanho e a próxima checagem', async () => {
+	it('um cartão por produto, com a foto da última checagem e os botões', async () => {
 		const { product, source } = await seed(env.DB);
 		await checkAtNow(source.id);
 		const other = await createProduct(env.DB, { name: 'Camiseta <nova>', desiredSize: 'M', targetPriceCents: 9990 }, NOW);
-		await createSource(
+		const otherSource = await createSource(
 			env.DB,
 			{ productId: other.id, storeId: source.storeId, url: 'https://loja-exemplo.com.br/camiseta', sizeLabel: 'M' },
 			NOW,
@@ -100,23 +107,41 @@ describe('/lista', () => {
 
 		const { run, sent } = setup();
 		await run('/lista');
-		expect(sent).toHaveLength(1);
-		expect(sent[0].html).toBe(
-			[
-				`<b>#${product.id} Calça de teste</b>`,
-				'Tamanho 42 · sem preço-alvo',
-				'Loja Exemplo: 2 unidades · Pix R$ 282,54 · cartão R$ 297,41',
-				'Próxima checagem: 30/11 às 09:10',
-				'',
-				`<b>#${other.id} Camiseta &lt;nova&gt;</b>`,
-				'Tamanho M · alvo R$ 99,90',
-				'Loja Exemplo: ainda não checada',
-				'Próxima checagem: na fila agora',
-			].join('\n'),
-		);
+		expect(sent).toEqual([
+			{
+				html: [
+					`<b>#${product.id} Calça de teste</b>`,
+					'Tamanho 42 · sem preço-alvo',
+					'Loja Exemplo: 2 unidades · Pix R$ 282,54 · cartão R$ 297,41',
+					'Próxima checagem: 30/11 às 09:10',
+				].join('\n'),
+				buttons: [
+					[
+						{ text: 'Abrir na loja', url: source.url },
+						{ text: 'Pausar', callbackData: `pause:${product.id}` },
+					],
+				],
+				photoUrl: PHOTO,
+			},
+			{
+				// Nunca checada: sem foto, sai só o texto.
+				html: [
+					`<b>#${other.id} Camiseta &lt;nova&gt;</b>`,
+					'Tamanho M · alvo R$ 99,90',
+					'Loja Exemplo: ainda não checada',
+					'Próxima checagem: na fila agora',
+				].join('\n'),
+				buttons: [
+					[
+						{ text: 'Abrir na loja', url: otherSource.url },
+						{ text: 'Pausar', callbackData: `pause:${other.id}` },
+					],
+				],
+			},
+		]);
 	});
 
-	it('loja fechada e produto pausado ficam sem próxima checagem', async () => {
+	it('loja fechada e produto pausado ficam sem próxima checagem, e o botão vira Retomar', async () => {
 		const { product, source } = await seed(env.DB);
 		await checkAtNow(source.id);
 		await closeStore(source.storeId, NOW - HOUR);
@@ -131,24 +156,23 @@ describe('/lista', () => {
 				'Loja Exemplo: loja fechada desde 30/11 às 08:00',
 			].join('\n'),
 		);
+		expect(sent[0].buttons?.[0][1]).toEqual({ text: 'Retomar', callbackData: `resume:${product.id}` });
 	});
 
-	it('última checagem com problema aparece junto do último estado conhecido', async () => {
+	it('última checagem com problema aparece junto do último estado conhecido, e a foto continua', async () => {
 		const { source } = await seed(env.DB);
 		await checkAtNow(source.id);
-		await checkSource(env.DB, source.id, NOW + HOUR, {
-			fetcher: fixtureFetcher(parcial.replace('id="product-variants"', 'id="outro"')),
-			random: () => 0.5,
-		});
+		await checkSource(env.DB, source.id, NOW + HOUR, { fetcher: fixtureFetcher(BROKEN), random: () => 0.5 });
 
 		const { run, sent } = setup();
 		await run('/lista');
 		expect(sent[0].html).toContain(
 			'Loja Exemplo: 2 unidades · Pix R$ 282,54 · cartão R$ 297,41 · última checagem: o módulo não conseguiu ler a página',
 		);
+		expect(sent[0].photoUrl).toBe(PHOTO);
 	});
 
-	it('quebra em várias mensagens quando passa do limite do Telegram', async () => {
+	it(`acima de ${LIST_CARDS_MAX} produtos, texto compacto em várias mensagens`, async () => {
 		const { store } = await seed(env.DB);
 		for (let i = 0; i < 60; i++) {
 			const p = await createProduct(env.DB, { name: `Produto ${i} `.padEnd(120, 'x'), desiredSize: 'G' }, NOW);
@@ -157,15 +181,19 @@ describe('/lista', () => {
 
 		const { run, sent } = setup();
 		await run('/lista');
-		expect(sent.length).toBeGreaterThan(1);
-		for (const message of sent) expect(message.html.length).toBeLessThanOrEqual(4096);
+		expect(sent.length).toBeGreaterThan(2);
+		for (const message of sent) {
+			expect(message.html.length).toBeLessThanOrEqual(4096);
+			expect(message.photoUrl).toBeUndefined();
+		}
 		const titles = sent.flatMap((m) => m.html.split('\n').filter((line) => line.startsWith('<b>#')));
 		expect(titles).toHaveLength(61);
+		expect(sent.at(-1)?.html).toBe('São 61 produtos, então a lista vem só em texto. O /status mostra cada um com foto.');
 	});
 });
 
 describe('/status', () => {
-	it('detalhes da fonte, alertas ativos e os botões', async () => {
+	it('detalhes da fonte, alertas ativos, foto e botões', async () => {
 		const { product, source } = await seed(env.DB);
 		await checkAtNow(source.id);
 
@@ -187,18 +215,18 @@ describe('/status', () => {
 				'Alertas ativos: estoque baixo',
 			].join('\n'),
 		);
+		expect(sent[0].photoUrl).toBe(PHOTO);
 		expect(sent[0].buttons).toEqual([
-			[{ text: 'Abrir na loja', url: source.url }],
-			[{ text: 'Pausar', callbackData: `pause:${product.id}` }],
+			[
+				{ text: 'Abrir na loja', url: source.url },
+				{ text: 'Pausar', callbackData: `pause:${product.id}` },
+			],
 		]);
 	});
 
 	it('fonte com falha mostra o erro; produto pausado ganha o botão Retomar', async () => {
 		const { product, source } = await seed(env.DB);
-		await checkSource(env.DB, source.id, NOW, {
-			fetcher: fixtureFetcher(parcial.replace('id="product-variants"', 'id="outro"')),
-			random: () => 0.5,
-		});
+		await checkSource(env.DB, source.id, NOW, { fetcher: fixtureFetcher(BROKEN), random: () => 0.5 });
 		await setProductActive(env.DB, product.id, false, NOW);
 
 		const { run, sent } = setup();
@@ -208,19 +236,80 @@ describe('/status', () => {
 		expect(html).toMatch(/\nErro: .+/);
 		expect(html).not.toContain('Próxima checagem');
 		expect(html).not.toContain('Pix:');
-		expect(sent[0].buttons?.at(-1)).toEqual([{ text: 'Retomar', callbackData: `resume:${product.id}` }]);
+		expect(sent[0].photoUrl).toBeUndefined();
+		expect(sent[0].buttons?.[0][1]).toEqual({ text: 'Retomar', callbackData: `resume:${product.id}` });
 	});
 
-	it('sem id, id inválido ou produto que não existe', async () => {
+	it('id inválido ou produto que não existe', async () => {
 		const { run, sent } = setup();
-		await run('/status');
 		await run('/status abc');
 		await run('/status 99');
 		expect(sent.map((m) => m.html)).toEqual([
-			'Faltou o id do produto. Exemplo: /status 1. O /lista mostra os ids.',
-			'Faltou o id do produto. Exemplo: /status 1. O /lista mostra os ids.',
-			'O produto #99 não existe. O /lista mostra os ids.',
+			// O Telegram mostra o &quot; como aspas.
+			'Não entendi o id &quot;abc&quot;. Mande só /status para escolher o produto.',
+			'O produto #99 não existe. Mande só /status para escolher o produto.',
 		]);
+	});
+});
+
+describe('escolha do produto por botão', () => {
+	it('sem o id, mostra um botão por produto; o toque roda o comando', async () => {
+		const { product, source, store } = await seed(env.DB);
+		await checkAtNow(source.id);
+		const other = await createProduct(env.DB, { name: 'Camiseta', desiredSize: 'M' }, NOW);
+		await createSource(
+			env.DB,
+			{ productId: other.id, storeId: store.id, url: 'https://loja-exemplo.com.br/camiseta', sizeLabel: 'M' },
+			NOW,
+		);
+
+		const s = setup();
+		await s.run('/status');
+		expect(s.sent).toEqual([
+			{
+				html: 'Qual produto para o /status?',
+				buttons: [
+					[{ text: `#${product.id} Calça de teste`, callbackData: `cmd:status:${product.id}` }],
+					[{ text: `#${other.id} Camiseta`, callbackData: `cmd:status:${other.id}` }],
+				],
+			},
+		]);
+
+		await s.click(`cmd:status:${product.id}`);
+		expect(s.answers).toEqual([{ callbackId: 'clique-1', text: undefined }]);
+		expect(s.sent[1].html.split('\n')[0]).toBe(`<b>#${product.id} Calça de teste</b>`);
+		expect(s.sent[1].photoUrl).toBe(PHOTO);
+	});
+
+	it('/pausar mostra só os ativos; /retomar, só os pausados', async () => {
+		const { product, store } = await seed(env.DB);
+		const paused = await createProduct(env.DB, { name: 'Pausado', desiredSize: 'M' }, NOW);
+		await createSource(
+			env.DB,
+			{ productId: paused.id, storeId: store.id, url: 'https://loja-exemplo.com.br/pausado', sizeLabel: 'M' },
+			NOW,
+		);
+		await setProductActive(env.DB, paused.id, false, NOW);
+
+		const s = setup();
+		await s.run('/pausar');
+		await s.run('/retomar');
+		expect(s.sent.map((m) => m.buttons)).toEqual([
+			[[{ text: `#${product.id} Calça de teste`, callbackData: `cmd:pausar:${product.id}` }]],
+			[[{ text: `#${paused.id} Pausado`, callbackData: `cmd:retomar:${paused.id}` }]],
+		]);
+
+		await s.click(`cmd:retomar:${paused.id}`);
+		expect((await getProduct(env.DB, paused.id))?.active).toBe(true);
+		s.sent.length = 0;
+		await s.run('/retomar');
+		expect(s.sent.map((m) => m.html)).toEqual(['Nenhum produto pausado.']);
+	});
+
+	it('sem produtos', async () => {
+		const s = setup();
+		await s.run('/historico');
+		expect(s.sent.map((m) => m.html)).toEqual(['Nenhum produto cadastrado.']);
 	});
 });
 
@@ -253,7 +342,7 @@ describe('/historico', () => {
 });
 
 describe('/checar', () => {
-	it('adia a fonte, checa pelo Checker e responde com o resultado', async () => {
+	it('adia a fonte, checa pelo Checker, guarda a foto e responde com o resultado', async () => {
 		const { product, source } = await seed(env.DB);
 		const s = setup();
 		let nextBeforeCheck: number | undefined;
@@ -274,7 +363,7 @@ describe('/checar', () => {
 				'Loja Exemplo: 2 unidades · Pix R$ 282,54 · cartão R$ 297,41. Próxima checagem: 30/11 às 09:10.',
 			].join('\n'),
 		);
-		expect(await getSource(env.DB, source.id)).toMatchObject({ lastCheckedAt: NOW, nextCheckAt: NOW + 10 * MINUTE });
+		expect(await getSource(env.DB, source.id)).toMatchObject({ lastCheckedAt: NOW, nextCheckAt: NOW + 10 * MINUTE, imageUrl: PHOTO });
 	});
 
 	it('loja fechada fica de fora; erro do Checker vira uma linha da resposta', async () => {
@@ -338,17 +427,71 @@ describe('/alvo', () => {
 		expect(sent[1].html).toBe(`Preço-alvo de #${product.id} Calça de teste removido.`);
 	});
 
-	it('valor que falta ou que não é preço', async () => {
+	it('valor que não é preço', async () => {
 		const { product } = await seed(env.DB);
 		const { run, sent } = setup();
-		await run(`/alvo ${product.id}`);
 		await run(`/alvo ${product.id} barato`);
 		await run(`/alvo ${product.id} 0`);
 		expect(sent.map((m) => m.html)).toEqual([
-			`Faltou o preço. Exemplo: /alvo ${product.id} 189,90 (ou /alvo ${product.id} off, para tirar).`,
 			'Preço inválido: barato. Exemplos: 189,90, 189 ou R$ 1.189,90.',
 			'Preço inválido: 0. Exemplos: 189,90, 189 ou R$ 1.189,90.',
 		]);
+		expect((await getProduct(env.DB, product.id))?.targetPriceCents).toBeNull();
+	});
+
+	it('sem o valor, pergunta e espera a próxima mensagem; resposta inválida pergunta de novo', async () => {
+		const { product } = await seed(env.DB);
+		const s = setup();
+		await s.run(`/alvo ${product.id}`);
+		await s.run('barato');
+		await s.run('189,90');
+		await s.run('199,90');
+		expect(s.sent.map((m) => m.html)).toEqual([
+			`Qual o preço-alvo de #${product.id} Calça de teste (hoje sem alvo)? Mande o valor, como 189,90, ou off para tirar.`,
+			'Preço inválido: barato. Mande de novo, como 189,90, ou /cancelar para desistir.',
+			`Preço-alvo de #${product.id} Calça de teste: R$ 189,90. Vale a partir da próxima checagem.`,
+			// Respondida a pergunta, texto solto volta a não ser entendido.
+			'Não entendi. O /ajuda mostra os comandos.',
+		]);
+		expect((await getProduct(env.DB, product.id))?.targetPriceCents).toBe(18990);
+	});
+
+	it('pela escolha por botão também pergunta o valor', async () => {
+		const { product } = await seed(env.DB);
+		const s = setup();
+		await s.click(`cmd:alvo:${product.id}`);
+		await s.run('off');
+		expect(s.sent.map((m) => m.html)).toEqual([
+			`Qual o preço-alvo de #${product.id} Calça de teste (hoje sem alvo)? Mande o valor, como 189,90, ou off para tirar.`,
+			`Preço-alvo de #${product.id} Calça de teste removido.`,
+		]);
+	});
+
+	it('outro comando ou /cancelar encerram a pergunta', async () => {
+		const { product } = await seed(env.DB);
+		const s = setup();
+		await s.run(`/alvo ${product.id}`);
+		await s.run(`/historico ${product.id}`);
+		await s.run('189,90');
+		await s.run(`/alvo ${product.id}`);
+		await s.run('/cancelar');
+		await s.run('/cancelar');
+		expect(s.sent.slice(2).map((m) => m.html)).toEqual([
+			'Não entendi. O /ajuda mostra os comandos.',
+			`Qual o preço-alvo de #${product.id} Calça de teste (hoje sem alvo)? Mande o valor, como 189,90, ou off para tirar.`,
+			'Cancelado.',
+			'Nada para cancelar.',
+		]);
+		expect((await getProduct(env.DB, product.id))?.targetPriceCents).toBeNull();
+	});
+
+	it('a pergunta expira', async () => {
+		const { product } = await seed(env.DB);
+		const s = setup();
+		await s.run(`/alvo ${product.id}`);
+		s.ctx.now = NOW + PENDING_ACTION_TTL_MS;
+		await s.run('189,90');
+		expect(s.sent.at(-1)?.html).toBe('Não entendi. O /ajuda mostra os comandos.');
 		expect((await getProduct(env.DB, product.id))?.targetPriceCents).toBeNull();
 	});
 });
@@ -397,7 +540,7 @@ describe('/remover e botões', () => {
 		expect(s.sent[0].buttons).toEqual([
 			[
 				{ text: 'Remover', callbackData: `remove:${product.id}` },
-				{ text: 'Cancelar', callbackData: 'cancel' },
+				{ text: 'Cancelar', callbackData: `cancel:${product.id}` },
 			],
 		]);
 		expect(await getProduct(env.DB, product.id)).not.toBeNull();
@@ -408,19 +551,39 @@ describe('/remover e botões', () => {
 		expect(await count('snapshots')).toBe(0);
 		expect(await count('alerts')).toBe(1);
 		expect(await getSource(env.DB, keptSource.id)).not.toBeNull();
-		expect(s.edits).toEqual([{ messageId: 50, buttons: [] }]);
-		expect(s.answers).toEqual([{ callbackId: 'clique-1', text: 'Removido.' }]);
-		expect(s.sent.at(-1)?.html).toBe(`Removido: #${product.id} Calça de teste.`);
+		// A própria mensagem da confirmação passa a dizer o que aconteceu, sem botões.
+		expect(s.texts).toEqual([{ messageId: 50, message: { html: `Removido: #${product.id} Calça de teste.` } }]);
+		expect(s.answers).toEqual([{ callbackId: 'clique-1', text: undefined }]);
+		expect(s.sent).toHaveLength(1);
 
 		await s.click(`remove:${product.id}`);
 		expect(s.answers.at(-1)?.text).toBe('Esse produto não existe mais.');
 	});
 
-	it('Cancelar tira os botões', async () => {
+	it('Cancelar troca a confirmação por "cancelada"', async () => {
+		const { product } = await seed(env.DB);
 		const s = setup();
+		await s.click(`cancel:${product.id}`);
+		// Botão de antes desta versão, sem o id.
 		await s.click('cancel');
-		expect(s.edits).toEqual([{ messageId: 50, buttons: [] }]);
-		expect(s.answers).toEqual([{ callbackId: 'clique-1', text: 'Cancelado.' }]);
+		expect(s.texts).toEqual([
+			{ messageId: 50, message: { html: `Remoção de #${product.id} Calça de teste cancelada.` } },
+			{ messageId: 50, message: { html: 'Remoção cancelada.' } },
+		]);
+		expect(await getProduct(env.DB, product.id)).not.toBeNull();
+	});
+
+	it('se não der para editar a mensagem, o resultado vai numa mensagem nova', async () => {
+		const { product } = await seed(env.DB);
+		const s = setup();
+		s.ctx.bot = {
+			...s.ctx.bot,
+			editText: async () => {
+				throw new Error('o Telegram recusou a mensagem (HTTP 400): Bad Request: message to edit not found');
+			},
+		};
+		await s.click(`remove:${product.id}`);
+		expect(s.sent.map((m) => m.html)).toEqual([`Removido: #${product.id} Calça de teste.`]);
 	});
 
 	it('Pausar vira Retomar na mesma mensagem, e o Abrir na loja continua', async () => {

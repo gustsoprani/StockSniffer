@@ -7,7 +7,7 @@ const PHOTO = 'https://cdn.example/calca.jpg';
 
 type Reply = () => Response | Promise<Response>;
 
-type ApiMethod = 'sendMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup';
+type ApiMethod = 'sendMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup' | 'editMessageText';
 
 /** fetch falso que responde por método da API (`sendMessage`, `sendPhoto`...) e guarda as chamadas. */
 function fakeFetch(replies: Partial<Record<ApiMethod, Reply>>) {
@@ -206,6 +206,31 @@ describe('telegramBot', () => {
 		]);
 	});
 
+	it('editText troca o texto e, sem botões, tira os que havia', async () => {
+		const { fetcher, calls } = fakeFetch({ editMessageText: ok });
+		const bot = telegramBot({ token: TOKEN, chatId: '42', fetcher });
+		await bot.editText(77, { html: '<b>Removido</b>' });
+		await bot.editText(77, { html: 'Escolha', buttons: [[{ text: 'Pausar', callbackData: 'pause:3' }]] });
+		expect(calls.map((c) => c.body)).toEqual([
+			{
+				chat_id: '42',
+				message_id: 77,
+				text: '<b>Removido</b>',
+				parse_mode: 'HTML',
+				link_preview_options: { is_disabled: true },
+				reply_markup: { inline_keyboard: [] },
+			},
+			{
+				chat_id: '42',
+				message_id: 77,
+				text: 'Escolha',
+				parse_mode: 'HTML',
+				link_preview_options: { is_disabled: true },
+				reply_markup: { inline_keyboard: [[{ text: 'Pausar', callback_data: 'pause:3' }]] },
+			},
+		]);
+	});
+
 	it('erro do Telegram vira TelegramError com o status', async () => {
 		const { fetcher } = fakeFetch({ editMessageReplyMarkup: refused(400, 'Bad Request: message is not modified') });
 		const error = await telegramBot({ token: TOKEN, chatId: '42', fetcher })
@@ -220,5 +245,6 @@ describe('telegramBot', () => {
 		await expect(bot.send({ html: 'oi' })).rejects.toThrow('TELEGRAM_TOKEN ou TELEGRAM_CHAT_ID não configurado');
 		await expect(bot.answerCallback('x')).rejects.toThrow(TelegramError);
 		await expect(bot.editButtons(1, [])).rejects.toThrow(TelegramError);
+		await expect(bot.editText(1, { html: 'oi' })).rejects.toThrow(TelegramError);
 	});
 });
