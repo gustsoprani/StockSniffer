@@ -42,6 +42,12 @@ export interface StoreAdapter {
 	isProductPage(html: string): boolean;
 	/** Extrai o snapshot. Lança ParseError dizendo qual dado faltou. */
 	parse(html: string): ProductSnapshot;
+	/**
+	 * Reconhece a plataforma pela página de produto, para lojas cujo domínio não
+	 * está em `domains` (opcional). Usado só na prévia do /add; depois, a loja
+	 * fica gravada com o módulo.
+	 */
+	detect?(html: string): boolean;
 	/** Detecção própria de loja fechada (opcional). */
 	detectClosed?(page: FetchedPage): boolean;
 	/** Intervalo com o meu tamanho esgotado, se for diferente do padrão (SOLD_OUT_INTERVAL_MS). */

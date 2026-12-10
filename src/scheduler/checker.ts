@@ -4,7 +4,7 @@ import { type CheckDeps, type CheckReport, checkSource } from '../check/check-so
 import { type StoreCheckReport, checkStore } from '../check/check-store';
 import { type Preview, previewPage } from '../check/preview';
 import { fetchPage } from '../fetcher';
-import { findAdapterForUrl } from '../stores/registry';
+import { getAdapter } from '../stores/registry';
 import { notifierFromEnv } from '../telegram/client';
 import { type RunReport, runDueChecks } from './run';
 
@@ -43,10 +43,13 @@ export class Checker extends DurableObject<Env> {
 		return checkStore(this.env.DB, storeId, now, this.deps());
 	}
 
-	/** Lê a página de uma peça sem gravar nada (a prévia do /add). */
-	async preview(url: string): Promise<Preview> {
-		const adapter = findAdapterForUrl(url);
-		if (!adapter) throw new Error(`nenhum módulo de loja para ${url}`);
+	/**
+	 * Lê a página de uma peça sem gravar nada (a prévia do /add). Sem
+	 * `adapterId`, o módulo é reconhecido pela página.
+	 */
+	async preview(url: string, adapterId?: string): Promise<Preview> {
+		const adapter = adapterId === undefined ? undefined : getAdapter(adapterId);
+		if (adapterId !== undefined && !adapter) throw new Error(`módulo de loja "${adapterId}" não registrado`);
 		return previewPage(url, adapter, fetchPage);
 	}
 
@@ -85,7 +88,7 @@ export interface CheckerApi {
 	checkOne(sourceId: number, now: number): Promise<CheckReport>;
 	checkStoreOne(storeId: number, now: number): Promise<StoreCheckReport>;
 	runDue(now: number): Promise<RunReport>;
-	preview(url: string): Promise<Preview>;
+	preview(url: string, adapterId?: string): Promise<Preview>;
 }
 
 /** Todas as chamadas vão para a mesma instância. */

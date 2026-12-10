@@ -245,6 +245,8 @@ export const uoou: StoreAdapter = {
 	id: 'uoou',
 	domains: ['loja-uoou.com.br'],
 	isProductPage: (html) => PRODUCT_INFO.test(html),
+	// O `window.productInfo` sozinho é um nome genérico; as imagens no CDN da Uoou confirmam a plataforma.
+	detect: (html) => PRODUCT_INFO.test(html) && html.includes('uooucdn.com.br'),
 	parse: parseUoou,
 	soldOutIntervalMs: UOOU_SOLD_OUT_INTERVAL_MS,
 };

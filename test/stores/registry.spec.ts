@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { findAdapterForUrl, getAdapter } from '../../src/stores/registry';
+import { detectAdapter, findAdapterForUrl, getAdapter } from '../../src/stores/registry';
+import categoria from '../fixtures/uoou-categoria.html?raw';
+import outraLoja from '../fixtures/uoou-produto-outra-loja.html?raw';
 
 describe('registro de módulos', () => {
 	it('acha o módulo pelo id', () => {
@@ -21,4 +23,18 @@ describe('registro de módulos', () => {
 			expect(findAdapterForUrl(url)).toBeUndefined();
 		},
 	);
+});
+
+describe('detectAdapter', () => {
+	it('reconhece a página de produto de outra loja Uoou', () => {
+		expect(detectAdapter(outraLoja)?.id).toBe('uoou');
+	});
+
+	it.each([
+		['página de categoria', categoria],
+		['productInfo sem o CDN da Uoou', '<script>window.productInfo = {"name":"x"}</script>'],
+		['página qualquer', '<html><body>R$ 99,90</body></html>'],
+	])('%s não é reconhecida', (_name, html) => {
+		expect(detectAdapter(html)).toBeUndefined();
+	});
 });
