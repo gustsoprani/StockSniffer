@@ -52,19 +52,22 @@ export async function startAdd(message: string, ctx: BotContext): Promise<Reply>
 	const existing = await alreadyRegistered(db, url);
 	if (existing) return existing;
 	const domain = normalizeDomain(url);
-	const adapter = findAdapterForUrl(url);
-	if (!adapter) return text(`A loja ${domain} ainda não é suportada. Nada foi cadastrado.`);
 	const store = await getStoreByDomain(db, domain);
 	if (store?.status === 'closed') {
 		// A página daria a de bloqueio. Quem acompanha a loja fechada é a checagem da home.
 		return text(`A loja ${store.name} está fechada desde ${formatDateTime(store.statusSince)}. Tente de novo quando ela reabrir.`);
 	}
 
+	// Loja já cadastrada usa o módulo gravado nela; domínio desconhecido deixa a página dizer a plataforma.
+	const adapterId = store?.adapterId ?? findAdapterForUrl(url)?.id;
 	let preview: Preview;
 	try {
-		preview = await ctx.checker.preview(url);
+		preview = await ctx.checker.preview(url, adapterId);
 	} catch (e) {
 		return text(`Não consegui abrir a página (${errorMessage(e)}). Nada foi cadastrado.`);
+	}
+	if (preview.outcome === 'unsupported') {
+		return text(`A loja ${domain} ainda não é suportada: a página não é de nenhuma plataforma que o bot conhece. Nada foi cadastrado.`);
 	}
 	if (preview.outcome !== 'ok') return previewFailureMessage(preview);
 
@@ -72,7 +75,7 @@ export async function startAdd(message: string, ctx: BotContext): Promise<Reply>
 		token: newToken(),
 		url,
 		domain,
-		adapterId: adapter.id,
+		adapterId: preview.adapterId,
 		storeName: store?.name ?? preview.siteName ?? domain,
 		snapshot: preview.snapshot,
 		checkedAt: now,

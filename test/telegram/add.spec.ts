@@ -9,7 +9,7 @@ import { createProduct, createTrackedProduct, listProducts } from '../../src/db/
 import { createSource, getSourceByUrl } from '../../src/db/sources';
 import { createStore, getStoreByDomain } from '../../src/db/stores';
 import type { PageFetcher } from '../../src/fetcher';
-import { uoou } from '../../src/stores/uoou';
+import { getAdapter } from '../../src/stores/registry';
 import { productName } from '../../src/telegram/add';
 import type { InlineButton } from '../../src/telegram/client';
 import { type BotContext, handleUpdate } from '../../src/telegram/commands';
@@ -29,18 +29,21 @@ const PHOTO =
 const PRICES = 'Pix R$ 282,54 · cartão R$ 297,41';
 
 /** Bot falso e prévia que lê a fixture no lugar da loja, como o Durable Object faria. */
-function setup(html = parcial) {
+function setup(html = parcial, status = 200) {
 	const telegram = fakeBot();
 	const previewed: string[] = [];
-	const fetcher: PageFetcher = async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html });
+	const adapterIds: Array<string | undefined> = [];
+	const fetcher: PageFetcher = async (url) => ({ requestedUrl: url, finalUrl: url, status, headers: new Headers(), html });
 	const ctx: BotContext = {
 		db: env.DB,
 		bot: telegram.bot,
 		checker: {
 			checkOne: (sourceId, now) => checkSource(env.DB, sourceId, now, { fetcher, random: () => 0.5 }),
-			preview: async (url) => {
+			// Como o Checker.preview: com o id, o módulo da loja; sem ele, o que a página indicar.
+			preview: async (url, adapterId) => {
 				previewed.push(url);
-				return previewPage(url, uoou, fetcher);
+				adapterIds.push(adapterId);
+				return previewPage(url, adapterId === undefined ? undefined : getAdapter(adapterId), fetcher);
 			},
 		},
 		chatId: CHAT_ID,
@@ -51,6 +54,7 @@ function setup(html = parcial) {
 		...telegram,
 		ctx,
 		previewed,
+		adapterIds,
 		run: (text: string) => handleUpdate(messageUpdate(text), ctx),
 		click: (data: string, buttons?: InlineButton[][]) => handleUpdate(callbackUpdate(data, buttons), ctx),
 	};
@@ -141,12 +145,42 @@ describe('/add: prévia', () => {
 		expect(s.previewed).toEqual([]);
 	});
 
-	it('loja sem módulo não chega a ser buscada', async () => {
+	it('domínio conhecido vai com o módulo dele; loja já cadastrada, com o módulo gravado nela', async () => {
 		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}`);
+		await createStore(env.DB, { domain: 'outraloja.com.br', adapterId: 'uoou', name: 'Outra Loja' }, NOW);
+		await s.run('/add https://outraloja.com.br/produto/calca');
+		expect(s.adapterIds).toEqual(['uoou', 'uoou']);
+		expect(s.sent[1].html.split('\n')[1]).toBe(`Outra Loja · ${PRICES} · De R$ 349,90`);
+	});
+
+	it('outra loja Uoou, de domínio desconhecido, é reconhecida pela página e cadastrada com o módulo', async () => {
+		const s = setup();
+		await s.run('/add https://www.outraloja.com.br/produto/calca');
+		expect(s.adapterIds).toEqual([undefined]);
+		expect(s.sent[0].html.split('\n')[1]).toBe(`outraloja.com.br · ${PRICES} · De R$ 349,90`);
+		await s.click(`add:${tokenOf(s.sent[0].buttons)}:3`);
+		await s.run('pular');
+
+		const store = await getStoreByDomain(env.DB, 'outraloja.com.br');
+		expect(store).toMatchObject({ adapterId: 'uoou', name: 'outraloja.com.br', status: 'open' });
+		expect(await getSourceByUrl(env.DB, 'https://www.outraloja.com.br/produto/calca')).toMatchObject({ storeId: store!.id, stock: 2 });
+	});
+
+	it('página de nenhuma plataforma conhecida não entra no banco', async () => {
+		const s = setup('<html><head><title>Camiseta</title></head><body>R$ 99,90</body></html>');
 		await s.run('/add https://www.outraloja.com.br/produto/camiseta');
-		expect(s.sent.map((m) => m.html)).toEqual(['A loja outraloja.com.br ainda não é suportada. Nada foi cadastrado.']);
-		expect(s.previewed).toEqual([]);
+		expect(s.sent.map((m) => m.html)).toEqual([
+			'A loja outraloja.com.br ainda não é suportada: a página não é de nenhuma plataforma que o bot conhece. Nada foi cadastrado.',
+		]);
 		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toBeNull();
+		expect(await count('stores')).toBe(0);
+	});
+
+	it('domínio desconhecido com a página fora do ar diz o motivo', async () => {
+		const s = setup('<html><head><title>Não encontrada</title></head></html>', 404);
+		await s.run('/add https://www.outraloja.com.br/produto/camiseta');
+		expect(s.sent.map((m) => m.html)).toEqual(['A página não existe. Confira o link (HTTP 404). Nada foi cadastrado.']);
 	});
 
 	it('peça já cadastrada, mesmo com parâmetros de rastreio no link', async () => {

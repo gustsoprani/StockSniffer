@@ -65,9 +65,15 @@ describe('Checker (Durable Object)', () => {
 
 	it('preview lê a página com o módulo da loja e não grava nada', async () => {
 		const url = 'https://www.loja-uoou.com.br/produto/calca';
-		const preview = await getChecker(env).preview(url);
-		expect(preview).toMatchObject({ outcome: 'ok', snapshot: { title: 'CALÇA DE TESTE ESCURA', priceCents: 29741 }, siteName: null });
-		expect(fetchSpy).toHaveBeenCalledOnce();
+		expect(await getChecker(env).preview(url, 'uoou')).toMatchObject({
+			outcome: 'ok',
+			adapterId: 'uoou',
+			snapshot: { title: 'CALÇA DE TESTE ESCURA', priceCents: 29741 },
+			siteName: null,
+		});
+		// Sem o módulo, a página diz a plataforma.
+		expect(await getChecker(env).preview('https://loja-nova.example/produto/calca')).toMatchObject({ outcome: 'ok', adapterId: 'uoou' });
+		expect(fetchSpy).toHaveBeenCalledTimes(2);
 		expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM sources').first('n')).toBe(1);
 	});
 

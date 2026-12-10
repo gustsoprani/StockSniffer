@@ -9,6 +9,11 @@ export function getAdapter(id: string): StoreAdapter | undefined {
 	return ADAPTERS.find((a) => a.id === id);
 }
 
+/** Módulo que reconhece a plataforma pela página, para uma loja de domínio desconhecido. */
+export function detectAdapter(html: string): StoreAdapter | undefined {
+	return ADAPTERS.find((a) => a.detect?.(html));
+}
+
 /** Módulo responsável pelo domínio da URL (inclui subdomínios), ou undefined se a loja não é suportada. */
 export function findAdapterForUrl(url: string): StoreAdapter | undefined {
 	const domain = normalizeDomain(url);
