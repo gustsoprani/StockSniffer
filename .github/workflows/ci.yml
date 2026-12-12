@@ -1,0 +1,63 @@
+# CI em todo push e PR; CD (migrações e deploy) só em push na main, depois do CI passar.
+name: CI
+
+on:
+  push:
+    branches-ignore: ['dependabot/**'] # os PRs do Dependabot já rodam pelo pull_request
+  pull_request:
+  workflow_dispatch:
+
+# O token do GitHub só lê o repositório; nenhum job precisa de mais.
+permissions:
+  contents: read
+
+# Push novo cancela a execução antiga da mesma branch, menos na main, para não cortar um deploy no meio.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      # Actions fixadas pelo SHA do commit: uma tag pode ser movida para outro código. O Dependabot atualiza.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run format:check
+      - run: npm test
+      # Monta o pacote do Worker sem publicar: pega erro de build e o limite de tamanho do plano grátis.
+      - run: npx wrangler deploy --dry-run --outdir dist
+
+  deploy:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Migrações aplicadas no D1 remoto
+        run: npx wrangler d1 execute DB --remote --json --command "SELECT name FROM d1_migrations" > applied.json
+      - name: Trava de migração destrutiva
+        id: migrations
+        run: node scripts/check-migrations.mjs applied.json
+      # O marcador aparece no log: com ele, `wrangler d1 time-travel restore DB --bookmark=...` volta o banco a antes da migração.
+      - name: Ponto de restauração (Time Travel)
+        if: steps.migrations.outputs.pending == 'true'
+        run: npx wrangler d1 time-travel info DB
+      # Antes do deploy: o código novo pode depender da coluna ou tabela nova.
+      - name: Migrações
+        if: steps.migrations.outputs.pending == 'true'
+        run: npx wrangler d1 migrations apply DB --remote
+      - run: npx wrangler deploy
