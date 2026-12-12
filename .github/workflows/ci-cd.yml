@@ -1,5 +1,5 @@
 # CI em todo push e PR; CD (migrações e deploy) só em push na main, depois do CI passar.
-name: CI
+name: CI/CD
 
 on:
   push:
@@ -13,7 +13,7 @@ permissions:
 
 # Push novo cancela a execução antiga da mesma branch, menos na main, para não cortar um deploy no meio.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-cd-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
