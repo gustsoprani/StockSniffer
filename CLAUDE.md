@@ -8,9 +8,9 @@ O contexto completo, as decisões e o plano em etapas estão em `docs/PROJETO.md
 
 - Uma etapa por vez. Não avance sem o OK do dono do projeto.
 - Siga as preferências de trabalho e de explicação da seção 2 do docs/PROJETO.md.
-- Antes de entregar uma etapa, `npm run typecheck` e `npm test` precisam passar.
+- Antes de entregar uma etapa, `npm run typecheck`, `npm test` e `npm run format:check` precisam passar. O CI roda os três a cada push.
 - No fim de cada etapa, entregue o resumo do que mudou, como testar e uma mensagem de commit (Conventional Commits, em português). Não faça o commit.
-- Comandos que publicam ou mexem em produção ficam com o dono: `git push`, `wrangler deploy`, `wrangler secret put`, `wrangler d1 create`, `setWebhook` e qualquer comando do Wrangler com `--remote` (como `d1 execute` e `d1 migrations apply`). Mostre o comando, não rode.
+- Comandos que publicam ou mexem em produção ficam com o dono: `git push`, `wrangler deploy`, `wrangler secret put`, `wrangler d1 create`, `setWebhook` e qualquer comando do Wrangler com `--remote` (como `d1 execute` e `d1 migrations apply`). Mostre o comando, não rode. O deploy normal é do CD: push na `main` aplica as migrações (menos as destrutivas, que rodam na mão) e publica.
 - Segredos ficam no `.dev.vars` (local) e nos secrets do Worker. Nunca em código, teste, log ou commit.
 - Fixtures commitadas são versões reduzidas do HTML, sem nomes de clientes. O HTML completo fica em `test/fixtures/raw/`, que é ignorada.
 - Código e identificadores em inglês. Mensagens do bot, commits e documentação em português, exceto o README, que é em inglês.
@@ -32,6 +32,7 @@ npm run dev               # wrangler dev
 npm run dev:cron          # wrangler dev --test-scheduled
 npm test                  # vitest run (Workers runtime local)
 npm run typecheck         # tsc em src/ e test/
+npm run format            # Prettier em tudo (format:check só confere)
 npm run db:migrate:local  # aplica migrações no D1 local
 npm run cf-typegen        # regenera worker-configuration.d.ts
 ```
