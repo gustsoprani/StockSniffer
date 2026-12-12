@@ -9,15 +9,7 @@ import type { SizeState } from '../stores/types';
 export type { SizeState };
 
 /** Resultado de uma checagem (seção 7.4 do PROJETO.md). */
-export const OUTCOMES = [
-	'ok',
-	'store_closed',
-	'product_removed',
-	'blocked',
-	'module_broken',
-	'unknown_page',
-	'network_error',
-] as const;
+export const OUTCOMES = ['ok', 'store_closed', 'product_removed', 'blocked', 'module_broken', 'unknown_page', 'network_error'] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
 export const ALERT_TYPES = [

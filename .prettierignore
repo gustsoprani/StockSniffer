@@ -1,0 +1,14 @@
+# Gerados ou de terceiros
+node_modules/
+.wrangler/
+package-lock.json
+# O npm reescreve o package.json com a própria indentação
+package.json
+worker-configuration.d.ts
+
+# Fixtures são HTML real reduzido: reformatar mudaria o que o parser lê
+test/fixtures/
+
+# Fora do Git
+local/
+docs/

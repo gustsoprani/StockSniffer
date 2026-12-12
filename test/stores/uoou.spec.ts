@@ -82,7 +82,11 @@ describe('parseUoou: produto com parte dos tamanhos em estoque', () => {
 	});
 
 	it('detecta reposição pelo rótulo: o tamanho volta a ter variante e estoque', () => {
-		let html = mutate(parcial, '"value":"44","color_hexa":"#000000","image":null,"type":"size","sort":110,"variants":[]', '"value":"44","color_hexa":"#000000","image":null,"type":"size","sort":110,"variants":[3610906]');
+		let html = mutate(
+			parcial,
+			'"value":"44","color_hexa":"#000000","image":null,"type":"size","sort":110,"variants":[]',
+			'"value":"44","color_hexa":"#000000","image":null,"type":"size","sort":110,"variants":[3610906]',
+		);
 		html = mutate(html, 'data-variant-id="3610906" data-variant-stock="0"', 'data-variant-id="3610906" data-variant-stock="5"');
 		expect(parseUoou(html).sizes.find((s) => s.label === '44')).toEqual({ label: '44', available: true, stock: 5, variantId: '3610906' });
 	});
@@ -176,7 +180,10 @@ describe('parseUoou: falhas dizem qual dado faltou', () => {
 	});
 
 	it('tamanho aponta para variante sem estoque declarado', () => {
-		expectParseError(mutate(parcial, 'data-variant-id="3610905" data-variant-stock="2"', 'data-variant-id="9999999" data-variant-stock="2"'), 'estoque');
+		expectParseError(
+			mutate(parcial, 'data-variant-id="3610905" data-variant-stock="2"', 'data-variant-id="9999999" data-variant-stock="2"'),
+			'estoque',
+		);
 	});
 
 	it('produto com estoque, mas sem slots de preço', () => {

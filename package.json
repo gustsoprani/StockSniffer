@@ -9,12 +9,15 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit && tsc --noEmit -p test/tsconfig.json",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "cf-typegen": "wrangler types"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.19.1",
     "@types/node": "^26.0.1",
+    "prettier": "3.10.2",
     "typescript": "^5.5.2",
     "vitest": "^4.1.12",
     "wrangler": "^4.105.0"
