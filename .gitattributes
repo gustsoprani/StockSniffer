@@ -1,0 +1,3 @@
+# Fim de linha LF no repositório e na pasta de trabalho, em qualquer sistema.
+# Sem isso, o Windows (core.autocrlf) troca para CRLF e o format:check acusa todos os arquivos.
+* text=auto eol=lf

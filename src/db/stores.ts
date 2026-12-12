@@ -152,9 +152,6 @@ export async function rescheduleStoreCheck(db: D1Database, storeId: number, next
 
 /** Busca pelo domínio; aceita hostname ou URL, com ou sem "www.". */
 export async function getStoreByDomain(db: D1Database, hostOrUrl: string): Promise<Store | null> {
-	const row = await db
-		.prepare('SELECT * FROM stores WHERE domain = ?')
-		.bind(normalizeDomain(hostOrUrl))
-		.first<StoreRow>();
+	const row = await db.prepare('SELECT * FROM stores WHERE domain = ?').bind(normalizeDomain(hostOrUrl)).first<StoreRow>();
 	return row ? toStore(row) : null;
 }

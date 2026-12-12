@@ -43,9 +43,7 @@ describe('stores', () => {
 
 	it('não aceita o mesmo domínio duas vezes', async () => {
 		await createStore(env.DB, { domain: 'loja.com.br', adapterId: 'uoou', name: 'Loja' }, NOW);
-		await expect(
-			createStore(env.DB, { domain: 'www.loja.com.br', adapterId: 'uoou', name: 'Loja 2' }, NOW),
-		).rejects.toThrow(/UNIQUE/);
+		await expect(createStore(env.DB, { domain: 'www.loja.com.br', adapterId: 'uoou', name: 'Loja 2' }, NOW)).rejects.toThrow(/UNIQUE/);
 	});
 
 	it('rejeita status fora de open/closed', async () => {

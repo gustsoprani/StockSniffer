@@ -36,8 +36,7 @@ describe('readBalancedDiv', () => {
 
 describe('JSON-LD', () => {
 	it('ignora blocos quebrados', () => {
-		const html =
-			'<script type="application/ld+json">{quebrado</script><script type="application/ld+json">{"@type":"WebSite"}</script>';
+		const html = '<script type="application/ld+json">{quebrado</script><script type="application/ld+json">{"@type":"WebSite"}</script>';
 		expect(jsonLdBlocks(html)).toEqual([{ '@type': 'WebSite' }]);
 	});
 

@@ -4,27 +4,25 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-06-29",
 	"observability": {
-		"enabled": true
+		"enabled": true,
 	},
 	"upload_source_maps": true,
-	"compatibility_flags": [
-		"nodejs_compat"
-	],
+	"compatibility_flags": ["nodejs_compat"],
 	// URL *.workers.dev ligada (o webhook do Telegram usa). Preview URLs desligadas: cada versão
 	// enviada ganharia uma URL pública rodando com o D1 de produção.
 	"workers_dev": true,
 	"preview_urls": false,
 	"vars": {
 		// Rotas /dev/*: desligadas. Para um teste, DEV_ROUTES=1 no .dev.vars ou wrangler deploy --var DEV_ROUTES:1.
-		"DEV_ROUTES": "0"
+		"DEV_ROUTES": "0",
 	},
 	"d1_databases": [
 		{
 			"binding": "DB",
 			"database_name": "stock-sniffer",
 			"database_id": "99aca142-190a-40a7-bf08-8acb0578bace",
-			"migrations_dir": "migrations"
-		}
+			"migrations_dir": "migrations",
+		},
 	],
 	// As checagens rodam num Durable Object: no plano grátis, o Worker tem 10 ms de CPU por
 	// execução, e o Durable Object tem 30 s. O Worker só repassa a chamada.
@@ -32,18 +30,18 @@
 		"bindings": [
 			{
 				"name": "CHECKER",
-				"class_name": "Checker"
-			}
-		]
+				"class_name": "Checker",
+			},
+		],
 	},
 	// O plano grátis só aceita Durable Objects com armazenamento SQLite.
 	"migrations": [
 		{
 			"tag": "v1",
-			"new_sqlite_classes": ["Checker"]
-		}
+			"new_sqlite_classes": ["Checker"],
+		},
 	],
 	"triggers": {
-		"crons": ["* * * * *"]
-	}
+		"crons": ["* * * * *"],
+	},
 }
