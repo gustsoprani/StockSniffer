@@ -8,10 +8,6 @@ updates:
     groups:
       dev-dependencies:
         dependency-type: development
-    ignore:
-      # O vitest só muda de versão principal quando o @cloudflare/vitest-pool-workers aceitar a nova (ver o peerDependencies dele).
-      - dependency-name: vitest
-        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:
