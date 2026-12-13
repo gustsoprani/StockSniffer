@@ -55,6 +55,9 @@ export const SOLD_OUT_INTERVAL_MS = 120 * MINUTE;
  */
 export const UOOU_SOLD_OUT_INTERVAL_MS = 30 * MINUTE;
 
+/** Esgotado na Nuvemshop: o mesmo motivo da Uoou (o alvo nessas lojas é a reposição). */
+export const NUVEMSHOP_SOLD_OUT_INTERVAL_MS = 30 * MINUTE;
+
 /** Espera depois da primeira falha; dobra a cada falha seguida, até FAILURE_BACKOFF_MAX_MS. */
 export const FAILURE_BACKOFF_START_MS = 15 * MINUTE;
 export const FAILURE_BACKOFF_MAX_MS = 6 * 60 * MINUTE;

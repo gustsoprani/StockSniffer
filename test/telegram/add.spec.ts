@@ -14,6 +14,7 @@ import { productName } from '../../src/telegram/add';
 import type { InlineButton } from '../../src/telegram/client';
 import { type BotContext, handleUpdate } from '../../src/telegram/commands';
 import { NOW } from '../db/helpers';
+import nuvemshopPrecos from '../fixtures/nuvemshop-precos-por-tamanho.html?raw';
 import categoria from '../fixtures/uoou-categoria.html?raw';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 import { CHAT_ID, callbackUpdate, fakeBot, messageUpdate } from './helpers';
@@ -165,6 +166,24 @@ describe('/add: prévia', () => {
 		const store = await getStoreByDomain(env.DB, 'outraloja.com.br');
 		expect(store).toMatchObject({ adapterId: 'uoou', name: 'outraloja.com.br', status: 'open' });
 		expect(await getSourceByUrl(env.DB, 'https://www.outraloja.com.br/produto/calca')).toMatchObject({ storeId: store!.id, stock: 2 });
+	});
+
+	it('loja Nuvemshop com preço por tamanho: a prévia diz "a partir de" e o cadastro guarda o preço do meu tamanho', async () => {
+		const s = setup(nuvemshopPrecos);
+		const url = 'https://loja.exemplo.com.br/produtos/polo/';
+		await s.run(`/add ${url}`);
+		expect(s.sent[0].html.split('\n')[1]).toBe('loja.exemplo.com.br · a partir de Pix R$ 94,05 · cartão R$ 99,00 · De R$ 229,00');
+		await s.click(`add:${tokenOf(s.sent[0].buttons)}:3`);
+		expect(s.sent.at(-1)?.html).toContain('Tamanho GG: esgotado · Pix R$ 170,05 · cartão R$ 179,00.');
+		await s.run('pular');
+
+		expect(await getStoreByDomain(env.DB, 'loja.exemplo.com.br')).toMatchObject({ adapterId: 'nuvemshop' });
+		expect(await getSourceByUrl(env.DB, url)).toMatchObject({
+			sizeLabel: 'GG',
+			priceCents: 17900,
+			listPriceCents: 22900,
+			available: false,
+		});
 	});
 
 	it('página de nenhuma plataforma conhecida não entra no banco', async () => {

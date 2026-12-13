@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+import { toSourceState } from '../../src/check/source-state';
+import { nuvemshop, parseNuvemshop } from '../../src/stores/nuvemshop';
+import { detectAdapter } from '../../src/stores/registry';
+import { ParseError } from '../../src/stores/types';
+import uoouOutraLoja from '../fixtures/uoou-produto-outra-loja.html?raw';
+import cores from '../fixtures/nuvemshop-cores.html?raw';
+import outraOpcao from '../fixtures/nuvemshop-outra-opcao.html?raw';
+import precos from '../fixtures/nuvemshop-precos-por-tamanho.html?raw';
+import produto from '../fixtures/nuvemshop-produto.html?raw';
+import semControle from '../fixtures/nuvemshop-sem-controle.html?raw';
+
+/** Troca um trecho da fixture; falha se o trecho não existir, para o teste não passar sem querer. */
+function mutate(html: string, from: string | RegExp, to: string): string {
+	const out = html.replace(from, to);
+	if (out === html) throw new Error(`trecho não encontrado na fixture: ${from}`);
+	return out;
+}
+
+function expectParseError(html: string, field: string) {
+	try {
+		parseNuvemshop(html);
+	} catch (e) {
+		expect(e).toBeInstanceOf(ParseError);
+		expect((e as ParseError).field).toBe(field);
+		return;
+	}
+	throw new Error('esperava ParseError');
+}
+
+describe('parseNuvemshop', () => {
+	it('lê título, preços, foto e estoque de cada tamanho', () => {
+		const s = parseNuvemshop(produto);
+		expect(s.title).toBe('Produto de teste');
+		expect(s.priceCents).toBe(18990);
+		expect(s.pixPriceCents).toBe(18041);
+		expect(s.listPriceCents).toBeUndefined();
+		expect(s.imageUrl).toMatch(/^https:\/\/acdn-us\.mitiendanube\.com\//);
+		expect(s.sizes.map((z) => [z.label, z.available, z.stock])).toEqual([
+			['P', true, 2],
+			['M', true, 3],
+			['G', true, 2],
+			['GG', true, 1],
+			['XG', false, 0],
+		]);
+		// Preço igual em todos os tamanhos: fica só no produto.
+		expect(s.sizes.every((z) => z.priceCents === undefined)).toBe(true);
+	});
+
+	it('com preço diferente por tamanho, cada tamanho leva os seus e o produto fica com o mais barato', () => {
+		const s = parseNuvemshop(precos);
+		expect(s.priceCents).toBe(9900);
+		expect(s.listPriceCents).toBe(22900);
+		const gg = s.sizes.find((z) => z.label === 'GG');
+		expect(gg).toMatchObject({ available: false, stock: 0, priceCents: 17900, listPriceCents: 22900, pixPriceCents: 17005 });
+	});
+
+	it('o estado do meu tamanho usa os preços dele', () => {
+		const state = toSourceState(parseNuvemshop(precos), 'gg');
+		expect(state).toMatchObject({ priceCents: 17900, listPriceCents: 22900, pixPriceCents: 17005, available: false, stock: 0 });
+	});
+
+	it('variante sem controle de estoque fica disponível sem quantidade', () => {
+		const s = parseNuvemshop(semControle);
+		expect(s.sizes.find((z) => z.label === 'M')).toMatchObject({ available: true });
+		expect(s.sizes.find((z) => z.label === 'M')?.stock).toBeUndefined();
+		expect(toSourceState(s, 'M').stock).toBeNull();
+	});
+
+	it('aceita a opção de cor com um valor só', () => {
+		expect(parseNuvemshop(semControle).sizes.map((z) => z.label)).toEqual(['PP', 'P', 'M', 'G', 'GG', 'XG', 'G2']);
+	});
+
+	it('produto com várias cores ou outra opção com valores diferentes dá ParseError', () => {
+		expectParseError(cores, 'cor');
+		expectParseError(outraOpcao, 'desgaste');
+	});
+
+	it('sem a opção de tamanho dá ParseError', () => {
+		expectParseError(mutate(produto, '>Tamanho<', '>Modelo<'), 'tamanhos');
+	});
+
+	it('sem data-variants ou com JSON quebrado dá ParseError', () => {
+		expectParseError(mutate(produto, 'data-variants="', 'data-x="'), 'variantes');
+		expectParseError(mutate(produto, /data-variants="\[/, 'data-variants="{'), 'variantes');
+		expectParseError(mutate(produto, /&quot;price_number_raw&quot;:\d+/, '&quot;price_number_raw&quot;:null'), 'variantes');
+	});
+
+	it('sem og:title dá ParseError', () => {
+		expectParseError(mutate(produto, 'property="og:title"', 'property="x"'), 'título');
+	});
+});
+
+describe('nuvemshop (módulo)', () => {
+	it('reconhece a página de produto pelo og:type e pelo data-variants', () => {
+		expect(nuvemshop.isProductPage(produto)).toBe(true);
+		expect(nuvemshop.isProductPage(mutate(produto, 'nuvemshop:product', 'website'))).toBe(false);
+		expect(nuvemshop.isProductPage(mutate(produto, 'data-variants="', 'data-x="'))).toBe(false);
+	});
+
+	it('o /add reconhece a plataforma pela página, e uma página Uoou continua com a Uoou', () => {
+		expect(detectAdapter(produto)?.id).toBe('nuvemshop');
+		expect(detectAdapter(precos)?.id).toBe('nuvemshop');
+		expect(detectAdapter(uoouOutraLoja)?.id).toBe('uoou');
+	});
+
+	it('esgotado é checado a cada 30 min', () => {
+		expect(nuvemshop.soldOutIntervalMs).toBe(30 * 60 * 1000);
+	});
+});

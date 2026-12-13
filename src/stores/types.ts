@@ -20,6 +20,13 @@ export interface SizeState {
 	/** Quantidade exata, quando a loja expõe. */
 	stock?: number;
 	variantId?: string;
+	/**
+	 * Preços deste tamanho, quando a loja cobra diferente por tamanho. Com
+	 * `priceCents`, os três valem no lugar dos do produto para quem monitora o tamanho.
+	 */
+	priceCents?: number;
+	pixPriceCents?: number;
+	listPriceCents?: number;
 }
 
 export interface ProductSnapshot {

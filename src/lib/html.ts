@@ -91,9 +91,9 @@ export function metaContent(html: string, key: string): string | null {
 	return null;
 }
 
-/** A foto principal da página, pela tag `og:image`, quando é um link http(s) completo. */
-export function ogImageUrl(html: string): string | null {
-	const value = metaContent(html, 'og:image');
+/** A foto principal da página, pela tag `og:image` (ou outra, como `og:image:secure_url`), quando é um link http(s) completo. */
+export function ogImageUrl(html: string, key = 'og:image'): string | null {
+	const value = metaContent(html, key);
 	if (!value) return null;
 	try {
 		const url = new URL(value);
@@ -105,7 +105,7 @@ export function ogImageUrl(html: string): string | null {
 
 const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
-function decodeEntities(text: string): string {
+export function decodeEntities(text: string): string {
 	return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, code: string) => {
 		if (code[0] !== '#') return NAMED_ENTITIES[code.toLowerCase()] ?? whole;
 		const n = code[1] === 'x' || code[1] === 'X' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
