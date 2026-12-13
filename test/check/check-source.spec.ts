@@ -9,6 +9,7 @@ import type { FetchedPage } from '../../src/stores/types';
 import { uoou } from '../../src/stores/uoou';
 import { NOW, seed } from '../db/helpers';
 import categoria from '../fixtures/uoou-categoria.html?raw';
+import nuvemshopSemControle from '../fixtures/nuvemshop-sem-controle.html?raw';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
 const MINUTE = 60 * 1000;
@@ -223,5 +224,37 @@ describe('checkSource: loja fechada reconhecida pelo módulo', () => {
 			closedUrl: bloqueio,
 			nextCheckAt: NOW + 15 * MINUTE,
 		});
+	});
+});
+
+describe('checkSource: vários tamanhos', () => {
+	it('outro tamanho volta com o mesmo preço e sem quantidade: avisa uma vez e grava o snapshot', async () => {
+		const { store, source } = await seed(env.DB);
+		await env.DB.prepare("UPDATE stores SET adapter_id = 'nuvemshop' WHERE id = ?").bind(store.id).run();
+		await env.DB.prepare("UPDATE sources SET size_label = 'PP|M' WHERE id = ?").bind(source.id).run();
+		// PP esgotado (estoque 0) e M disponível sem controle de estoque; depois o PP volta, também sem controle.
+		const ppBack = nuvemshopSemControle
+			.replace('&quot;stock&quot;:0', '&quot;stock&quot;:null')
+			.replace('&quot;available&quot;:false', '&quot;available&quot;:true');
+		expect(ppBack).not.toBe(nuvemshopSemControle);
+		const sent: string[] = [];
+		const check = (html: string, at: number) =>
+			checkSource(env.DB, source.id, at, {
+				fetcher: fakeFetcher({ html }),
+				random: () => 0.5,
+				notify: async (m) => {
+					sent.push(m.html);
+				},
+			});
+
+		await check(nuvemshopSemControle, NOW);
+		const back = await check(ppBack, NOW + 30 * MINUTE);
+		expect(back).toMatchObject({ snapshotRecorded: true, state: { available: true, stock: null, availableSizes: ['PP', 'M'] } });
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).toContain('Voltou ao estoque: PP');
+
+		const again = await check(ppBack, NOW + 60 * MINUTE);
+		expect(again.snapshotRecorded).toBe(false);
+		expect(sent).toHaveLength(1);
 	});
 });

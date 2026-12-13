@@ -1,6 +1,7 @@
 /** Texto dos alertas no HTML do Telegram. Funções puras. */
 import type { LastError, Outcome, Product, Source, SourceState, Store } from '../db/types';
 import { formatBrl } from '../lib/money';
+import { sizeLabelText } from '../lib/size-label';
 import { formatDateTime, formatDuration } from '../lib/time';
 import { pauseButton } from '../telegram/callbacks';
 import type { InlineButton, TelegramMessage } from '../telegram/client';
@@ -22,7 +23,7 @@ export interface SourceContext {
 function triggerLine(trigger: SourceTrigger): string {
 	switch (trigger.type) {
 		case 'restock':
-			return 'Voltou ao estoque';
+			return trigger.sizes?.length ? `Voltou ao estoque: ${trigger.sizes.join(', ')}` : 'Voltou ao estoque';
 		case 'low_stock':
 			return trigger.stock <= 1 ? 'Última unidade' : `Últimas ${trigger.stock} unidades`;
 		case 'target_price':
@@ -50,7 +51,7 @@ function sourceButtons({ product, source }: SourceContext): InlineButton[][] {
 }
 
 function sourceHeader({ store, source }: SourceContext): string {
-	return `${escapeHtml(store.name)} · tamanho ${escapeHtml(source.sizeLabel)}`;
+	return `${escapeHtml(store.name)} · ${escapeHtml(sizeLabelText(source.sizeLabel))}`;
 }
 
 /**
@@ -70,6 +71,8 @@ export function sourceAlertMessage(
 		`Cartão: ${formatBrl(state.priceCents)}`,
 		...(state.listPriceCents !== null ? [`De: ${formatBrl(state.listPriceCents)}`] : []),
 		...(state.stock !== null ? [`Estoque: ${units(state.stock)}`] : []),
+		// Fonte com vários tamanhos: o alerta diz qual deles dá para comprar.
+		...(state.availableSizes?.length ? [`Com estoque: ${escapeHtml(state.availableSizes.join(', '))}`] : []),
 	];
 	const html = [`<b>${escapeHtml(ctx.product.name)}</b>`, ...lines.map(escapeHtml), '', ...details].join('\n');
 	return { html, buttons: sourceButtons(ctx), ...(photoUrl && { photoUrl }) };

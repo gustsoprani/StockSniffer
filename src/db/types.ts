@@ -98,6 +98,8 @@ export interface SourceState {
 	listPriceCents: number | null;
 	available: boolean;
 	stock: number | null;
+	/** Só na fonte com mais de um tamanho: quais deles dá para comprar. Não vai para o banco. */
+	availableSizes?: string[];
 }
 
 export interface Snapshot {

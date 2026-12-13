@@ -24,7 +24,8 @@ export function referencePrice(state: SourceState): ReferencePrice {
 }
 
 export type SourceTrigger =
-	| { type: 'restock' }
+	/** `sizes`: na fonte com vários tamanhos, os que voltaram. */
+	| { type: 'restock'; sizes?: string[] }
 	| { type: 'low_stock'; stock: number }
 	| { type: 'target_price'; targetCents: number; price: ReferencePrice }
 	| { type: 'price_drop'; kind: ReferencePrice['kind']; fromCents: number; toCents: number; lowestEver: boolean }
@@ -39,6 +40,8 @@ export interface SourceAlertInput {
 	history: PriceHistory;
 	/** Alertas desta fonte ativos no banco. */
 	active: ReadonlySet<AlertType>;
+	/** Fonte com vários tamanhos: os que estavam disponíveis na checagem anterior (do último snapshot). */
+	previousAvailableSizes?: readonly string[] | null;
 }
 
 export interface SourceAlertPlan extends AlertChanges {
@@ -49,7 +52,14 @@ export interface SourceAlertPlan extends AlertChanges {
 /** O que muda a decisão de comprar vem primeiro. */
 const TRIGGER_ORDER: Record<SourceTrigger['type'], number> = { restock: 0, low_stock: 1, target_price: 2, price_drop: 3, promo: 4 };
 
-export function planSourceAlerts({ previous, current, targetPriceCents, history, active }: SourceAlertInput): SourceAlertPlan {
+export function planSourceAlerts({
+	previous,
+	current,
+	targetPriceCents,
+	history,
+	active,
+	previousAvailableSizes,
+}: SourceAlertInput): SourceAlertPlan {
 	const plan: SourceAlertPlan = { notify: [], open: [], clear: [] };
 	// Na primeira checagem só se grava a linha de base. A exceção é o preço-alvo.
 	const firstCheck = previous === null;
@@ -74,8 +84,12 @@ export function planSourceAlerts({ previous, current, targetPriceCents, history,
 
 	// Com o meu tamanho esgotado não sai alerta de preço; a mensagem de reposição já traz os preços.
 	if (!firstCheck && current.available) {
+		// Outro dos meus tamanhos voltou: é reposição, e a mudança de preço vem dele, não de uma queda.
+		const returned = current.availableSizes?.filter((label) => !(previousAvailableSizes ?? []).includes(label)) ?? [];
 		if (!previous.available) {
-			plan.notify.push({ type: 'restock' });
+			plan.notify.push(current.availableSizes ? { type: 'restock', sizes: current.availableSizes } : { type: 'restock' });
+		} else if (previousAvailableSizes && returned.length > 0) {
+			plan.notify.push({ type: 'restock', sizes: returned });
 		} else {
 			const before = referencePrice(previous);
 			// Pix com Pix, cartão com cartão: na Loja Uoou o Pix some quando o produto esgota inteiro.

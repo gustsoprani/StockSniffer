@@ -7,11 +7,13 @@ import type { PriceHistory } from '../db/snapshots';
 import type { SourceWithStore } from '../db/sources';
 import type { AlertType, Outcome, Product, Snapshot, SourceState } from '../db/types';
 import { formatBrl } from '../lib/money';
+import { sizeLabelText, splitSizeLabel } from '../lib/size-label';
 import { formatDateTime } from '../lib/time';
 import type { SizeState } from '../stores/types';
 import {
 	type PickableCommand,
 	addCancelButton,
+	addDoneButton,
 	addSizeButton,
 	addSkipButton,
 	cancelRemoveButton,
@@ -100,7 +102,7 @@ export function productStatusMessage(
 	const { product, sources } = view;
 	const lines = [productTitle(product), productLine(product), `Cadastrado em ${formatDateTime(product.createdAt)}`];
 	for (const s of sources) {
-		lines.push('', `<b>${escapeHtml(s.store.name)}</b> · tamanho ${escapeHtml(s.sizeLabel)}${s.active ? '' : ' · fonte pausada'}`);
+		lines.push('', `<b>${escapeHtml(s.store.name)}</b> · ${escapeHtml(sizeLabelText(s.sizeLabel))}${s.active ? '' : ' · fonte pausada'}`);
 		if (s.store.status === 'closed') lines.push(`Loja fechada desde ${formatDateTime(s.store.statusSince)}`);
 		if (s.priceCents !== null) {
 			if (s.pixPriceCents !== null) lines.push(`Pix: ${formatBrl(s.pixPriceCents)}`);
@@ -139,7 +141,7 @@ export function historyMessage(product: Product, histories: readonly SourceHisto
 		'Entram as mudanças de preço e do meu tamanho, e um registro por dia.',
 	];
 	for (const { source, snapshots, lowest } of histories) {
-		lines.push('', `<b>${escapeHtml(source.store.name)}</b> · tamanho ${escapeHtml(source.sizeLabel)}`);
+		lines.push('', `<b>${escapeHtml(source.store.name)}</b> · ${escapeHtml(sizeLabelText(source.sizeLabel))}`);
 		if (snapshots.length === 0) lines.push('Sem registros ainda.');
 		for (const snap of snapshots) {
 			lines.push(`${formatDateTime(snap.checkedAt)} · ${sizeText(snap.available, snap.stock)} · ${pricesText(snap)}`);
@@ -187,7 +189,7 @@ export function removeConfirmMessage(product: Product): TelegramMessage {
 	};
 }
 
-/** Prévia do /add: foto, nome, preços e um botão por tamanho. */
+/** Prévia do /add: foto, nome, preços e um botão por tamanho, que marca e desmarca. */
 export function addPreviewMessage(draft: AddDraft, productName: string): TelegramMessage {
 	const { snapshot, token } = draft;
 	const prices = [pricesText({ priceCents: snapshot.priceCents, pixPriceCents: snapshot.pixPriceCents ?? null })];
@@ -198,17 +200,24 @@ export function addPreviewMessage(draft: AddDraft, productName: string): Telegra
 		`<b>${escapeHtml(productName)}</b>`,
 		`${escapeHtml(draft.storeName)} · ${prices.join(' · ')}`,
 		'',
-		'Qual o seu tamanho?',
+		'Marque o seu tamanho (pode ser mais de um) e toque em Continuar.',
 	].join('\n');
-	const sizeButtons = snapshot.sizes.map((size, i) => addSizeButton(token, i, sizeButtonText(size)));
-	const buttons = [...rows(sizeButtons, SIZE_BUTTONS_PER_ROW), [addCancelButton(token)]];
+	const buttons = addSizeButtons(draft, []);
 	return snapshot.imageUrl ? { html, buttons, photoUrl: snapshot.imageUrl } : { html, buttons };
+}
+
+/** Botões da prévia, com ✓ nos tamanhos marcados. */
+export function addSizeButtons({ snapshot, token }: AddDraft, selected: readonly number[]): InlineButton[][] {
+	const sizeButtons = snapshot.sizes.map((size, i) =>
+		addSizeButton(token, i, `${selected.includes(i) ? '✓ ' : ''}${sizeButtonText(size)}`),
+	);
+	return [...rows(sizeButtons, SIZE_BUTTONS_PER_ROW), [addDoneButton(token), addCancelButton(token)]];
 }
 
 export function addTargetQuestion(token: string, sizeLabel: string, state: SourceState): TelegramMessage {
 	return {
 		html: [
-			`Tamanho ${escapeHtml(sizeLabel)}: ${sizeText(state.available, state.stock)} · ${pricesText(state)}.`,
+			`${escapeHtml(capitalize(sizeLabelText(sizeLabel)))}: ${sizesText(sizeLabel, state)} · ${pricesText(state)}.`,
 			'Qual o preço-alvo? O bot avisa quando o preço (no Pix, se a loja tiver) chegar nele. Mande o valor, como 189,90, ou toque em Pular.',
 		].join('\n'),
 		buttons: [[addSkipButton(token), addCancelButton(token)]],
@@ -279,7 +288,7 @@ function productTitle(product: Product): string {
 
 function productLine(product: Product): string {
 	const target = product.targetPriceCents !== null ? `alvo ${formatBrl(product.targetPriceCents)}` : 'sem preço-alvo';
-	return [`Tamanho ${escapeHtml(product.desiredSize)}`, target, ...(product.active ? [] : ['pausado'])].join(' · ');
+	return [escapeHtml(capitalize(sizeLabelText(product.desiredSize))), target, ...(product.active ? [] : ['pausado'])].join(' · ');
 }
 
 /** O último estado conhecido da fonte numa linha, mais o problema, se houver. */
@@ -308,6 +317,18 @@ function lastCheckLine(s: SourceWithStore): string {
 	if (s.lastCheckedAt === null || s.lastOutcome === null) return 'Ainda não checada';
 	const failures = s.failCount === 0 ? '' : s.failCount === 1 ? ', 1 falha' : `, ${s.failCount} falhas seguidas`;
 	return `Última checagem: ${formatDateTime(s.lastCheckedAt)} (${OUTCOME_LABELS[s.lastOutcome]}${failures})`;
+}
+
+/** Situação dos tamanhos escolhidos; com mais de um, diz quais têm estoque. */
+function sizesText(sizeLabel: string, state: SourceState): string {
+	if (splitSizeLabel(sizeLabel).length === 1) return sizeText(state.available, state.stock);
+	if (!state.available) return 'esgotados';
+	const units = state.stock === null ? '' : ` (${sizeText(true, state.stock)})`;
+	return `com estoque em ${(state.availableSizes ?? []).join(', ')}${units}`;
+}
+
+function capitalize(text: string): string {
+	return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function sizeText(available: boolean, stock: number | null): string {

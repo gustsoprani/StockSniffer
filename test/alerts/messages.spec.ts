@@ -134,3 +134,13 @@ describe('mensagens de loja', () => {
 		);
 	});
 });
+
+describe('sourceAlertMessage com vários tamanhos', () => {
+	it('o cabeçalho lista os tamanhos e o alerta diz qual tem estoque', () => {
+		const ctx = { ...CTX, source: { ...CTX.source, sizeLabel: 'GG|XG' } };
+		const { html } = sourceAlertMessage(ctx, { ...STATE, availableSizes: ['XG'] }, [{ type: 'restock' }]);
+		expect(html).toContain('Loja Exemplo · tamanhos GG, XG');
+		expect(html).toContain('Com estoque: XG');
+		expect(sourceAlertMessage(ctx, STATE, [{ type: 'restock', sizes: ['XG'] }]).html).toContain('Voltou ao estoque: XG');
+	});
+});
