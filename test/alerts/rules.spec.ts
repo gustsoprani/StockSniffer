@@ -158,3 +158,27 @@ describe('planSourceAlerts', () => {
 		expect(plan({ active: new Set(['source_failing']) })).toEqual({ notify: [], open: [], clear: ['source_failing'] });
 	});
 });
+
+describe('planSourceAlerts com vários tamanhos', () => {
+	const gg = state({ priceCents: 17900, pixPriceCents: 17005, availableSizes: ['GG'] });
+	const ggXg = state({ priceCents: 15900, pixPriceCents: 15105, availableSizes: ['GG', 'XG'] });
+
+	it('outro tamanho voltou: é reposição dele, e a queda de preço que veio junto não vira alerta', () => {
+		const p = plan({ previous: gg, current: ggXg, previousAvailableSizes: ['GG'] });
+		expect(p.notify).toEqual([{ type: 'restock', sizes: ['XG'] }]);
+	});
+
+	it('com os mesmos tamanhos disponíveis, a queda de preço continua valendo', () => {
+		const cheaper = state({ ...ggXg, priceCents: 12900, pixPriceCents: 12255 });
+		expect(types(plan({ previous: ggXg, current: cheaper, previousAvailableSizes: ['GG', 'XG'] }))).toEqual(['price_drop']);
+	});
+
+	it('um tamanho esgotou e o preço subiu: nada', () => {
+		expect(plan({ previous: ggXg, current: gg, previousAvailableSizes: ['GG', 'XG'] }).notify).toEqual([]);
+	});
+
+	it('voltou de tudo esgotado: a reposição diz quais tamanhos', () => {
+		const p = plan({ previous: state({ available: false, availableSizes: [] }), current: gg, previousAvailableSizes: [] });
+		expect(p.notify).toEqual([{ type: 'restock', sizes: ['GG'] }]);
+	});
+});

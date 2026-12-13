@@ -14,8 +14,8 @@ export type CallbackAction =
 	/** Sem `productId` nos botões enviados antes da escolha por botão. */
 	| { action: 'cancel'; productId?: number }
 	| { action: 'command'; command: PickableCommand; productId: number }
-	/** Botões do /add: o índice do tamanho na prévia, pular o preço-alvo ou desistir. */
-	| { action: 'add'; token: string; choice: number | 'skip' | 'cancel' };
+	/** Botões do /add: marcar o tamanho pelo índice na prévia, seguir com os marcados, pular o preço-alvo ou desistir. */
+	| { action: 'add'; token: string; choice: number | 'done' | 'skip' | 'cancel' };
 
 /** O texto do botão aparece cortado no celular bem antes disso; o limite só evita mandar um nome enorme. */
 const BUTTON_TEXT_MAX_LENGTH = 60;
@@ -46,6 +46,10 @@ export function addSizeButton(token: string, index: number, text: string): Inlin
 	return { text: text.slice(0, BUTTON_TEXT_MAX_LENGTH), callbackData: `add:${token}:${index}` };
 }
 
+export function addDoneButton(token: string): InlineButton {
+	return { text: 'Continuar', callbackData: `add:${token}:done` };
+}
+
 export function addSkipButton(token: string): InlineButton {
 	return { text: 'Pular', callbackData: `add:${token}:skip` };
 }
@@ -61,9 +65,9 @@ export function parseCallbackData(data: string): CallbackAction | null {
 	if (simple) return { action: simple[1] as 'pause' | 'resume' | 'remove' | 'cancel', productId: Number(simple[2]) };
 	const command = /^cmd:([a-z]+):(\d+)$/.exec(data);
 	if (command && isPickable(command[1])) return { action: 'command', command: command[1], productId: Number(command[2]) };
-	const add = /^add:([0-9a-f]{8}):(\d{1,3}|skip|cancel)$/.exec(data);
+	const add = /^add:([0-9a-f]{8}):(\d{1,3}|done|skip|cancel)$/.exec(data);
 	if (add) {
-		const choice = add[2] === 'skip' || add[2] === 'cancel' ? add[2] : Number(add[2]);
+		const choice = add[2] === 'done' || add[2] === 'skip' || add[2] === 'cancel' ? add[2] : Number(add[2]);
 		return { action: 'add', token: add[1], choice };
 	}
 	return null;

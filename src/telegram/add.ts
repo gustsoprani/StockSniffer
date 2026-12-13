@@ -13,13 +13,15 @@ import { getSourceByUrl, listSourcesWithStore } from '../db/sources';
 import { getStoreByDomain } from '../db/stores';
 import { normalizeDomain } from '../lib/domain';
 import { parsePriceInput } from '../lib/money';
+import { joinSizeLabels, sizeLabelText } from '../lib/size-label';
 import { formatDateTime } from '../lib/time';
 import { cleanProductUrl, findUrlInText } from '../lib/url';
 import { findAdapterForUrl, getAdapter } from '../stores/registry';
+import type { SizeState } from '../stores/types';
 import type { CallbackAction } from './callbacks';
 import { type BotContext, type Reply, editButtons, errorMessage, sendAll, toList } from './context';
 import type { BotUpdate } from './update';
-import { addPreviewMessage, addTargetQuestion, addedMessage, previewFailureMessage, text } from './views';
+import { addPreviewMessage, addSizeButtons, addTargetQuestion, addedMessage, previewFailureMessage, text } from './views';
 
 type AddPending = Exclude<PendingAction, { kind: 'target_price' }>;
 type DraftPending = Extract<PendingAction, { draft: AddDraft }>;
@@ -80,7 +82,7 @@ export async function startAdd(message: string, ctx: BotContext): Promise<Reply>
 		snapshot: preview.snapshot,
 		checkedAt: now,
 	};
-	await setPendingAction(db, chatId, { kind: 'add_size', draft }, now + PENDING_ACTION_TTL_MS, now);
+	await setPendingAction(db, chatId, { kind: 'add_size', draft, selected: [] }, now + PENDING_ACTION_TTL_MS, now);
 	return addPreviewMessage(draft, productName(draft.snapshot.title));
 }
 
@@ -90,9 +92,11 @@ export async function handleAddText(message: string, pending: AddPending, ctx: B
 		case 'add_url':
 			return startAdd(message, ctx);
 		case 'add_size': {
-			const size = findSize(pending.draft.snapshot.sizes, message);
-			if (!size) return text('Toque num dos tamanhos da mensagem com a foto, ou mande o tamanho escrito. Para desistir, /cancelar.');
-			return chooseSize(pending.draft, size.label, ctx);
+			const labels = sizesInText(pending.draft.snapshot.sizes, message);
+			if (!labels) {
+				return text('Marque os tamanhos na mensagem com a foto, ou mande escritos, como GG ou GG, XG. Para desistir, /cancelar.');
+			}
+			return chooseSizes(pending.draft, labels, ctx);
 		}
 		case 'add_target': {
 			const value = message.trim();
@@ -125,6 +129,13 @@ export async function handleAddCallback(
 		return answer('Esse cadastro já terminou. Para outra peça, /add.');
 	}
 
+	if (current.kind === 'add_size' && typeof action.choice === 'number') {
+		return toggleSize(current, action.choice, update.messageId, ctx, answer);
+	}
+	if (current.kind === 'add_size' && action.choice === 'done' && current.selected.length === 0) {
+		return answer('Marque pelo menos um tamanho.');
+	}
+
 	const step = nextStep(current, action.choice, ctx);
 	if (!step) {
 		// Botão de um passo que já passou: o tamanho escrito no lugar do toque, por exemplo.
@@ -140,7 +151,7 @@ export async function handleAddCallback(
 type Step = { notice?: string; run: () => Promise<Reply> };
 
 /** O que o toque faz no passo atual; null se o botão é de um passo que já passou. */
-function nextStep(current: DraftPending, choice: number | 'skip' | 'cancel', ctx: BotContext): Step | null {
+function nextStep(current: DraftPending, choice: number | 'done' | 'skip' | 'cancel', ctx: BotContext): Step | null {
 	const { draft } = current;
 	if (choice === 'cancel') {
 		return {
@@ -153,11 +164,44 @@ function nextStep(current: DraftPending, choice: number | 'skip' | 'cancel', ctx
 	if (choice === 'skip') {
 		return current.kind === 'add_target' ? { run: () => finishAdd(draft, current.sizeLabel, null, ctx) } : null;
 	}
-	const size = current.kind === 'add_size' ? draft.snapshot.sizes[choice] : undefined;
-	return size ? { notice: `Tamanho ${size.label}`, run: () => chooseSize(draft, size.label, ctx) } : null;
+	if (choice !== 'done' || current.kind !== 'add_size') return null;
+	const labels = current.selected.map((i) => draft.snapshot.sizes[i]?.label).filter((l): l is string => l !== undefined);
+	return labels.length > 0 ? { run: () => chooseSizes(draft, labels, ctx) } : null;
 }
 
-async function chooseSize(draft: AddDraft, sizeLabel: string, { db, chatId, now }: BotContext): Promise<Reply> {
+/** Marca ou desmarca o tamanho e troca só os botões da prévia; o cadastro segue no Continuar. */
+async function toggleSize(
+	current: Extract<DraftPending, { kind: 'add_size' }>,
+	index: number,
+	messageId: number,
+	{ db, bot, chatId, now }: BotContext,
+	answer: (message?: string) => Promise<void>,
+): Promise<void> {
+	const size = current.draft.snapshot.sizes[index];
+	if (!size) return answer();
+	const marked = !current.selected.includes(index);
+	const selected = marked ? [...current.selected, index].sort((a, b) => a - b) : current.selected.filter((i) => i !== index);
+	await setPendingAction(db, chatId, { kind: 'add_size', draft: current.draft, selected }, now + PENDING_ACTION_TTL_MS, now);
+	await editButtons(bot, messageId, addSizeButtons(current.draft, selected));
+	return answer(`${size.label} ${marked ? 'marcado' : 'desmarcado'}`);
+}
+
+/**
+ * Tamanhos escritos na mensagem: o texto inteiro como um rótulo (para "38,5"),
+ * senão separados por vírgula, ponto e vírgula, espaço ou "e". Null se algum não existir.
+ */
+function sizesInText(sizes: SizeState[], message: string): string[] | null {
+	const whole = findSize(sizes, message);
+	if (whole) return [whole.label];
+	const parts = message.split(/\s+e\s+|[\s,;]+/i).filter((p) => p !== '');
+	const found = parts.map((p) => findSize(sizes, p));
+	if (found.length === 0 || found.some((s) => s === undefined)) return null;
+	// Na ordem da página e sem repetir.
+	return sizes.filter((s) => found.includes(s)).map((s) => s.label);
+}
+
+async function chooseSizes(draft: AddDraft, labels: string[], { db, chatId, now }: BotContext): Promise<Reply> {
+	const sizeLabel = joinSizeLabels(labels);
 	await setPendingAction(db, chatId, { kind: 'add_target', draft, sizeLabel }, now + PENDING_ACTION_TTL_MS, now);
 	return addTargetQuestion(draft.token, sizeLabel, toSourceState(draft.snapshot, sizeLabel));
 }
@@ -207,7 +251,9 @@ async function alreadyRegistered(db: D1Database, url: string): Promise<Reply | n
 	if (!source) return null;
 	const product = await getProduct(db, source.productId);
 	const label = product ? `#${product.id} ${product.name}` : `#${source.productId}`;
-	return text(`Essa peça já está cadastrada: ${label}, tamanho ${source.sizeLabel}. O /status ${source.productId} mostra os detalhes.`);
+	return text(
+		`Essa peça já está cadastrada: ${label}, ${sizeLabelText(source.sizeLabel)}. O /status ${source.productId} mostra os detalhes.`,
+	);
 }
 
 /** Lojas costumam escrever o nome em maiúsculas; no bot, ele fica só com a primeira letra maiúscula. */

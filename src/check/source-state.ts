@@ -1,5 +1,6 @@
 import { SNAPSHOT_MAX_AGE_MS } from '../config';
 import type { Snapshot, SourceState } from '../db/types';
+import { splitSizeLabel } from '../lib/size-label';
 import type { ProductSnapshot, SizeState } from '../stores/types';
 
 /** O tamanho com este rótulo, sem diferenciar maiúsculas nem espaços nas pontas. */
@@ -8,17 +9,38 @@ export function findSize(sizes: SizeState[], label: string): SizeState | undefin
 	return sizes.find((s) => s.label.trim().toUpperCase() === wanted);
 }
 
-/** Estado da fonte a partir da página. Tamanho que não aparece na página conta como esgotado. */
+/**
+ * Estado da fonte a partir da página. Tamanho que não aparece na página conta
+ * como esgotado. Com mais de um tamanho, qualquer um serve: a fonte está
+ * disponível se um deles estiver, o estoque é a soma dos que dá para comprar e
+ * o preço é o do mais barato deles (com preço por tamanho).
+ */
 export function toSourceState(snapshot: ProductSnapshot, sizeLabel: string): SourceState {
-	const size = findSize(snapshot.sizes, sizeLabel);
-	const prices = size?.priceCents !== undefined ? size : snapshot;
-	return {
+	const labels = splitSizeLabel(sizeLabel);
+	const mine = labels.map((label) => findSize(snapshot.sizes, label)).filter((s): s is SizeState => s !== undefined);
+	const inStock = mine.filter((s) => s.available);
+	const pool = inStock.length > 0 ? inStock : mine;
+
+	const priced = pool.filter((s) => s.priceCents !== undefined);
+	const prices = priced.length > 0 ? priced.reduce((a, b) => (b.priceCents! < a.priceCents! ? b : a)) : snapshot;
+	const counted = pool.length > 0 && pool.every((s) => s.stock !== undefined);
+	const state: SourceState = {
 		priceCents: prices.priceCents ?? snapshot.priceCents,
 		pixPriceCents: prices.pixPriceCents ?? null,
 		listPriceCents: prices.listPriceCents ?? null,
-		available: size?.available ?? false,
-		stock: size?.stock ?? null,
+		available: inStock.length > 0,
+		stock: counted ? pool.reduce((sum, s) => sum + (s.stock ?? 0), 0) : null,
 	};
+	if (labels.length > 1) state.availableSizes = inStock.map((s) => s.label);
+	return state;
+}
+
+/** Quais dos meus tamanhos dá para comprar, com o rótulo da página. */
+export function availableSizeLabels(sizes: SizeState[], sizeLabel: string): string[] {
+	return splitSizeLabel(sizeLabel)
+		.map((label) => findSize(sizes, label))
+		.filter((s): s is SizeState => s !== undefined && s.available)
+		.map((s) => s.label);
 }
 
 /**
@@ -28,8 +50,16 @@ export function toSourceState(snapshot: ProductSnapshot, sizeLabel: string): Sou
  * histórico. O estoque dos outros tamanhos fica de fora de propósito: com ele,
  * cada venda de qualquer tamanho viraria uma linha.
  */
-export function shouldRecordSnapshot(previous: Snapshot | null, current: SourceState, now: number): boolean {
+export function shouldRecordSnapshot(
+	previous: Snapshot | null,
+	current: SourceState,
+	now: number,
+	/** Fonte com vários tamanhos: os que estavam disponíveis no `previous`. Mudou, grava. */
+	previousAvailableSizes?: readonly string[] | null,
+): boolean {
 	if (!previous || now - previous.checkedAt >= SNAPSHOT_MAX_AGE_MS) return true;
+	if (previousAvailableSizes && current.availableSizes && previousAvailableSizes.join('|') !== current.availableSizes.join('|'))
+		return true;
 	return (
 		previous.priceCents !== current.priceCents ||
 		previous.pixPriceCents !== current.pixPriceCents ||

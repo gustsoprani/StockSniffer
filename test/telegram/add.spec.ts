@@ -65,6 +65,13 @@ async function seedUoouStore() {
 	return createStore(env.DB, { domain: 'loja-uoou.com.br', adapterId: 'uoou', name: 'Loja Uoou' }, NOW - 1000);
 }
 
+/** Marca os tamanhos da prévia (índices) e toca em Continuar. */
+async function pickSizes(s: ReturnType<typeof setup>, indices: number[]) {
+	const token = tokenOf(s.sent[0].buttons);
+	for (const i of indices) await s.click(`add:${token}:${i}`);
+	await s.click(`add:${token}:done`);
+}
+
 /** A marca do cadastro, lida dos botões da prévia. */
 function tokenOf(buttons: InlineButton[][] | undefined): string {
 	const data = buttons?.flat().find((b) => 'callbackData' in b)?.callbackData ?? '';
@@ -89,7 +96,12 @@ describe('/add: prévia', () => {
 		const [preview] = s.sent;
 		const token = tokenOf(preview.buttons);
 		expect(preview).toEqual({
-			html: ['<b>Calça de teste escura</b>', `Loja Uoou · ${PRICES} · De R$ 349,90`, '', 'Qual o seu tamanho?'].join('\n'),
+			html: [
+				'<b>Calça de teste escura</b>',
+				`Loja Uoou · ${PRICES} · De R$ 349,90`,
+				'',
+				'Marque o seu tamanho (pode ser mais de um) e toque em Continuar.',
+			].join('\n'),
 			photoUrl: PHOTO,
 			buttons: [
 				[
@@ -112,10 +124,17 @@ describe('/add: prévia', () => {
 					{ text: '52 · esgotado', callbackData: `add:${token}:8` },
 					{ text: '54 · esgotado', callbackData: `add:${token}:9` },
 				],
-				[{ text: 'Cancelar', callbackData: `add:${token}:cancel` }],
+				[
+					{ text: 'Continuar', callbackData: `add:${token}:done` },
+					{ text: 'Cancelar', callbackData: `add:${token}:cancel` },
+				],
 			],
 		});
-		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({ kind: 'add_size', draft: { token, url: URL_PRODUTO } });
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({
+			kind: 'add_size',
+			draft: { token, url: URL_PRODUTO },
+			selected: [],
+		});
 		// Nada é gravado antes do fim.
 		expect(await count('products')).toBe(0);
 		expect(await count('sources')).toBe(0);
@@ -160,7 +179,7 @@ describe('/add: prévia', () => {
 		await s.run('/add https://www.outraloja.com.br/produto/calca');
 		expect(s.adapterIds).toEqual([undefined]);
 		expect(s.sent[0].html.split('\n')[1]).toBe(`outraloja.com.br · ${PRICES} · De R$ 349,90`);
-		await s.click(`add:${tokenOf(s.sent[0].buttons)}:3`);
+		await pickSizes(s, [3]);
 		await s.run('pular');
 
 		const store = await getStoreByDomain(env.DB, 'outraloja.com.br');
@@ -173,7 +192,7 @@ describe('/add: prévia', () => {
 		const url = 'https://loja.exemplo.com.br/produtos/polo/';
 		await s.run(`/add ${url}`);
 		expect(s.sent[0].html.split('\n')[1]).toBe('loja.exemplo.com.br · a partir de Pix R$ 94,05 · cartão R$ 99,00 · De R$ 229,00');
-		await s.click(`add:${tokenOf(s.sent[0].buttons)}:3`);
+		await pickSizes(s, [3]);
 		expect(s.sent.at(-1)?.html).toContain('Tamanho GG: esgotado · Pix R$ 170,05 · cartão R$ 179,00.');
 		await s.run('pular');
 
@@ -255,20 +274,22 @@ describe('/add: prévia', () => {
 });
 
 describe('/add: tamanho, preço-alvo e cadastro', () => {
-	/** Prévia, toque no 42 e a pergunta do preço-alvo. */
+	/** Prévia, 42 marcado, Continuar e a pergunta do preço-alvo. */
 	async function untilTarget() {
 		const store = await seedUoouStore();
 		const s = setup();
 		await s.run(`/add ${URL_PRODUTO}`);
 		const token = tokenOf(s.sent[0].buttons);
-		await s.click(`add:${token}:3`, s.sent[0].buttons);
+		await pickSizes(s, [3]);
 		return { s, token, store };
 	}
 
-	it('o toque no tamanho tira os botões da prévia e pergunta o preço-alvo', async () => {
+	it('o toque marca o tamanho na própria prévia; o Continuar tira os botões e pergunta o preço-alvo', async () => {
 		const { s, token } = await untilTarget();
-		expect(s.edits).toEqual([{ messageId: 50, buttons: [] }]);
-		expect(s.answers).toEqual([{ callbackId: 'clique-1', text: 'Tamanho 42' }]);
+		expect(s.edits).toHaveLength(2);
+		expect(s.edits[0].buttons[1][1]).toEqual({ text: '✓ 42 · 2 un.', callbackData: `add:${token}:3` });
+		expect(s.edits[1]).toEqual({ messageId: 50, buttons: [] });
+		expect(s.answers.map((a) => a.text)).toEqual(['42 marcado', undefined]);
 		expect(s.sent[1]).toEqual({
 			html: [
 				`Tamanho 42: 2 unidades · ${PRICES}.`,
@@ -380,12 +401,14 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 		const s = setup();
 		await s.run(`/add ${URL_PRODUTO}`);
 		await s.run('56');
-		expect(s.sent[1].html).toBe('Toque num dos tamanhos da mensagem com a foto, ou mande o tamanho escrito. Para desistir, /cancelar.');
+		expect(s.sent[1].html).toBe(
+			'Marque os tamanhos na mensagem com a foto, ou mande escritos, como GG ou GG, XG. Para desistir, /cancelar.',
+		);
 		await s.run(' 48 ');
 		expect(s.sent[2].html.split('\n')[0]).toBe(`Tamanho 48: 3 unidades · ${PRICES}.`);
 
 		// O botão da prévia, tocado depois, já não vale.
-		await s.click(`add:${tokenOf(s.sent[0].buttons)}:3`);
+		await s.click(`add:${tokenOf(s.sent[0].buttons)}:done`);
 		expect(s.answers).toEqual([{ callbackId: 'clique-1', text: 'Esse passo já foi respondido.' }]);
 		expect(s.edits).toEqual([{ messageId: 50, buttons: [] }]);
 		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({ kind: 'add_target', sizeLabel: '48' });
@@ -395,17 +418,48 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 		await seedUoouStore();
 		const s = setup();
 		await s.run(`/add ${URL_PRODUTO}`);
-		await s.click(`add:${tokenOf(s.sent[0].buttons)}:8`);
+		await pickSizes(s, [8]);
 		expect(s.sent[1].html.split('\n')[0]).toBe(`Tamanho 52: esgotado · ${PRICES}.`);
 		await s.run('200');
 		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ available: false, stock: 0, nextCheckAt: NOW + 30 * MINUTE });
 		expect(s.sent.at(-1)?.html).not.toContain('O preço já está no alvo.');
 	});
 
+	it('dois tamanhos: marca, desmarca e cadastra uma fonte com os dois', async () => {
+		await seedUoouStore();
+		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}`);
+		const token = tokenOf(s.sent[0].buttons);
+		await s.click(`add:${token}:done`);
+		expect(s.answers.at(-1)?.text).toBe('Marque pelo menos um tamanho.');
+		// O Continuar sem tamanho não tira os botões.
+		expect(s.edits).toEqual([]);
+
+		await pickSizes(s, [6, 0, 3, 0]);
+		expect(s.answers.slice(1, 5).map((a) => a.text)).toEqual(['48 marcado', '36 marcado', '42 marcado', '36 desmarcado']);
+		expect(s.sent[1].html.split('\n')[0]).toBe(`Tamanhos 42, 48: com estoque em 42, 48 (5 unidades) · ${PRICES}.`);
+		await s.run('pular');
+
+		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ sizeLabel: '42|48', available: true, stock: 5 });
+		expect(s.sent.at(-1)?.html.split('\n')[2]).toBe('Tamanhos 42, 48 · sem preço-alvo');
+	});
+
+	it('os tamanhos também podem vir escritos juntos', async () => {
+		await seedUoouStore();
+		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run('48 e 42');
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({ kind: 'add_target', sizeLabel: '42|48' });
+		await s.run('/cancelar');
+		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run('42, 99');
+		expect(s.sent.at(-1)?.html).toContain('Marque os tamanhos na mensagem com a foto');
+	});
+
 	it('sem a loja no banco, ela é criada junto, aberta', async () => {
 		const s = setup();
 		await s.run(`/add ${URL_PRODUTO}`);
-		await s.click(`add:${tokenOf(s.sent[0].buttons)}:3`);
+		await pickSizes(s, [3]);
 		await s.run('pular');
 		const store = await getStoreByDomain(env.DB, 'loja-uoou.com.br');
 		expect(store).toMatchObject({ name: 'loja-uoou.com.br', adapterId: 'uoou', status: 'open', statusSince: NOW });

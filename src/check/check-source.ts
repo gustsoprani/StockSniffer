@@ -8,7 +8,7 @@ import { nextCheckAt, nextStoreCheckAt } from '../scheduler/next-check';
 import { getAdapter } from '../stores/registry';
 import { classify } from './classify';
 import { type CheckDeps, fetchResult, resolveDeps } from './deps';
-import { shouldRecordSnapshot, toSourceState } from './source-state';
+import { availableSizeLabels, shouldRecordSnapshot, toSourceState } from './source-state';
 
 export type { CheckDeps };
 
@@ -49,13 +49,15 @@ export async function checkSource(db: D1Database, sourceId: number, now: number,
 		const state = toSourceState(result.snapshot, source.sizeLabel);
 		const next = nextCheckAt({ outcome: 'ok', state }, now, random, adapter.soldOutIntervalMs);
 		const report = { sourceId, outcome: 'ok', title: result.snapshot.title, state, nextCheckAt: next } as const;
-		const alerts = notify && (await sendSourceAlerts(db, source, store, state, notify, result.snapshot.imageUrl));
+		const latest = await getLatestSnapshot(db, sourceId);
+		const previousAvailable = latest && state.availableSizes ? availableSizeLabels(latest.sizes, source.sizeLabel) : null;
+		const alerts = notify && (await sendSourceAlerts(db, source, store, state, notify, result.snapshot.imageUrl, previousAvailable));
 		if (alerts && alerts.report?.error) {
 			// O alerta não saiu: sem snapshot e sem estado novo, a próxima checagem enxerga a mesma mudança e tenta de novo.
 			await saveCheckOkKeepingState(db, sourceId, next, now);
 			return { ...report, snapshotRecorded: false, alerts: alerts.report };
 		}
-		const record = shouldRecordSnapshot(await getLatestSnapshot(db, sourceId), state, now);
+		const record = shouldRecordSnapshot(latest, state, now, previousAvailable);
 		if (record) await insertSnapshot(db, { sourceId, checkedAt: now, ...state, sizes: result.snapshot.sizes });
 		await saveCheckSuccess(db, sourceId, { state, nextCheckAt: next, imageUrl: result.snapshot.imageUrl }, now);
 		if (alerts) await applyAlertChanges(db, { subjectType: 'source', subjectId: sourceId }, alerts.changes, now);

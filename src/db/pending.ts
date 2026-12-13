@@ -24,7 +24,8 @@ export type PendingAction =
 	| { kind: 'target_price'; productId: number }
 	/** O /add veio sem o link. */
 	| { kind: 'add_url' }
-	| { kind: 'add_size'; draft: AddDraft }
+	/** `selected`: índices dos tamanhos já marcados na prévia. */
+	| { kind: 'add_size'; draft: AddDraft; selected: number[] }
 	| { kind: 'add_target'; draft: AddDraft; sizeLabel: string };
 
 interface PendingRow {
@@ -69,7 +70,8 @@ function toAction(kind: string, payload: Record<string, unknown>): PendingAction
 		case 'add_url':
 			return { kind };
 		case 'add_size':
-			return isAddDraft(payload.draft) ? { kind, draft: payload.draft } : null;
+			if (!isAddDraft(payload.draft)) return null;
+			return { kind, draft: payload.draft, selected: Array.isArray(payload.selected) ? payload.selected.filter(Number.isInteger) : [] };
 		case 'add_target':
 			return isAddDraft(payload.draft) && typeof payload.sizeLabel === 'string'
 				? { kind, draft: payload.draft, sizeLabel: payload.sizeLabel }

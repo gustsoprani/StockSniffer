@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { findSize, shouldRecordSnapshot, toSourceState } from '../../src/check/source-state';
 import { SNAPSHOT_MAX_AGE_MS } from '../../src/config';
 import type { Snapshot, SourceState } from '../../src/db/types';
+import { parseNuvemshop } from '../../src/stores/nuvemshop';
 import { parseUoou } from '../../src/stores/uoou';
+import nuvemshopPrecos from '../fixtures/nuvemshop-precos-por-tamanho.html?raw';
+import nuvemshopProduto from '../fixtures/nuvemshop-produto.html?raw';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
 const HOUR = 60 * 60 * 1000;
@@ -104,5 +107,34 @@ describe('shouldRecordSnapshot', () => {
 	it('sem mudança, grava quando o último registro completa 24 h', () => {
 		expect(shouldRecordSnapshot(previous(), STATE, T0 + SNAPSHOT_MAX_AGE_MS - 1)).toBe(false);
 		expect(shouldRecordSnapshot(previous(), STATE, T0 + SNAPSHOT_MAX_AGE_MS)).toBe(true);
+	});
+});
+
+describe('toSourceState com vários tamanhos', () => {
+	// P 2, M 3, G 2, GG 1, XG 0 (esgotado); preço igual em todos.
+	const produto = parseNuvemshop(nuvemshopProduto);
+	// Tudo esgotado; P R$ 159, GG R$ 179.
+	const precos = parseNuvemshop(nuvemshopPrecos);
+
+	it('fica disponível se qualquer um estiver, com o estoque dos que dá para comprar', () => {
+		expect(toSourceState(produto, 'GG|XG')).toMatchObject({ available: true, stock: 1, availableSizes: ['GG'] });
+		expect(toSourceState(produto, 'P|M')).toMatchObject({ available: true, stock: 5, availableSizes: ['P', 'M'] });
+	});
+
+	it('todos esgotados: indisponível, sem tamanho com estoque', () => {
+		expect(toSourceState(precos, 'P|GG')).toMatchObject({ available: false, stock: 0, availableSizes: [] });
+	});
+
+	it('com preço por tamanho, vale o mais barato dos meus', () => {
+		expect(toSourceState(precos, 'GG|P')).toMatchObject({ priceCents: 15900, pixPriceCents: 15105, listPriceCents: 22900 });
+	});
+
+	it('um tamanho só continua sem availableSizes', () => {
+		expect(toSourceState(produto, 'GG')).not.toHaveProperty('availableSizes');
+	});
+
+	it('tamanho que sumiu da página não conta', () => {
+		expect(toSourceState(produto, 'XG|G3')).toMatchObject({ available: false, stock: 0 });
+		expect(toSourceState(produto, 'G3')).toMatchObject({ available: false, stock: null });
 	});
 });

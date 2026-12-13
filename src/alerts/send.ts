@@ -59,6 +59,7 @@ export async function sendSourceAlerts(
 	state: SourceState,
 	notify: Notifier,
 	imageUrl?: string,
+	previousAvailableSizes?: readonly string[] | null,
 ): Promise<SourceAlertResult> {
 	const [product, history, active] = await Promise.all([
 		requireProduct(db, source),
@@ -71,6 +72,7 @@ export async function sendSourceAlerts(
 		targetPriceCents: product.targetPriceCents,
 		history,
 		active,
+		previousAvailableSizes,
 	});
 	const changes = { open: plan.open, clear: plan.clear };
 	if (plan.notify.length === 0) return { changes };
