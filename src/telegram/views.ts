@@ -191,6 +191,8 @@ export function removeConfirmMessage(product: Product): TelegramMessage {
 export function addPreviewMessage(draft: AddDraft, productName: string): TelegramMessage {
 	const { snapshot, token } = draft;
 	const prices = [pricesText({ priceCents: snapshot.priceCents, pixPriceCents: snapshot.pixPriceCents ?? null })];
+	// Preço por tamanho: o do produto é o mais barato, e o do tamanho escolhido aparece na pergunta do alvo.
+	if (snapshot.sizes.some((s) => s.priceCents !== undefined)) prices[0] = `a partir de ${prices[0]}`;
 	if (snapshot.listPriceCents !== undefined) prices.push(`De ${formatBrl(snapshot.listPriceCents)}`);
 	const html = [
 		`<b>${escapeHtml(productName)}</b>`,

@@ -11,10 +11,11 @@ export function findSize(sizes: SizeState[], label: string): SizeState | undefin
 /** Estado da fonte a partir da página. Tamanho que não aparece na página conta como esgotado. */
 export function toSourceState(snapshot: ProductSnapshot, sizeLabel: string): SourceState {
 	const size = findSize(snapshot.sizes, sizeLabel);
+	const prices = size?.priceCents !== undefined ? size : snapshot;
 	return {
-		priceCents: snapshot.priceCents,
-		pixPriceCents: snapshot.pixPriceCents ?? null,
-		listPriceCents: snapshot.listPriceCents ?? null,
+		priceCents: prices.priceCents ?? snapshot.priceCents,
+		pixPriceCents: prices.pixPriceCents ?? null,
+		listPriceCents: prices.listPriceCents ?? null,
 		available: size?.available ?? false,
 		stock: size?.stock ?? null,
 	};
