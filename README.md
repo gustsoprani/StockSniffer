@@ -15,6 +15,16 @@ I built it for my own use, for a few Brazilian online shops. The bot messages an
 - Alerts: target price reached, price drop of at least 3% since the last check, a new sale price, size back in stock, low stock, cheapest store for a product, a store link failing three times in a row, and a store closing or reopening.
 - Other commands: `/lista`, `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
 
+## Screenshots
+
+Alerts as they arrive in Telegram, sent with sample data by the `POST /dev/telegram` test route:
+
+<p>
+  <img src="docs/images/alert-price.png" alt="Price drop, target price and sale alert" width="36%">
+  <img src="docs/images/alert-restock.png" alt="Back in stock alert" width="24%">
+  <img src="docs/images/alert-store.png" alt="Failing store link, store closed and store reopened alerts" width="36%">
+</p>
+
 ## Architecture
 
 ```mermaid
