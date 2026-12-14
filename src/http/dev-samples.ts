@@ -7,9 +7,8 @@ import type { TelegramMessage } from '../telegram/client';
 
 const HOUR = 60 * 60 * 1000;
 
-/** Foto de uma calça da Loja Uoou, a mesma da fixture de teste. */
-const SAMPLE_PHOTO =
-	'https://adaptive-images.uooucdn.com.br/tr:w-1100,h-1594,c-at_max,pr-true,q-90/a00001-teste00001/pv/62/72/8e/8546bfbdc2084556d8313c3abe.jpg';
+/** Foto de exemplo para as mensagens de teste (é só um marcador de posição). */
+const SAMPLE_PHOTO = 'https://placehold.co/600x800.jpg';
 /** Página HTML no lugar da foto: o Telegram recusa, e a mensagem tem que chegar só com o texto. */
 const BROKEN_PHOTO = 'https://example.com/foto.jpg';
 

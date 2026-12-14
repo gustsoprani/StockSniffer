@@ -1,0 +1,102 @@
+# StockSniffer
+
+[![CI/CD](https://github.com/gustsoprani/StockSniffer/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/gustsoprani/StockSniffer/actions/workflows/ci-cd.yml)
+
+[English](README.md) | Português
+
+Monitor pessoal de preço e estoque de lojas de roupa. Ele confere as páginas dos produtos de tempos em tempos e manda uma mensagem no Telegram quando o meu tamanho volta ao estoque, quando o preço cai ou quando a loja entra em promoção. Tudo roda no plano grátis da Cloudflare: um Worker, um Durable Object e um banco D1.
+
+Fiz para uso próprio, para algumas lojas online brasileiras. As mensagens do bot e a maior parte dos comentários do código estão em português; os identificadores, em inglês.
+
+## O que ele faz
+
+- `/add <link>` no Telegram mostra uma prévia do produto (foto, preços e tamanhos) e pergunta quais tamanhos monitorar. Um produto pode ser monitorado em várias lojas, e um link de loja pode monitorar vários tamanhos.
+- Cada link é checado mais ou menos a cada 30 minutos. Com estoque baixo, o intervalo cai para 10 minutos. Um tamanho esgotado é checado a cada 2 horas por padrão (a cada 30 minutos nos três módulos atuais), e as falhas vão espaçando as tentativas até 6 horas.
+- Alertas: preço-alvo atingido, queda de pelo menos 3% em relação à checagem anterior, preço promocional novo, tamanho de volta ao estoque, estoque baixo, loja mais barata para um produto, link falhando três vezes seguidas, e loja que fecha ou reabre.
+- Outros comandos: `/lista`, `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    TG[Telegram] -- webhook --> W[Worker]
+    CRON[Cron, a cada minuto] --> W
+    W -- RPC --> DO[Checker<br/>Durable Object]
+    DO -- fetchPage --> S[Páginas e JSON<br/>das lojas]
+    DO --> D1[(D1)]
+    W --> D1
+    DO -- alertas --> TG
+```
+
+O Worker faz pouco. Responde o `/health`, recebe o webhook do Telegram (conferindo um cabeçalho secreto e o id do meu chat) e repassa o cron para o Durable Object `Checker`. O checker pega até três links que estão na hora, busca as páginas, lê cada uma com o módulo da loja, grava o snapshot e decide quais alertas mandar.
+
+## Decisões
+
+**As checagens rodam num Durable Object.** No plano grátis, cada chamada ao Worker tem 10 ms de CPU. A primeira checagem num isolate novo levou cerca de 6 ms no perfil, quase tudo para ler uma página de produto de 500 KB, o que deixa pouca folga. Uma chamada ao Durable Object tem 30 s. O Worker só repassa o cron e não lê página nenhuma (o P99 de CPU em produção fica perto de 1 ms).
+
+**Um módulo por plataforma de loja.** As lojas que eu acompanho usam plataformas prontas de e-commerce, então um módulo serve para todas as lojas da mesma plataforma. Hoje são três:
+
+| Módulo      | Lê                                                              | Observações                                                 |
+| ----------- | --------------------------------------------------------------- | ----------------------------------------------------------- |
+| `uoou`      | o HTML da página do produto                                     | estoque exato por tamanho                                   |
+| `nuvemshop` | o atributo `data-variants` do HTML                              | o preço pode mudar por tamanho                              |
+| `shopify`   | o JSON público `/products/<handle>.js`, pelo `dataUrl` opcional | sem quantidade em estoque; reconhece loja fechada com senha |
+
+Uma loja que não está na lista de domínios de nenhum módulo é reconhecida pela página (`detect`) durante o `/add` e fica gravada com o módulo que a reconheceu.
+
+**O parse é uma função pura.** Cada módulo transforma o corpo da página num snapshot. Os testes usam cópias reduzidas de páginas reais (`test/fixtures/`), com os nomes de produtos e lojas trocados por nomes de teste. Toda requisição às lojas passa pelo `fetchPage` (`src/fetcher.ts`), que cuida do tempo limite, dos redirecionamentos e do user agent.
+
+**Sem biblioteca de validação.** O Zod estava na primeira versão. O perfil mostrou que ele custava cerca de 1,7 ms de CPU por checagem, uma fatia grande dos 10 ms, então os parsers e o webhook passaram a ler à mão só os campos que usam. Um campo ausente ou estranho lança um `ParseError` com o nome dele.
+
+**Dinheiro em centavos inteiros, datas em milissegundos UTC.** Preço nunca passa por ponto flutuante. As datas são gravadas como o `Date.now()` e exibidas em `America/Sao_Paulo`. As funções que dependem da hora recebem `now` como parâmetro, e assim os testes controlam o tempo.
+
+**Snapshot só quando algo muda.** A checagem grava um snapshot quando muda o preço, a disponibilidade ou o conjunto de tamanhos disponíveis, ou uma vez por dia. Isso deixa as gravações no D1 bem abaixo do limite grátis.
+
+## Limites e capacidade
+
+| Recurso          | Limite                       | Uso                                                             |
+| ---------------- | ---------------------------- | --------------------------------------------------------------- |
+| Checagens        | 3 por execução, 1 por minuto | cerca de 4.320 por dia                                          |
+| Links de loja    |                              | cerca de 90 com uma checagem a cada 30 minutos                  |
+| Leituras no D1   | 5 milhões de linhas por dia  | crescem com o histórico de preços; é o primeiro limite a vigiar |
+| Gravações no D1  | 100 mil linhas por dia       | baixas, por causa da regra do snapshot                          |
+| Pacote do Worker | 3 MB comprimido              | cerca de 126 KB antes da compressão                             |
+
+## Como rodar localmente
+
+Precisa do Node.js 24 e de um token de bot do Telegram, criado no [@BotFather](https://t.me/BotFather).
+
+```sh
+npm ci
+cp .dev.vars.example .dev.vars   # preencha o token do bot, o id do chat e os secrets
+npm run db:migrate:local
+npm run dev                      # wrangler dev
+npm run dev:cron                 # o mesmo, com uma rota local para disparar o cron na mão
+```
+
+Os testes rodam dentro do runtime dos Workers, com um D1 local, pelo `@cloudflare/vitest-plugin`. Não precisam de nenhum secret.
+
+```sh
+npm test
+npm run typecheck
+npm run format:check
+```
+
+## CI/CD
+
+O [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) roda em todo push e PR: typecheck, Prettier, testes e um `wrangler deploy --dry-run`, que pega erro de build e o tamanho do pacote.
+
+O push na `main` também publica, no ambiente `production`, que guarda os secrets da Cloudflare e só aceita a `main`. Antes do deploy, o job lista as migrações já aplicadas no D1 remoto e roda o [`scripts/check-migrations.mjs`](scripts/check-migrations.mjs). Uma migração pendente com `DROP`, `DELETE`, `TRUNCATE`, `RENAME`, `UPDATE` ou `REPLACE` trava o deploy e é aplicada na mão. Nas outras, o job mostra um marcador do Time Travel do D1, aplica as migrações e só então publica o Worker.
+
+## Como criar um módulo de loja
+
+1. Salve uma página de produto (ou o JSON de produto da loja) em `test/fixtures/raw/`, que o Git ignora.
+2. Reduza para uma fixture pequena, só com o que o parser lê, e troque os nomes de produtos e lojas (veja `scripts/reduce-*-fixture.mjs` e `scripts/anonymize-fixture.mjs`).
+3. Escreva `src/stores/<plataforma>.ts` implementando o `StoreAdapter` de [`src/stores/types.ts`](src/stores/types.ts): `isProductPage`, `parse` e, se precisar, `detect`, `dataUrl`, `detectClosed` e `soldOutIntervalMs`.
+4. Acrescente o módulo ao `ADAPTERS` em [`src/stores/registry.ts`](src/stores/registry.ts) e escreva os testes em `test/stores/`.
+
+O bot só vê o que um visitante anônimo vê. Os módulos nunca usam conta, token ou convite de loja.
+
+## Licença
+
+[MIT](LICENSE)

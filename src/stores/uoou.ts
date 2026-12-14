@@ -1,5 +1,5 @@
 /**
- * Módulo da plataforma Uoou Solutions (ex.: Loja Uoou). Caso A: tudo está
+ * Módulo da plataforma Uoou Solutions. Caso A: tudo está
  * no HTML do servidor. Onde fica cada dado (seção 9 do PROJETO.md):
  *
  * - título e preço por variante: `window.productInfo` (preço já em centavos).
@@ -243,7 +243,8 @@ export function parseUoou(html: string): ProductSnapshot {
 
 export const uoou: StoreAdapter = {
 	id: 'uoou',
-	domains: ['loja-uoou.com.br'],
+	// Sem domínio fixo: o /add reconhece a loja pela página (`detect`), e a loja fica gravada com o módulo.
+	domains: [],
 	isProductPage: (html) => PRODUCT_INFO.test(html),
 	// O `window.productInfo` sozinho é um nome genérico; as imagens no CDN da Uoou confirmam a plataforma.
 	detect: (html) => PRODUCT_INFO.test(html) && html.includes('uooucdn.com.br'),

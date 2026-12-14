@@ -172,12 +172,12 @@ describe('/add: prévia', () => {
 		expect(s.previewed).toEqual([]);
 	});
 
-	it('domínio conhecido vai com o módulo dele; loja já cadastrada, com o módulo gravado nela', async () => {
+	it('loja nova vai sem módulo (a página decide); loja já cadastrada, com o módulo gravado nela', async () => {
 		const s = setup();
 		await s.run(`/add ${URL_PRODUTO}`);
 		await createStore(env.DB, { domain: 'outraloja.com.br', adapterId: 'uoou', name: 'Outra Loja' }, NOW);
 		await s.run('/add https://outraloja.com.br/produto/calca');
-		expect(s.adapterIds).toEqual(['uoou', 'uoou']);
+		expect(s.adapterIds).toEqual([undefined, 'uoou']);
 		expect(s.sent[1].html.split('\n')[1]).toBe(`Outra Loja · ${PRICES} · De R$ 349,90`);
 	});
 
@@ -279,11 +279,12 @@ describe('/add: prévia', () => {
 			'Não consegui ler os dados da peça (estoque: bloco #product-variants não encontrado).',
 		],
 	])('%s não entra no banco', async (_name, html, reason) => {
+		await seedUoouStore();
 		const s = setup(html);
 		await s.run(`/add ${URL_PRODUTO}`);
 		expect(s.sent.map((m) => m.html)).toEqual([`${reason} Nada foi cadastrado.`]);
 		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toBeNull();
-		expect(await count('stores')).toBe(0);
+		expect(await count('sources')).toBe(0);
 	});
 
 	it('erro na busca pelo Durable Object vira resposta', async () => {

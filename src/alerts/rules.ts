@@ -92,7 +92,7 @@ export function planSourceAlerts({
 			plan.notify.push({ type: 'restock', sizes: returned });
 		} else {
 			const before = referencePrice(previous);
-			// Pix com Pix, cartão com cartão: na Loja Uoou o Pix some quando o produto esgota inteiro.
+			// Pix com Pix, cartão com cartão: numa loja Uoou o Pix some quando o produto esgota inteiro.
 			// Conta em inteiros: com 0,97 em ponto flutuante, 28500 * 0,97 dá 27644,999...
 			if (before.kind === price.kind && (before.cents - price.cents) * 100 >= before.cents * PRICE_DROP_MIN_PERCENT) {
 				const lowest = price.kind === 'pix' ? history.lowestPixCents : history.lowestCardCents;

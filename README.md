@@ -1,0 +1,102 @@
+# StockSniffer
+
+[![CI/CD](https://github.com/gustsoprani/StockSniffer/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/gustsoprani/StockSniffer/actions/workflows/ci-cd.yml)
+
+English | [Português](README.pt-BR.md)
+
+A personal price and stock tracker for clothing stores. It checks product pages on a schedule and sends a Telegram message when my size comes back in stock, when the price drops, or when a store goes on sale. Everything runs on the Cloudflare free plan: one Worker, one Durable Object and a D1 database.
+
+I built it for my own use, for a few Brazilian online shops. The bot messages and most comments in the code are in Portuguese; identifiers are in English.
+
+## What it does
+
+- `/add <link>` in Telegram shows a preview of the product (photo, prices, sizes) and asks which sizes to watch. One product can be watched in several stores, and one store link can watch several sizes.
+- Each store link is checked about every 30 minutes. Low stock shortens the interval to 10 minutes. A sold-out size is checked every 2 hours by default (every 30 minutes in the three current modules), and failures back off up to 6 hours.
+- Alerts: target price reached, price drop of at least 3% since the last check, a new sale price, size back in stock, low stock, cheapest store for a product, a store link failing three times in a row, and a store closing or reopening.
+- Other commands: `/lista`, `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    TG[Telegram] -- webhook --> W[Worker]
+    CRON[Cron, every minute] --> W
+    W -- RPC --> DO[Checker<br/>Durable Object]
+    DO -- fetchPage --> S[Store pages<br/>and JSON]
+    DO --> D1[(D1)]
+    W --> D1
+    DO -- alerts --> TG
+```
+
+The Worker is thin. It answers `/health`, receives the Telegram webhook (checked against a secret header and my chat id) and forwards the cron tick to the `Checker` Durable Object. The checker picks up to three store links that are due, fetches them, parses them with the store's module, writes a snapshot and decides which alerts to send.
+
+## Design decisions
+
+**Checks run in a Durable Object.** A free Worker invocation gets 10 ms of CPU. The first check in a fresh isolate took about 6 ms in profiling, most of it parsing a 500 KB product page, which leaves little room. A Durable Object call gets 30 s. The Worker passes the cron tick along and does no parsing itself (P99 CPU in production is about 1 ms).
+
+**One module per store platform.** The shops I follow run on hosted e-commerce platforms, so one module covers every store on the same platform. There are three today:
+
+| Module      | Reads                                                                   | Notes                                             |
+| ----------- | ----------------------------------------------------------------------- | ------------------------------------------------- |
+| `uoou`      | the product page HTML                                                   | exact stock per size                              |
+| `nuvemshop` | the `data-variants` attribute in the HTML                               | prices can differ per size                        |
+| `shopify`   | the public `/products/<handle>.js` JSON, through the optional `dataUrl` | no stock count; detects password-protected stores |
+
+A store that is not in any module's domain list is recognized from its page (`detect`) during `/add` and saved with the module it matched.
+
+**Parsing is a pure function.** Each module turns a page body into a snapshot. The tests feed it reduced copies of real pages (`test/fixtures/`), with product and store names replaced by test names. Every request to a store goes through `fetchPage` (`src/fetcher.ts`), which handles timeouts, redirects and the user agent.
+
+**No validation library.** Zod was in the first version. Profiling showed it cost about 1.7 ms of CPU per check, a large share of the 10 ms budget, so the parsers and the webhook now read only the fields they use, by hand. A missing or odd field throws a `ParseError` that names it.
+
+**Money in integer cents, dates in UTC milliseconds.** Prices never touch floating point. Dates are stored like `Date.now()` and shown in `America/Sao_Paulo`. Functions that depend on the clock take `now` as a parameter, so tests control time.
+
+**Snapshots only when something changes.** A check writes a snapshot when the price, availability or set of available sizes changes, or once a day. This keeps D1 writes far below the free limit.
+
+## Limits and capacity
+
+| Resource      | Limit                        | Use                                                |
+| ------------- | ---------------------------- | -------------------------------------------------- |
+| Checks        | 3 per cron run, 1 run/minute | about 4,320 checks a day                           |
+| Store links   |                              | about 90 at one check every 30 minutes             |
+| D1 reads      | 5 million rows a day         | grows with price history; the first limit to watch |
+| D1 writes     | 100,000 rows a day           | low, because of the snapshot rule above            |
+| Worker bundle | 3 MB compressed              | about 126 KB before compression                    |
+
+## Running locally
+
+Requirements: Node.js 24 and a Telegram bot token from [@BotFather](https://t.me/BotFather).
+
+```sh
+npm ci
+cp .dev.vars.example .dev.vars   # fill in the bot token, chat id and secrets
+npm run db:migrate:local
+npm run dev                      # wrangler dev
+npm run dev:cron                 # same, plus a local route to trigger the cron by hand
+```
+
+Tests run inside the Workers runtime with a local D1, through `@cloudflare/vitest-plugin`. They need no secrets.
+
+```sh
+npm test
+npm run typecheck
+npm run format:check
+```
+
+## CI/CD
+
+[`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) runs on every push and pull request: typecheck, Prettier, tests, and a `wrangler deploy --dry-run` that catches build errors and bundle size.
+
+A push to `main` also deploys, in the `production` environment, which holds the Cloudflare secrets and only accepts `main`. Before deploying, it lists the migrations already applied to the remote D1 and runs [`scripts/check-migrations.mjs`](scripts/check-migrations.mjs). A pending migration with `DROP`, `DELETE`, `TRUNCATE`, `RENAME`, `UPDATE` or `REPLACE` stops the deploy; those are applied by hand. For safe ones, the job prints a D1 Time Travel bookmark first, then applies the migrations, then deploys the Worker.
+
+## Adding a store module
+
+1. Save a product page (or the store's product JSON) to `test/fixtures/raw/`, which Git ignores.
+2. Reduce it to a small fixture with only what the parser reads, and replace product and store names (see `scripts/reduce-*-fixture.mjs` and `scripts/anonymize-fixture.mjs`).
+3. Write `src/stores/<platform>.ts` implementing `StoreAdapter` from [`src/stores/types.ts`](src/stores/types.ts): `isProductPage`, `parse`, and optionally `detect`, `dataUrl`, `detectClosed` and `soldOutIntervalMs`.
+4. Add it to `ADAPTERS` in [`src/stores/registry.ts`](src/stores/registry.ts) and write the tests in `test/stores/`.
+
+The bot only sees what an anonymous visitor sees. Modules never use store accounts, tokens or invite links.
+
+## License
+
+[MIT](LICENSE)
