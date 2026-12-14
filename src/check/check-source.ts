@@ -43,7 +43,8 @@ export async function checkSource(db: D1Database, sourceId: number, now: number,
 	const adapter = getAdapter(store.adapterId);
 	if (!adapter) throw new Error(`módulo de loja "${store.adapterId}" não registrado`);
 
-	const result = classify(await fetchResult(fetcher, source.url), source.url, adapter);
+	const target = adapter.dataUrl?.(source.url) ?? source.url;
+	const result = classify(await fetchResult(fetcher, target), target, adapter);
 
 	if (result.outcome === 'ok') {
 		const state = toSourceState(result.snapshot, source.sizeLabel);

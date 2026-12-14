@@ -15,6 +15,8 @@ import type { InlineButton } from '../../src/telegram/client';
 import { type BotContext, handleUpdate } from '../../src/telegram/commands';
 import { NOW } from '../db/helpers';
 import nuvemshopPrecos from '../fixtures/nuvemshop-precos-por-tamanho.html?raw';
+import shopifyPagina from '../fixtures/shopify-pagina.html?raw';
+import shopifyProduto from '../fixtures/shopify-produto.json?raw';
 import categoria from '../fixtures/uoou-categoria.html?raw';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 import { CHAT_ID, callbackUpdate, fakeBot, messageUpdate } from './helpers';
@@ -30,11 +32,15 @@ const PHOTO =
 const PRICES = 'Pix R$ 282,54 · cartão R$ 297,41';
 
 /** Bot falso e prévia que lê a fixture no lugar da loja, como o Durable Object faria. */
-function setup(html = parcial, status = 200) {
+function setup(html: string | ((url: string) => string) = parcial, status = 200) {
 	const telegram = fakeBot();
 	const previewed: string[] = [];
 	const adapterIds: Array<string | undefined> = [];
-	const fetcher: PageFetcher = async (url) => ({ requestedUrl: url, finalUrl: url, status, headers: new Headers(), html });
+	const fetched: string[] = [];
+	const fetcher: PageFetcher = async (url) => {
+		fetched.push(url);
+		return { requestedUrl: url, finalUrl: url, status, headers: new Headers(), html: typeof html === 'function' ? html(url) : html };
+	};
 	const ctx: BotContext = {
 		db: env.DB,
 		bot: telegram.bot,
@@ -56,6 +62,7 @@ function setup(html = parcial, status = 200) {
 		ctx,
 		previewed,
 		adapterIds,
+		fetched,
 		run: (text: string) => handleUpdate(messageUpdate(text), ctx),
 		click: (data: string, buttons?: InlineButton[][]) => handleUpdate(callbackUpdate(data, buttons), ctx),
 	};
@@ -203,6 +210,25 @@ describe('/add: prévia', () => {
 			listPriceCents: 22900,
 			available: false,
 		});
+	});
+
+	it('loja Shopify desconhecida: reconhece pelo HTML, lê o .js, e a checagem seguinte só busca o .js', async () => {
+		const s = setup((url) => (url.endsWith('.js') ? shopifyProduto : shopifyPagina));
+		const url = 'https://loja.exemplo.com/products/produto-teste';
+		await s.run(`/add ${url}`);
+		expect(s.fetched).toEqual([url, `${url}.js`]);
+		expect(s.sent[0].html.split('\n')[1]).toBe('Loja Shopify · cartão R$ 599,00');
+		await pickSizes(s, [5]);
+		expect(s.sent.at(-1)?.html).toContain('Tamanho 42: disponível · cartão R$ 599,00.');
+		await s.run('pular');
+
+		expect(await getStoreByDomain(env.DB, 'loja.exemplo.com')).toMatchObject({ adapterId: 'shopify', name: 'Loja Shopify' });
+		const source = await getSourceByUrl(env.DB, url);
+		expect(source).toMatchObject({ sizeLabel: '42', available: true, stock: null, priceCents: 59900 });
+
+		s.fetched.length = 0;
+		expect(await s.ctx.checker.checkOne(source!.id, NOW + 30 * MINUTE)).toMatchObject({ outcome: 'ok' });
+		expect(s.fetched).toEqual([`${url}.js`]);
 	});
 
 	it('página de nenhuma plataforma conhecida não entra no banco', async () => {

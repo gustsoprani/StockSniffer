@@ -1,0 +1,271 @@
+{
+	"id": 1,
+	"title": "PRODUTO DE TESTE",
+	"handle": "produto-teste",
+	"published_at": "2026-09-25T16:21:41-03:00",
+	"created_at": "2026-09-25T16:21:37-03:00",
+	"vendor": "Loja Shopify",
+	"type": "",
+	"price": 59900,
+	"price_min": 59900,
+	"price_max": 59900,
+	"available": true,
+	"price_varies": false,
+	"compare_at_price": null,
+	"compare_at_price_min": 0,
+	"compare_at_price_max": 0,
+	"compare_at_price_varies": false,
+	"variants": [
+		{
+			"id": 57519624159398,
+			"title": "37",
+			"option1": "37",
+			"option2": null,
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": false,
+			"name": "PRODUTO DE TESTE - 37",
+			"public_title": "37",
+			"options": [
+				"37"
+			],
+			"price": 59900,
+			"weight": 1000,
+			"compare_at_price": null,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519624192166,
+			"title": "38",
+			"option1": "38",
+			"option2": null,
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - 38",
+			"public_title": "38",
+			"options": [
+				"38"
+			],
+			"price": 59900,
+			"weight": 1000,
+			"compare_at_price": null,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519624224934,
+			"title": "39",
+			"option1": "39",
+			"option2": null,
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": false,
+			"name": "PRODUTO DE TESTE - 39",
+			"public_title": "39",
+			"options": [
+				"39"
+			],
+			"price": 59900,
+			"weight": 1000,
+			"compare_at_price": null,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519624257702,
+			"title": "40",
+			"option1": "40",
+			"option2": null,
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - 40",
+			"public_title": "40",
+			"options": [
+				"40"
+			],
+			"price": 59900,
+			"weight": 1000,
+			"compare_at_price": null,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519624290470,
+			"title": "41",
+			"option1": "41",
+			"option2": null,
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - 41",
+			"public_title": "41",
+			"options": [
+				"41"
+			],
+			"price": 59900,
+			"weight": 1000,
+			"compare_at_price": null,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519624323238,
+			"title": "42",
+			"option1": "42",
+			"option2": null,
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - 42",
+			"public_title": "42",
+			"options": [
+				"42"
+			],
+			"price": 59900,
+			"weight": 1000,
+			"compare_at_price": null,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519624356006,
+			"title": "43",
+			"option1": "43",
+			"option2": null,
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - 43",
+			"public_title": "43",
+			"options": [
+				"43"
+			],
+			"price": 59900,
+			"weight": 1000,
+			"compare_at_price": null,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519624388774,
+			"title": "44",
+			"option1": "44",
+			"option2": null,
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - 44",
+			"public_title": "44",
+			"options": [
+				"44"
+			],
+			"price": 59900,
+			"weight": 1000,
+			"compare_at_price": null,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		}
+	],
+	"featured_image": "//cdn.shopify.com/s/files/1/0000/0000/0000/files/produto-teste.jpg",
+	"options": [
+		{
+			"name": "NUMERAÇÃO",
+			"position": 1,
+			"values": [
+				"37",
+				"38",
+				"39",
+				"40",
+				"41",
+				"42",
+				"43",
+				"44"
+			]
+		}
+	],
+	"url": "/products/produto-teste",
+	"requires_selling_plan": false
+}

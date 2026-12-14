@@ -3,7 +3,7 @@
  * sabe reconhecer a página de produto e extrair preço e estoque dela.
  */
 
-/** Uma página buscada por fetchPage (Etapa 3). */
+/** Uma página buscada por fetchPage (Etapa 3). Com `dataUrl` no módulo, o `html` é o corpo do endereço de dados (JSON, na Shopify). */
 export interface FetchedPage {
 	requestedUrl: string;
 	/** URL depois dos redirecionamentos. */
@@ -47,8 +47,14 @@ export interface StoreAdapter {
 	domains: string[];
 	/** Marcadores do módulo: dá para afirmar que é a página de um produto. */
 	isProductPage(html: string): boolean;
-	/** Extrai o snapshot. Lança ParseError dizendo qual dado faltou. */
+	/** Extrai o snapshot do corpo buscado (HTML, ou o JSON do `dataUrl`). Lança ParseError dizendo qual dado faltou. */
 	parse(html: string): ProductSnapshot;
+	/**
+	 * Endereço que a checagem busca no lugar do link da peça (opcional), quando
+	 * a loja expõe os dados num formato menor que a página. O link da peça
+	 * continua sendo o que vai para o banco e para o botão "Abrir na loja".
+	 */
+	dataUrl?(productUrl: string): string;
 	/**
 	 * Reconhece a plataforma pela página de produto, para lojas cujo domínio não
 	 * está em `domains` (opcional). Usado só na prévia do /add; depois, a loja

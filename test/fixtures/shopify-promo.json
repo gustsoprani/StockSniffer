@@ -1,0 +1,151 @@
+{
+	"id": 1,
+	"title": "PRODUTO DE TESTE",
+	"handle": "produto-teste",
+	"published_at": "2026-10-23T10:14:37-03:00",
+	"created_at": "2026-10-23T10:14:34-03:00",
+	"vendor": "Loja Shopify",
+	"type": "",
+	"price": 33065,
+	"price_min": 33065,
+	"price_max": 38900,
+	"available": true,
+	"price_varies": true,
+	"compare_at_price": 38900,
+	"compare_at_price_min": 38900,
+	"compare_at_price_max": 38900,
+	"compare_at_price_varies": false,
+	"variants": [
+		{
+			"id": 57801261088934,
+			"title": "P",
+			"option1": "P",
+			"option2": null,
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - P",
+			"public_title": "P",
+			"options": [
+				"P"
+			],
+			"price": 33065,
+			"weight": 250,
+			"compare_at_price": 38900,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57801261121702,
+			"title": "M",
+			"option1": "M",
+			"option2": null,
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - M",
+			"public_title": "M",
+			"options": [
+				"M"
+			],
+			"price": 38900,
+			"weight": 250,
+			"compare_at_price": 38900,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57801261154470,
+			"title": "G",
+			"option1": "G",
+			"option2": null,
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - G",
+			"public_title": "G",
+			"options": [
+				"G"
+			],
+			"price": 38900,
+			"weight": 250,
+			"compare_at_price": 38900,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57801261187238,
+			"title": "GG",
+			"option1": "GG",
+			"option2": null,
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": false,
+			"name": "PRODUTO DE TESTE - GG",
+			"public_title": "GG",
+			"options": [
+				"GG"
+			],
+			"price": 38900,
+			"weight": 250,
+			"compare_at_price": 38900,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		}
+	],
+	"featured_image": "//cdn.shopify.com/s/files/1/0000/0000/0000/files/produto-teste.jpg",
+	"options": [
+		{
+			"name": "Tamanho",
+			"position": 1,
+			"values": [
+				"P",
+				"M",
+				"G",
+				"GG"
+			]
+		}
+	],
+	"url": "/products/produto-teste",
+	"requires_selling_plan": false
+}

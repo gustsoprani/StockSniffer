@@ -1,0 +1,404 @@
+{
+	"id": 1,
+	"title": "PRODUTO DE TESTE",
+	"handle": "produto-teste",
+	"published_at": "2026-09-25T16:19:06-03:00",
+	"created_at": "2026-09-25T16:18:56-03:00",
+	"vendor": "Loja Shopify",
+	"type": "",
+	"price": 29900,
+	"price_min": 29900,
+	"price_max": 29900,
+	"available": true,
+	"price_varies": false,
+	"compare_at_price": 43800,
+	"compare_at_price_min": 43800,
+	"compare_at_price_max": 43800,
+	"compare_at_price_varies": false,
+	"variants": [
+		{
+			"id": 57519614525606,
+			"title": "P / PRETA/OFF",
+			"option1": "P",
+			"option2": "PRETA/OFF",
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - P / PRETA/OFF",
+			"public_title": "P / PRETA/OFF",
+			"options": [
+				"P",
+				"PRETA/OFF"
+			],
+			"price": 29900,
+			"weight": 500,
+			"compare_at_price": 43800,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519614558374,
+			"title": "P / PRETA/PRETA",
+			"option1": "P",
+			"option2": "PRETA/PRETA",
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - P / PRETA/PRETA",
+			"public_title": "P / PRETA/PRETA",
+			"options": [
+				"P",
+				"PRETA/PRETA"
+			],
+			"price": 29900,
+			"weight": 500,
+			"compare_at_price": 43800,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519614591142,
+			"title": "P / OFF/OFF",
+			"option1": "P",
+			"option2": "OFF/OFF",
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - P / OFF/OFF",
+			"public_title": "P / OFF/OFF",
+			"options": [
+				"P",
+				"OFF/OFF"
+			],
+			"price": 29900,
+			"weight": 500,
+			"compare_at_price": 43800,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519614623910,
+			"title": "M / PRETA/OFF",
+			"option1": "M",
+			"option2": "PRETA/OFF",
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": false,
+			"name": "PRODUTO DE TESTE - M / PRETA/OFF",
+			"public_title": "M / PRETA/OFF",
+			"options": [
+				"M",
+				"PRETA/OFF"
+			],
+			"price": 29900,
+			"weight": 500,
+			"compare_at_price": 43800,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519614656678,
+			"title": "M / PRETA/PRETA",
+			"option1": "M",
+			"option2": "PRETA/PRETA",
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - M / PRETA/PRETA",
+			"public_title": "M / PRETA/PRETA",
+			"options": [
+				"M",
+				"PRETA/PRETA"
+			],
+			"price": 29900,
+			"weight": 500,
+			"compare_at_price": 43800,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519614689446,
+			"title": "M / OFF/OFF",
+			"option1": "M",
+			"option2": "OFF/OFF",
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - M / OFF/OFF",
+			"public_title": "M / OFF/OFF",
+			"options": [
+				"M",
+				"OFF/OFF"
+			],
+			"price": 29900,
+			"weight": 500,
+			"compare_at_price": 43800,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519614722214,
+			"title": "G / PRETA/OFF",
+			"option1": "G",
+			"option2": "PRETA/OFF",
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": false,
+			"name": "PRODUTO DE TESTE - G / PRETA/OFF",
+			"public_title": "G / PRETA/OFF",
+			"options": [
+				"G",
+				"PRETA/OFF"
+			],
+			"price": 29900,
+			"weight": 500,
+			"compare_at_price": 43800,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519614754982,
+			"title": "G / PRETA/PRETA",
+			"option1": "G",
+			"option2": "PRETA/PRETA",
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - G / PRETA/PRETA",
+			"public_title": "G / PRETA/PRETA",
+			"options": [
+				"G",
+				"PRETA/PRETA"
+			],
+			"price": 29900,
+			"weight": 500,
+			"compare_at_price": 43800,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519614787750,
+			"title": "G / OFF/OFF",
+			"option1": "G",
+			"option2": "OFF/OFF",
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": true,
+			"name": "PRODUTO DE TESTE - G / OFF/OFF",
+			"public_title": "G / OFF/OFF",
+			"options": [
+				"G",
+				"OFF/OFF"
+			],
+			"price": 29900,
+			"weight": 500,
+			"compare_at_price": 43800,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519614820518,
+			"title": "GG / PRETA/OFF",
+			"option1": "GG",
+			"option2": "PRETA/OFF",
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": false,
+			"name": "PRODUTO DE TESTE - GG / PRETA/OFF",
+			"public_title": "GG / PRETA/OFF",
+			"options": [
+				"GG",
+				"PRETA/OFF"
+			],
+			"price": 29900,
+			"weight": 500,
+			"compare_at_price": 43800,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519614853286,
+			"title": "GG / PRETA/PRETA",
+			"option1": "GG",
+			"option2": "PRETA/PRETA",
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": false,
+			"name": "PRODUTO DE TESTE - GG / PRETA/PRETA",
+			"public_title": "GG / PRETA/PRETA",
+			"options": [
+				"GG",
+				"PRETA/PRETA"
+			],
+			"price": 29900,
+			"weight": 500,
+			"compare_at_price": 43800,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		},
+		{
+			"id": 57519614886054,
+			"title": "GG / OFF/OFF",
+			"option1": "GG",
+			"option2": "OFF/OFF",
+			"option3": null,
+			"sku": null,
+			"requires_shipping": true,
+			"taxable": true,
+			"available": false,
+			"name": "PRODUTO DE TESTE - GG / OFF/OFF",
+			"public_title": "GG / OFF/OFF",
+			"options": [
+				"GG",
+				"OFF/OFF"
+			],
+			"price": 29900,
+			"weight": 500,
+			"compare_at_price": 43800,
+			"inventory_management": "shopify",
+			"barcode": null,
+			"quantity_rule": {
+				"min": 1,
+				"max": null,
+				"increment": 1
+			},
+			"quantity_price_breaks": [],
+			"requires_selling_plan": false,
+			"selling_plan_allocations": []
+		}
+	],
+	"featured_image": "//cdn.shopify.com/s/files/1/0000/0000/0000/files/produto-teste.jpg",
+	"options": [
+		{
+			"name": "Tamanho",
+			"position": 1,
+			"values": [
+				"P",
+				"M",
+				"G",
+				"GG"
+			]
+		},
+		{
+			"name": "CORES",
+			"position": 2,
+			"values": [
+				"PRETA/OFF",
+				"PRETA/PRETA",
+				"OFF/OFF"
+			]
+		}
+	],
+	"url": "/products/produto-teste",
+	"requires_selling_plan": false
+}
