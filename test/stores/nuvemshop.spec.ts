@@ -9,6 +9,7 @@ import outraOpcao from '../fixtures/nuvemshop-outra-opcao.html?raw';
 import precos from '../fixtures/nuvemshop-precos-por-tamanho.html?raw';
 import produto from '../fixtures/nuvemshop-produto.html?raw';
 import semControle from '../fixtures/nuvemshop-sem-controle.html?raw';
+import vitrineAntes from '../fixtures/nuvemshop-vitrine-antes.html?raw';
 
 /** Troca um trecho da fixture; falha se o trecho não existir, para o teste não passar sem querer. */
 function mutate(html: string, from: string | RegExp, to: string): string {
@@ -84,6 +85,20 @@ describe('parseNuvemshop', () => {
 		expectParseError(mutate(produto, 'data-variants="', 'data-x="'), 'variantes');
 		expectParseError(mutate(produto, /data-variants="\[/, 'data-variants="{'), 'variantes');
 		expectParseError(mutate(produto, /&quot;price_number_raw&quot;:\d+/, '&quot;price_number_raw&quot;:null'), 'variantes');
+	});
+
+	it('com vitrine de outro produto antes, lê só o bloco do produto da página', () => {
+		// A vitrine vem primeiro, com outro data-variants ("Prata / Único", R$ 37,90) e rótulos Cor e Tamanho.
+		const s = parseNuvemshop(vitrineAntes);
+		expect(s.priceCents).toBe(11970);
+		expect(s.sizes.map((z) => [z.label, z.available, z.stock])).toEqual([
+			['P', true, 84],
+			['M', true, 60],
+			['G', true, 92],
+			['GG', false, 0],
+			['XG', false, 0],
+			['2XG', false, 0],
+		]);
 	});
 
 	it('sem og:title dá ParseError', () => {
