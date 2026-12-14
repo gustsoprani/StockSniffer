@@ -94,7 +94,7 @@ npm run format:check
 
 ## CI/CD
 
-O [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) roda em todo push e PR: typecheck, Prettier, testes e um `wrangler deploy --dry-run`, que pega erro de build e o tamanho do pacote.
+O [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) roda em todo PR e em todo push na `main`: typecheck, Prettier, testes e um `wrangler deploy --dry-run`, que pega erro de build e o tamanho do pacote.
 
 O push na `main` também publica, no ambiente `production`, que guarda os secrets da Cloudflare e só aceita a `main`. Antes do deploy, o job lista as migrações já aplicadas no D1 remoto e roda o [`scripts/check-migrations.mjs`](scripts/check-migrations.mjs). Uma migração pendente com `DROP`, `DELETE`, `TRUNCATE`, `RENAME`, `UPDATE` ou `REPLACE` trava o deploy e é aplicada na mão. Nas outras, o job mostra um marcador do Time Travel do D1, aplica as migrações e só então publica o Worker.
 
