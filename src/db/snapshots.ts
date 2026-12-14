@@ -54,7 +54,7 @@ export async function insertSnapshot(db: D1Database, input: NewSnapshot): Promis
 export interface PriceHistory {
 	lowestPixCents: number | null;
 	lowestCardCents: number | null;
-	/** Último preço "De" visto. Na Loja Uoou ele some quando o produto esgota inteiro, por isso não basta olhar a checagem anterior. */
+	/** Último preço "De" visto. Numa loja Uoou ele some quando o produto esgota inteiro, por isso não basta olhar a checagem anterior. */
 	lastListPriceCents: number | null;
 }
 

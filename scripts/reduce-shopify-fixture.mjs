@@ -3,9 +3,9 @@
 //
 // Uso: node scripts/reduce-shopify-fixture.mjs <arquivo-bruto> <saida>
 //
-// JSON: tira a descrição, as fotos extras e as tags, e mantém o que o parser
-// lê. HTML: monta uma página só com os marcadores da plataforma (`Shopify.shop`
-// e um link do cdn.shopify.com) e as metas og. O bruto fica em
+// JSON: tira a descrição, as fotos extras e as tags, troca título, link, SKU e
+// foto por valores de teste, e mantém a estrutura que o parser lê. HTML: monta uma página só com os marcadores da plataforma (`Shopify.shop`
+// e um link do cdn.shopify.com) e as metas og, com loja e peça anônimas. O bruto fica em
 // test/fixtures/raw/, que o Git ignora.
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -21,13 +21,34 @@ let reduced;
 if (raw.trimStart().startsWith('{')) {
 	const product = JSON.parse(raw);
 	for (const key of ['description', 'images', 'media', 'tags', 'selling_plan_groups']) delete product[key];
-	product.variants = product.variants.map(({ featured_image, featured_media, ...variant }) => variant);
+	const title = 'PRODUTO DE TESTE';
+	const original = product.title;
+	Object.assign(product, {
+		id: 1,
+		title,
+		handle: 'produto-teste',
+		url: '/products/produto-teste',
+		vendor: 'Loja Shopify',
+		featured_image: '//cdn.shopify.com/s/files/1/0000/0000/0000/files/produto-teste.jpg',
+	});
+	product.variants = product.variants.map(({ featured_image, featured_media, ...variant }) => ({
+		...variant,
+		name: variant.name.replace(original, title),
+		sku: null,
+		barcode: null,
+	}));
 	reduced = `${JSON.stringify(product, null, '\t')}\n`;
 } else {
-	const shop = raw.match(/Shopify\.shop\s*=\s*"[^"]*";?/);
-	const cdn = raw.match(/<link[^>]*cdn\.shopify\.com[^>]*>/);
-	if (!shop || !cdn) throw new Error('marcadores da Shopify não encontrados');
-	const metas = [...raw.matchAll(/<meta[^>]*property="og:(?:type|title|site_name)"[^>]*>/g)].map((m) => m[0]);
+	if (!/Shopify\.shop\s*=/.test(raw) || !/cdn\.shopify\.com/.test(raw)) throw new Error('marcadores da Shopify não encontrados');
+	const shop = ['Shopify.shop = "loja-teste.myshopify.com";'];
+	const cdn = [
+		'<link href="//cdn.shopify.com/s/files/1/0000/0000/0000/t/1/assets/base.css" rel="stylesheet" type="text/css" media="all" />',
+	];
+	const metas = [
+		'<meta property="og:site_name" content="Loja Shopify">',
+		'<meta property="og:title" content="Produto de teste">',
+		'<meta property="og:type" content="product">',
+	];
 	reduced = `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>

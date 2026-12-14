@@ -9,16 +9,9 @@ describe('registro de módulos', () => {
 		expect(getAdapter('vtex')).toBeUndefined();
 	});
 
-	it.each([
-		'https://www.loja-uoou.com.br/calca-teste-escura',
-		'https://loja-uoou.com.br/calca-teste-escura?cor=preto',
-		'https://loja.loja-uoou.com.br/x',
-	])('acha a Uoou para %s', (url) => {
-		expect(findAdapterForUrl(url)?.id).toBe('uoou');
-	});
-
-	it.each(['https://www.mercadolivre.com.br/p/x', 'https://loja-uoou.com.br.golpe.com/x', 'https://notloja-uoou.com.br/x'])(
-		'loja não suportada: %s',
+	// Nenhum módulo tem domínio fixo: a loja nova é reconhecida pela página (`detectAdapter`).
+	it.each(['https://www.loja-uoou.com.br/calca-teste-escura', 'https://www.mercadolivre.com.br/p/x'])(
+		'nenhum módulo pelo domínio: %s',
 		(url) => {
 			expect(findAdapterForUrl(url)).toBeUndefined();
 		},

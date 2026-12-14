@@ -13,8 +13,8 @@ O contexto completo, as decisões e o plano em etapas estão em `docs/PROJETO.md
 - Comandos que publicam ou mexem em produção ficam com o dono: `git push`, `wrangler deploy`, `wrangler secret put`, `wrangler d1 create`, `setWebhook` e qualquer comando do Wrangler com `--remote` (como `d1 execute` e `d1 migrations apply`). Mostre o comando, não rode. O deploy normal é do CD: push na `main` aplica as migrações (menos as destrutivas, que rodam na mão) e publica.
 - Segredos ficam no `.dev.vars` (local) e nos secrets do Worker. Nunca em código, teste, log ou commit.
 - Fixtures commitadas são versões reduzidas do HTML (ou do JSON de dados da loja), sem nomes de clientes. O original completo fica em `test/fixtures/raw/`, que é ignorada.
-- Código e identificadores em inglês. Mensagens do bot, commits e documentação em português, exceto o README, que é em inglês.
-- Textos em português passam pela skill `humanizers:humanizer-ptbr`. O README passa pela `humanizers:humanizer`.
+- Código e identificadores em inglês. Mensagens do bot, commits e documentação em português, exceto o README.md, que é em inglês. O README.pt-BR.md é a tradução, e os dois mudam juntos.
+- Textos em português passam pela skill `humanizers:humanizer-ptbr`. O README.md passa pela `humanizers:humanizer`.
 - Nunca commite dados reais do monitoramento (produtos cadastrados, preços-alvo, SQL de cadastro manual). Fixtures e testes podem usar qualquer produto da loja, não precisa ser um monitorado.
 
 ## Regras do código
