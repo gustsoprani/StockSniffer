@@ -159,6 +159,18 @@ describe('alerta de fonte com problema', () => {
 		expect(bot.sent[0].html).toContain('4 falhas seguidas.');
 	});
 
+	it('bloqueio de robô só avisa na sexta falha seguida', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		const bloqueado = deps(page({ status: 429, html: '' }), bot.notify);
+
+		for (let i = 0; i < 5; i++) {
+			expect((await checkSource(env.DB, source.id, NOW + i * HOUR, bloqueado)).alerts).toBeUndefined();
+		}
+		expect((await checkSource(env.DB, source.id, NOW + 5 * HOUR, bloqueado)).alerts).toEqual({ types: ['source_failing'] });
+		expect(bot.sent[0].html).toContain('6 falhas seguidas. A loja bloqueou o robô');
+	});
+
 	it('suspeita de loja fechada não conta', async () => {
 		const { source } = await seed(env.DB);
 		await env.DB.prepare('UPDATE sources SET fail_count = 5 WHERE id = ?').bind(source.id).run();

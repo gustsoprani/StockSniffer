@@ -213,13 +213,15 @@ async function finishAdd(draft: AddDraft, sizeLabel: string, targetPriceCents: n
 	const existing = await alreadyRegistered(db, draft.url);
 	if (existing) return existing;
 
+	const adapter = getAdapter(draft.adapterId);
 	const first = planFirstCheck({
 		snapshot: draft.snapshot,
 		sizeLabel,
 		targetPriceCents,
 		checkedAt: draft.checkedAt,
 		random: ctx.random ?? Math.random,
-		soldOutIntervalMs: getAdapter(draft.adapterId)?.soldOutIntervalMs,
+		soldOutIntervalMs: adapter?.soldOutIntervalMs,
+		checkIntervalMs: adapter?.checkIntervalMs,
 	});
 	const productId = await createTrackedProduct(
 		db,

@@ -11,8 +11,8 @@ I built it for my own use, for a few Brazilian online shops. The bot messages an
 ## What it does
 
 - `/add <link>` in Telegram shows a preview of the product (photo, prices, sizes) and asks which sizes to watch. One product can be watched in several stores, and one store link can watch several sizes.
-- Each store link is checked about every 30 minutes. Low stock shortens the interval to 10 minutes. A sold-out size is checked every 2 hours by default (every 30 minutes in the three current modules), and failures back off up to 6 hours.
-- Alerts: target price reached, price drop of at least 3% since the last check, a new sale price, size back in stock, low stock, cheapest store for a product, a store link failing three times in a row, and a store closing or reopening.
+- Each store link is checked about every 30 minutes. Low stock shortens the interval to 10 minutes. A sold-out size is checked every 2 hours by default (every 30 minutes on Uoou and Nuvemshop). Shopify stores are checked every hour, because some of them answer frequent checks with an anti-bot page. Failures back off up to 6 hours, and a 429 with `Retry-After` waits at least as long as the store asks.
+- Alerts: target price reached, price drop of at least 3% since the last check, a new sale price, size back in stock, low stock, cheapest store for a product, a store link failing three times in a row (six when the store is blocking the bot, since those blocks come and go during the day), and a store closing or reopening.
 - Other commands: `/lista`, `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
 
 ## Screenshots
@@ -42,7 +42,7 @@ The Worker is thin. It answers `/health`, receives the Telegram webhook (checked
 
 ## Design decisions
 
-**Checks run in a Durable Object.** A free Worker invocation gets 10 ms of CPU. The first check in a fresh isolate took about 6 ms in profiling, most of it parsing a 500 KB product page, which leaves little room. A Durable Object call gets 30 s. The Worker passes the cron tick along and does no parsing itself (P99 CPU in production is about 1 ms).
+**Checks run in a Durable Object.** A free Worker invocation gets 10 ms of CPU. The first check in a fresh isolate took about 6 ms in profiling, most of it parsing a 500 KB product page, which leaves little room. A Durable Object call gets 30 s. The Worker passes the cron tick along and does no parsing itself (P99 CPU in production is about 1 ms). The object is created with `locationHint: 'sam'`, so the store pages are fetched from South America, close to the Brazilian stores.
 
 **One module per store platform.** The shops I follow run on hosted e-commerce platforms, so one module covers every store on the same platform. There are three today:
 

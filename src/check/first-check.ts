@@ -28,6 +28,7 @@ export function planFirstCheck(input: {
 	checkedAt: number;
 	random: () => number;
 	soldOutIntervalMs?: number;
+	checkIntervalMs?: number;
 }): FirstCheck {
 	const state = toSourceState(input.snapshot, input.sizeLabel);
 	const plan = planSourceAlerts({
@@ -39,7 +40,7 @@ export function planFirstCheck(input: {
 	});
 	return {
 		state,
-		nextCheckAt: nextCheckAt({ outcome: 'ok', state }, input.checkedAt, input.random, input.soldOutIntervalMs),
+		nextCheckAt: nextCheckAt({ outcome: 'ok', state }, input.checkedAt, input.random, input.soldOutIntervalMs, input.checkIntervalMs),
 		alerts: plan.open,
 		onTarget: plan.notify.some((t) => t.type === 'target_price'),
 	};

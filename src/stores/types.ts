@@ -65,6 +65,8 @@ export interface StoreAdapter {
 	detectClosed?(page: FetchedPage): boolean;
 	/** Intervalo com o meu tamanho esgotado, se for diferente do padrão (SOLD_OUT_INTERVAL_MS). */
 	soldOutIntervalMs?: number;
+	/** Intervalo com o meu tamanho disponível, se for diferente do padrão (CHECK_INTERVAL_MS). */
+	checkIntervalMs?: number;
 }
 
 /** O HTML é de um produto, mas falta ou está estranho algum dado. */
