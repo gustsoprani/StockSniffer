@@ -44,13 +44,14 @@ O Worker faz pouco. Responde o `/health`, recebe o webhook do Telegram (conferin
 
 **As checagens rodam num Durable Object.** No plano grátis, cada chamada ao Worker tem 10 ms de CPU. A primeira checagem num isolate novo levou cerca de 6 ms no perfil, quase tudo para ler uma página de produto de 500 KB, o que deixa pouca folga. Uma chamada ao Durable Object tem 30 s. O Worker só repassa o cron e não lê página nenhuma (o P99 de CPU em produção fica perto de 1 ms). O objeto é criado com `locationHint: 'sam'`, então as páginas das lojas são buscadas da América do Sul, perto das lojas brasileiras.
 
-**Um módulo por plataforma de loja.** As lojas que eu acompanho usam plataformas prontas de e-commerce, então um módulo serve para todas as lojas da mesma plataforma. Hoje são três:
+**Um módulo por plataforma de loja.** As lojas que eu acompanho usam plataformas prontas de e-commerce, então um módulo serve para todas as lojas da mesma plataforma. Hoje são quatro:
 
-| Módulo      | Lê                                                              | Observações                                                 |
-| ----------- | --------------------------------------------------------------- | ----------------------------------------------------------- |
-| `uoou`      | o HTML da página do produto                                     | estoque exato por tamanho                                   |
-| `nuvemshop` | o atributo `data-variants` do bloco do produto no HTML          | o preço pode mudar por tamanho                              |
-| `shopify`   | o JSON público `/products/<handle>.js`, pelo `dataUrl` opcional | sem quantidade em estoque; reconhece loja fechada com senha |
+| Módulo          | Lê                                                              | Observações                                                  |
+| --------------- | --------------------------------------------------------------- | ------------------------------------------------------------ |
+| `uoou`          | o HTML da página do produto                                     | estoque exato por tamanho                                    |
+| `nuvemshop`     | o atributo `data-variants` do bloco do produto no HTML          | o preço pode mudar por tamanho                               |
+| `shopify`       | o JSON público `/products/<handle>.js`, pelo `dataUrl` opcional | sem quantidade em estoque; reconhece loja fechada com senha  |
+| `lojaintegrada` | um bloco `acoes-produto` por tamanho no HTML                    | sem quantidade em estoque; uma grade de tamanhos por produto |
 
 Uma loja que não está na lista de domínios de nenhum módulo é reconhecida pela página (`detect`) durante o `/add` e fica gravada com o módulo que a reconheceu.
 
