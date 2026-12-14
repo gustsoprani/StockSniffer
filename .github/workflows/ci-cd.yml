@@ -1,9 +1,10 @@
-# CI em todo push e PR; CD (migrações e deploy) só em push na main, depois do CI passar.
+# CI em todo PR e na main; CD (migrações e deploy) só em push na main, depois do CI passar.
 name: CI/CD
 
 on:
+  # Só a main: o ruleset exige PR, e o pull_request já roda o CI das outras branches.
   push:
-    branches-ignore: ['dependabot/**'] # os PRs do Dependabot já rodam pelo pull_request
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
