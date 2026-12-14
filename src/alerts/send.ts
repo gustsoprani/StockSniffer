@@ -3,7 +3,7 @@
  * gravação: se o Telegram falhar, nada é dado como avisado e a próxima
  * checagem tenta de novo.
  */
-import { SOURCE_FAILING_ALERT_AT } from '../config';
+import { BLOCKED_FAILING_ALERT_AT, SOURCE_FAILING_ALERT_AT } from '../config';
 import { type AlertChanges, clearAlert, listActiveAlertTypes, openAlert } from '../db/alerts';
 import { getProduct } from '../db/products';
 import { getPriceHistory } from '../db/snapshots';
@@ -87,7 +87,10 @@ export async function sendSourceAlerts(
 	};
 }
 
-/** Fonte que chegou a SOURCE_FAILING_ALERT_AT falhas seguidas, sem alerta ativo. O alerta encerra quando ela volta a dar ok. */
+/**
+ * Fonte que chegou a SOURCE_FAILING_ALERT_AT falhas seguidas (BLOCKED_FAILING_ALERT_AT,
+ * se a falha atual é bloqueio de robô), sem alerta ativo. O alerta encerra quando ela volta a dar ok.
+ */
 export async function sendSourceFailingAlert(
 	db: D1Database,
 	source: Source,
@@ -96,7 +99,8 @@ export async function sendSourceFailingAlert(
 	notify: Notifier,
 	now: number,
 ): Promise<AlertReport | undefined> {
-	if (failure.failCount < SOURCE_FAILING_ALERT_AT) return undefined;
+	const alertAt = failure.outcome === 'blocked' ? BLOCKED_FAILING_ALERT_AT : SOURCE_FAILING_ALERT_AT;
+	if (failure.failCount < alertAt) return undefined;
 	if ((await listActiveAlertTypes(db, 'source', source.id)).has('source_failing')) return undefined;
 	const product = await requireProduct(db, source);
 	const report = await deliver(notify, sourceFailingMessage({ product, store, source }, failure), ['source_failing']);

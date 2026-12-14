@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SourceState } from '../../src/db/types';
-import { baseInterval, nextCheckAt, withJitter } from '../../src/scheduler/next-check';
+import { baseInterval, nextCheckAt, retryAfterMs, withJitter } from '../../src/scheduler/next-check';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -28,6 +28,31 @@ describe('baseInterval: checagem ok', () => {
 		expect(baseInterval(ok({ stock: 1 }), 30 * MINUTE)).toBe(10 * MINUTE);
 		expect(baseInterval(ok({ stock: 10 }), 5 * MINUTE)).toBe(30 * MINUTE);
 		expect(baseInterval({ outcome: 'product_removed', failCount: 10 }, 30 * MINUTE)).toBe(2 * HOUR);
+	});
+
+	it('o módulo da loja pode trocar o intervalo com o tamanho disponível', () => {
+		expect(baseInterval(ok({ stock: 10 }), undefined, HOUR)).toBe(HOUR);
+		expect(baseInterval(ok({ stock: null }), undefined, HOUR)).toBe(HOUR);
+		expect(baseInterval(ok({ available: false, stock: 0 }), undefined, HOUR)).toBe(120 * MINUTE);
+		expect(baseInterval(ok({ stock: 1 }), undefined, HOUR)).toBe(10 * MINUTE);
+		expect(baseInterval({ outcome: 'blocked', failCount: 1 }, undefined, HOUR)).toBe(15 * MINUTE);
+	});
+});
+
+describe('retryAfterMs', () => {
+	const now = Date.UTC(2026, 11, 14, 12, 0, 0);
+
+	it('em segundos', () => {
+		expect(retryAfterMs('120', now)).toBe(2 * MINUTE);
+		expect(retryAfterMs(' 3600 ', now)).toBe(HOUR);
+	});
+
+	it('em data HTTP', () => {
+		expect(retryAfterMs('Mon, 14 Dec 2026 13:30:00 GMT', now)).toBe(90 * MINUTE);
+	});
+
+	it.each([undefined, '', '0', 'logo', '-5', 'Mon, 14 Dec 2026 11:00:00 GMT'])('sem espera válida: %j', (value) => {
+		expect(retryAfterMs(value, now)).toBeNull();
 	});
 });
 

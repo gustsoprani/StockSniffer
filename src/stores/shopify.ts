@@ -16,7 +16,7 @@
  * Produto com mais de um valor numa opção que não é o tamanho dá ParseError,
  * como nos outros módulos.
  */
-import { SHOPIFY_SOLD_OUT_INTERVAL_MS } from '../config';
+import { SHOPIFY_CHECK_INTERVAL_MS, SHOPIFY_SOLD_OUT_INTERVAL_MS } from '../config';
 import { ParseError, type FetchedPage, type ProductSnapshot, type SizeState, type StoreAdapter } from './types';
 
 interface Variant {
@@ -151,4 +151,5 @@ export const shopify: StoreAdapter = {
 	// Loja com senha: a Shopify manda tudo para /password.
 	detectClosed: (page: FetchedPage) => new URL(page.finalUrl).pathname.replace(/\/$/, '') === '/password',
 	soldOutIntervalMs: SHOPIFY_SOLD_OUT_INTERVAL_MS,
+	checkIntervalMs: SHOPIFY_CHECK_INTERVAL_MS,
 };

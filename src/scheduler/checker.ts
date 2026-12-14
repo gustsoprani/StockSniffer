@@ -91,7 +91,11 @@ export interface CheckerApi {
 	preview(url: string, adapterId?: string): Promise<Preview>;
 }
 
-/** Todas as chamadas vão para a mesma instância. */
+/**
+ * Todas as chamadas vão para a mesma instância, criada na América do Sul, perto
+ * das lojas. A dica de local só vale quando a instância nasce: a primeira,
+ * `checker`, nasceu em Estocolmo e ficou sem uso (o estado fica no D1, nada se perde).
+ */
 export function getChecker(env: { CHECKER: DurableObjectNamespace<Checker> }): DurableObjectStub<Checker> {
-	return env.CHECKER.getByName('checker');
+	return env.CHECKER.getByName('checker-sam', { locationHint: 'sam' });
 }

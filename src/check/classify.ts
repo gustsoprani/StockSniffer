@@ -12,6 +12,8 @@ export interface ClassifiedFailure {
 	error: LastError;
 	/** `store_closed` dado pelo `detectClosed` do módulo: dispensa a confirmação pela home. */
 	storeClosedConfirmed?: boolean;
+	/** Header `Retry-After` de um bloqueio, como veio. */
+	retryAfter?: string;
 }
 
 export type Classification = { outcome: 'ok'; snapshot: ProductSnapshot } | ClassifiedFailure;
@@ -36,14 +38,18 @@ export function classify(result: FetchResult, productUrl: string, adapter: Store
 	if (adapter.detectClosed?.(page)) {
 		return { ...fail('store_closed', 'o módulo da loja detectou a loja fechada'), storeClosedConfirmed: true };
 	}
+	const blocked = (message: string): ClassifiedFailure => {
+		const retryAfter = page.headers.get('retry-after');
+		return retryAfter ? { ...fail('blocked', message), retryAfter } : fail('blocked', message);
+	};
 	// Antes do 5xx: o desafio da Cloudflare costuma vir com 403 ou 503.
-	if (isBotChallenge(page)) return fail('blocked', 'página anti-robô');
+	if (isBotChallenge(page)) return blocked('página anti-robô');
 	if (page.status >= 500) return fail('network_error', `HTTP ${page.status}`);
 	if (page.status === 404 || page.status === 410) return fail('product_removed', `HTTP ${page.status}`);
 
 	const redirected = !isSamePage(page.finalUrl, productUrl);
 	// Com redirecionamento, 401 ou 403 parece mais a página de senha de uma loja fechada que bloqueio de robô.
-	if (BLOCKED_STATUSES.has(page.status) && !redirected) return fail('blocked', `HTTP ${page.status}`);
+	if (BLOCKED_STATUSES.has(page.status) && !redirected) return blocked(`HTTP ${page.status}`);
 
 	const is2xx = page.status >= 200 && page.status < 300;
 	if (!is2xx || !adapter.isProductPage(page.html)) {

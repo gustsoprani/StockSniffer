@@ -16,15 +16,15 @@ export type CheckSummary = { outcome: 'ok'; state: SourceState } | { outcome: Ex
 
 /**
  * Intervalo até a próxima checagem, antes da variação aleatória (seção 7.1 do
- * PROJETO.md). `soldOutIntervalMs` vem do módulo da loja, quando ele define um.
+ * PROJETO.md). `soldOutIntervalMs` e `checkIntervalMs` vêm do módulo da loja, quando ele define.
  */
-export function baseInterval(summary: CheckSummary, soldOutIntervalMs = SOLD_OUT_INTERVAL_MS): number {
+export function baseInterval(summary: CheckSummary, soldOutIntervalMs = SOLD_OUT_INTERVAL_MS, checkIntervalMs = CHECK_INTERVAL_MS): number {
 	switch (summary.outcome) {
 		case 'ok': {
 			const { available, stock } = summary.state;
 			if (!available) return soldOutIntervalMs;
 			if (stock !== null && stock <= LOW_STOCK_THRESHOLD) return LOW_STOCK_INTERVAL_MS;
-			return CHECK_INTERVAL_MS;
+			return checkIntervalMs;
 		}
 		// Não é falha da fonte: quem decide é o estado da loja.
 		case 'store_closed':
@@ -47,8 +47,25 @@ export function withJitter(intervalMs: number, random: () => number): number {
 }
 
 /** Quando a fonte deve ser checada de novo. */
-export function nextCheckAt(summary: CheckSummary, now: number, random: () => number, soldOutIntervalMs?: number): number {
-	return now + withJitter(baseInterval(summary, soldOutIntervalMs), random);
+export function nextCheckAt(
+	summary: CheckSummary,
+	now: number,
+	random: () => number,
+	soldOutIntervalMs?: number,
+	checkIntervalMs?: number,
+): number {
+	return now + withJitter(baseInterval(summary, soldOutIntervalMs, checkIntervalMs), random);
+}
+
+/**
+ * Espera pedida pela loja no header `Retry-After` (segundos ou data HTTP), em
+ * ms a partir de `now`. Sem header, ou com valor inválido ou no passado, `null`.
+ */
+export function retryAfterMs(value: string | undefined, now: number): number | null {
+	if (!value) return null;
+	const trimmed = value.trim();
+	const ms = /^\d+$/.test(trimmed) ? Number(trimmed) * 1000 : Date.parse(trimmed) - now;
+	return Number.isFinite(ms) && ms > 0 ? ms : null;
 }
 
 /** Próxima checagem da home de uma loja fechada, ou de uma home que não deu para avaliar. */

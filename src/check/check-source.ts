@@ -4,7 +4,8 @@ import { insertSnapshot, getLatestSnapshot } from '../db/snapshots';
 import { getSource, saveCheckFailure, saveCheckOkKeepingState, saveCheckSuccess } from '../db/sources';
 import { closeStore, getStore, requestClosureCheck } from '../db/stores';
 import type { LastError, Outcome, SourceState } from '../db/types';
-import { nextCheckAt, nextStoreCheckAt } from '../scheduler/next-check';
+import { FAILURE_BACKOFF_MAX_MS } from '../config';
+import { nextCheckAt, nextStoreCheckAt, retryAfterMs } from '../scheduler/next-check';
 import { getAdapter } from '../stores/registry';
 import { classify } from './classify';
 import { type CheckDeps, fetchResult, resolveDeps } from './deps';
@@ -48,7 +49,7 @@ export async function checkSource(db: D1Database, sourceId: number, now: number,
 
 	if (result.outcome === 'ok') {
 		const state = toSourceState(result.snapshot, source.sizeLabel);
-		const next = nextCheckAt({ outcome: 'ok', state }, now, random, adapter.soldOutIntervalMs);
+		const next = nextCheckAt({ outcome: 'ok', state }, now, random, adapter.soldOutIntervalMs, adapter.checkIntervalMs);
 		const report = { sourceId, outcome: 'ok', title: result.snapshot.title, state, nextCheckAt: next } as const;
 		const latest = await getLatestSnapshot(db, sourceId);
 		const previousAvailable = latest && state.availableSizes ? availableSizeLabels(latest.sizes, source.sizeLabel) : null;
@@ -67,7 +68,10 @@ export async function checkSource(db: D1Database, sourceId: number, now: number,
 
 	const storeClosed = result.outcome === 'store_closed';
 	const failCount = storeClosed ? source.failCount : source.failCount + 1;
-	const next = nextCheckAt({ outcome: result.outcome, failCount }, now, random);
+	// Se a loja disse quanto esperar, espera pelo menos isso (sem passar do teto da espera crescente).
+	const askedWait = retryAfterMs(result.retryAfter, now);
+	const backoffAt = nextCheckAt({ outcome: result.outcome, failCount }, now, random);
+	const next = askedWait === null ? backoffAt : Math.max(backoffAt, now + Math.min(askedWait, FAILURE_BACKOFF_MAX_MS));
 	await saveCheckFailure(db, sourceId, { outcome: result.outcome, error: result.error, failCount, nextCheckAt: next }, now);
 	const report: CheckReport = { sourceId, outcome: result.outcome, error: result.error, snapshotRecorded: false, nextCheckAt: next };
 	if (result.outcome !== 'store_closed') {

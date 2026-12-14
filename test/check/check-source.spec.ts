@@ -106,6 +106,17 @@ describe('checkSource: ok', () => {
 });
 
 describe('checkSource: falhas', () => {
+	it('bloqueio com Retry-After espera o que a loja pediu, sem passar de 6 h', async () => {
+		const { source } = await seed(env.DB);
+		const pediu = (seconds: number) =>
+			deps(fakeFetcher({ status: 429, html: '', headers: new Headers({ 'retry-after': String(seconds) }) }));
+
+		expect((await checkSource(env.DB, source.id, NOW, pediu(3600))).nextCheckAt).toBe(NOW + HOUR);
+		// Pedido menor que a espera crescente (30 min na segunda falha): vale a espera crescente.
+		expect((await checkSource(env.DB, source.id, NOW + HOUR, pediu(60))).nextCheckAt).toBe(NOW + HOUR + 30 * MINUTE);
+		expect((await checkSource(env.DB, source.id, NOW + 2 * HOUR, pediu(24 * 3600))).nextCheckAt).toBe(NOW + 8 * HOUR);
+	});
+
 	it('soma no fail_count, grava o erro, espera cada vez mais e mantém o último estado conhecido', async () => {
 		const { source } = await seed(env.DB);
 		await checkSource(env.DB, source.id, NOW, deps(fakeFetcher()));

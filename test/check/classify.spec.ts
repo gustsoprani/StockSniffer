@@ -118,6 +118,12 @@ describe('classify: blocked', () => {
 		expect(c.outcome).toBe('blocked');
 	});
 
+	it('guarda o Retry-After do bloqueio, quando vem', () => {
+		const comHeader = run(page({ status: 429, html: '', headers: new Headers({ 'retry-after': '600' }) }));
+		expect(comHeader).toMatchObject({ outcome: 'blocked', retryAfter: '600' });
+		expect(run(page({ status: 429, html: '' }))).not.toHaveProperty('retryAfter');
+	});
+
 	it('desafio da Cloudflare pelo HTML', () => {
 		expect(run(page({ html: '<title>Just a moment...</title>' })).outcome).toBe('blocked');
 		expect(run(page({ html: '<script>window._cf_chl_opt = {}</script>' })).outcome).toBe('blocked');
