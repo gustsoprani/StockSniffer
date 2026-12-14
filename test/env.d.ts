@@ -10,3 +10,9 @@ declare module '*.html?raw' {
 	const content: string;
 	export default content;
 }
+
+/** Fixtures JSON (Shopify) importadas como texto, para o parser receber o corpo como veio da loja. */
+declare module '*.json?raw' {
+	const content: string;
+	export default content;
+}

@@ -29,6 +29,9 @@ const NO_ADAPTER: StoreAdapter = {
  * módulo é escolhido pela própria página (`detect`).
  */
 export async function previewPage(url: string, adapter: StoreAdapter | undefined, fetcher: PageFetcher): Promise<Preview> {
+	// Loja conhecida com endereço de dados: uma busca só, como na checagem.
+	if (adapter?.dataUrl) return readData(url, adapter, fetcher, null);
+
 	const result = await fetchResult(fetcher, url);
 	const html = 'page' in result ? result.page.html : '';
 	const chosen = adapter ?? detectAdapter(html);
@@ -37,7 +40,17 @@ export async function previewPage(url: string, adapter: StoreAdapter | undefined
 		// Página que abriu sem marcadores de nenhuma plataforma conhecida (com ou sem redirecionamento).
 		return failure.outcome === 'unknown_page' || failure.outcome === 'store_closed' ? { outcome: 'unsupported' } : failure;
 	}
+	const siteName = metaContent(html, 'og:site_name');
+	// Plataforma reconhecida pela página, mas os dados vêm de outro endereço: segunda busca.
+	if (chosen.dataUrl) return readData(url, chosen, fetcher, siteName);
 	const classified = classify(result, url, chosen);
 	if (classified.outcome !== 'ok') return classified;
-	return { outcome: 'ok', adapterId: chosen.id, snapshot: classified.snapshot, siteName: metaContent(html, 'og:site_name') };
+	return { outcome: 'ok', adapterId: chosen.id, snapshot: classified.snapshot, siteName };
+}
+
+async function readData(url: string, adapter: StoreAdapter, fetcher: PageFetcher, siteName: string | null): Promise<Preview> {
+	const target = adapter.dataUrl!(url);
+	const classified = classify(await fetchResult(fetcher, target), target, adapter);
+	if (classified.outcome !== 'ok') return classified;
+	return { outcome: 'ok', adapterId: adapter.id, snapshot: classified.snapshot, siteName };
 }

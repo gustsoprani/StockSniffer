@@ -6,7 +6,7 @@ import outraLoja from '../fixtures/uoou-produto-outra-loja.html?raw';
 describe('registro de módulos', () => {
 	it('acha o módulo pelo id', () => {
 		expect(getAdapter('uoou')?.id).toBe('uoou');
-		expect(getAdapter('shopify')).toBeUndefined();
+		expect(getAdapter('vtex')).toBeUndefined();
 	});
 
 	it.each([
