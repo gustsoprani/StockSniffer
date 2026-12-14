@@ -12,6 +12,10 @@
  * - nome de cada opção: `<label for="variation_N">`, com N = índice + 1;
  * - título: `og:title`; foto: `og:image`.
  *
+ * Alguns temas mostram vitrines de outros produtos, cada uma com o seu
+ * `data-variants` e os seus rótulos, antes do produto da página. Por isso as
+ * variantes e os rótulos são lidos só no bloco do produto (`js-product-detail`).
+ *
  * Algumas lojas cobram diferente por tamanho. Nesse caso cada tamanho leva os
  * próprios preços, e os do produto ficam com o mais barato.
  *
@@ -69,6 +73,18 @@ function toVariant(raw: unknown, i: number): Variant {
 		if (pix > 0 && pix < priceCents) variant.pixPriceCents = pix;
 	}
 	return variant;
+}
+
+/**
+ * Trecho do HTML com o produto da página: do bloco `js-product-detail` até o
+ * próximo `js-product-container` (a primeira vitrine depois dele). Sem esse
+ * bloco, a página inteira.
+ */
+function productScope(html: string): string {
+	const detail = /class="[^"]*\bjs-product-detail\b[^"]*"/.exec(html);
+	if (!detail) return html;
+	const next = html.indexOf('js-product-container', detail.index + detail[0].length);
+	return html.slice(detail.index, next < 0 ? html.length : next);
 }
 
 function readVariants(html: string): Variant[] {
@@ -135,8 +151,9 @@ function buildSizes(variants: Variant[], optionNames: string[]): SizeState[] {
 export function parseNuvemshop(html: string): ProductSnapshot {
 	const title = metaContent(html, 'og:title');
 	if (!title) throw new ParseError('título', 'og:title não encontrado');
-	const variants = readVariants(html);
-	const sizes = buildSizes(variants, readOptionNames(html));
+	const product = productScope(html);
+	const variants = readVariants(product);
+	const sizes = buildSizes(variants, readOptionNames(product));
 
 	// Preços do produto: os da variante mais barata, entre as que dá para comprar quando houver.
 	const pool = variants.some((v) => v.available) ? variants.filter((v) => v.available) : variants;

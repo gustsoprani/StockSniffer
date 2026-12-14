@@ -49,7 +49,7 @@ The Worker is thin. It answers `/health`, receives the Telegram webhook (checked
 | Module      | Reads                                                                   | Notes                                             |
 | ----------- | ----------------------------------------------------------------------- | ------------------------------------------------- |
 | `uoou`      | the product page HTML                                                   | exact stock per size                              |
-| `nuvemshop` | the `data-variants` attribute in the HTML                               | prices can differ per size                        |
+| `nuvemshop` | the `data-variants` attribute of the product block in the HTML          | prices can differ per size                        |
 | `shopify`   | the public `/products/<handle>.js` JSON, through the optional `dataUrl` | no stock count; detects password-protected stores |
 
 A store that is not in any module's domain list is recognized from its page (`detect`) during `/add` and saved with the module it matched.

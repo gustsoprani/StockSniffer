@@ -4,7 +4,7 @@
 //
 // Monta uma página nova só com o que o parser lê: as metas og:type, og:title,
 // og:image e og:image:secure_url, os rótulos `variation_N` e o atributo `data-variants` como veio da
-// loja. Todo o resto (avaliações com nomes de clientes, outros produtos, scripts)
+// loja (do produto e, se houver, da primeira vitrine antes dele). Todo o resto (avaliações com nomes de clientes, outros produtos, scripts)
 // fica de fora. A peça e a loja saem anônimas: título, fotos e SKU viram valores
 // de teste, e a estrutura (opções, preços, estoque) fica como veio. O HTML completo fica em test/fixtures/raw/, que o Git ignora.
 
@@ -25,20 +25,46 @@ function meta(property, content) {
 	return `<meta property="${property}" content="${content}" />`;
 }
 
-const encoded = html.match(/data-variants="([^"]*)"/);
-if (!encoded) throw new Error('data-variants não encontrado');
-const variantList = JSON.parse(encoded[1].replaceAll('&quot;', '"').replaceAll('&amp;', '&')).map((v) => ({
-	...v,
-	product_id: 1,
-	sku: null,
-	image: 1,
-	image_url: `//${IMAGE}-1024-1024.webp`,
-}));
-const variants = [`data-variants="${JSON.stringify(variantList).replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`];
+// O produto da página fica no bloco `js-product-detail` (sem ele, a página inteira).
+// Se o tema mostra vitrines de outros produtos antes dele, a primeira vitrine vai
+// junto, anônima, para a fixture reproduzir essa ordem.
+const detail = /class="[^"]*\bjs-product-detail\b[^"]*"/.exec(html);
+const productStart = detail ? detail.index : 0;
+const productEnd = detail ? html.indexOf('js-product-container', detail.index + detail[0].length) : -1;
+const product = html.slice(productStart, productEnd < 0 ? html.length : productEnd);
 
-const labels = [...html.matchAll(/<label\b[^>]*\bfor="variation_(\d+)"[^>]*>[^<]*<\/label>/g)];
-const seen = new Set();
-const uniqueLabels = labels.filter((m) => !seen.has(m[1]) && seen.add(m[1])).map((m) => m[0].replace(/\s+/g, ' '));
+function variantsAttr(chunk, productId) {
+	const encoded = chunk.match(/data-variants="([^"]*)"/);
+	if (!encoded) throw new Error('data-variants não encontrado');
+	const list = JSON.parse(encoded[1].replaceAll('&quot;', '"').replaceAll('&amp;', '&')).map((v) => ({
+		...v,
+		product_id: productId,
+		sku: null,
+		image: productId,
+		image_url: `//${IMAGE}-${productId}-1024-1024.webp`,
+	}));
+	return `data-variants="${JSON.stringify(list).replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`;
+}
+
+function labelsOf(chunk) {
+	const seen = new Set();
+	return [...chunk.matchAll(/<label\b[^>]*\bfor="variation_(\d+)"[^>]*>[^<]*<\/label>/g)]
+		.filter((m) => !seen.has(m[1]) && seen.add(m[1]))
+		.map((m) => m[0].replace(/\s+/g, ' '))
+		.join('\n');
+}
+
+let showcase = '';
+const before = html.slice(0, productStart);
+const showcaseStart = before.indexOf('data-variants="');
+if (detail && showcaseStart >= 0) {
+	const showcaseEnd = before.indexOf('js-product-container', showcaseStart);
+	const chunk = before.slice(showcaseStart, showcaseEnd < 0 ? before.length : showcaseEnd);
+	showcase = `<div class="js-item-product"><div class="js-product-container js-quickshop-container" ${variantsAttr(chunk, 2)}>
+${labelsOf(chunk)}
+</div></div>
+`;
+}
 
 const reduced = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -50,9 +76,11 @@ ${meta('og:image', `http://${IMAGE}-640-0.webp`)}
 ${meta('og:image:secure_url', `https://${IMAGE}-640-0.webp`)}
 </head>
 <body>
-<form class="js-product-form" ${variants[0]}>
-${uniqueLabels.join('\n')}
+${showcase}<div class="js-product-detail js-product-container" ${variantsAttr(product, 1)}>
+<form class="js-product-form">
+${labelsOf(product)}
 </form>
+</div>
 </body>
 </html>
 `;

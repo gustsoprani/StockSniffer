@@ -49,7 +49,7 @@ O Worker faz pouco. Responde o `/health`, recebe o webhook do Telegram (conferin
 | Módulo      | Lê                                                              | Observações                                                 |
 | ----------- | --------------------------------------------------------------- | ----------------------------------------------------------- |
 | `uoou`      | o HTML da página do produto                                     | estoque exato por tamanho                                   |
-| `nuvemshop` | o atributo `data-variants` do HTML                              | o preço pode mudar por tamanho                              |
+| `nuvemshop` | o atributo `data-variants` do bloco do produto no HTML          | o preço pode mudar por tamanho                              |
 | `shopify`   | o JSON público `/products/<handle>.js`, pelo `dataUrl` opcional | sem quantidade em estoque; reconhece loja fechada com senha |
 
 Uma loja que não está na lista de domínios de nenhum módulo é reconhecida pela página (`detect`) durante o `/add` e fica gravada com o módulo que a reconheceu.
