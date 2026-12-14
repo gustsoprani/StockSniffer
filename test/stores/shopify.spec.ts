@@ -132,7 +132,8 @@ describe('shopify (módulo)', () => {
 		});
 	});
 
-	it('esgotado é checado a cada 30 min', () => {
-		expect(shopify.soldOutIntervalMs).toBe(30 * 60 * 1000);
+	it('disponível ou esgotado, é checado a cada 1 h', () => {
+		expect(shopify.checkIntervalMs).toBe(60 * 60 * 1000);
+		expect(shopify.soldOutIntervalMs).toBe(60 * 60 * 1000);
 	});
 });

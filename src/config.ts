@@ -58,8 +58,13 @@ export const UOOU_SOLD_OUT_INTERVAL_MS = 30 * MINUTE;
 /** Esgotado na Nuvemshop: o mesmo motivo da Uoou (o alvo nessas lojas é a reposição). */
 export const NUVEMSHOP_SOLD_OUT_INTERVAL_MS = 30 * MINUTE;
 
-/** Esgotado na Shopify: o mesmo motivo (decisão de 12/12). */
-export const SHOPIFY_SOLD_OUT_INTERVAL_MS = 30 * MINUTE;
+/**
+ * Shopify, com o meu tamanho disponível ou esgotado. Algumas lojas Shopify
+ * respondem 429 com página anti-robô quando a checagem é frequente, então
+ * elas ficam com 1 h nos dois casos (decisão de 14/12).
+ */
+export const SHOPIFY_CHECK_INTERVAL_MS = 60 * MINUTE;
+export const SHOPIFY_SOLD_OUT_INTERVAL_MS = 60 * MINUTE;
 
 /** Espera depois da primeira falha; dobra a cada falha seguida, até FAILURE_BACKOFF_MAX_MS. */
 export const FAILURE_BACKOFF_START_MS = 15 * MINUTE;
@@ -95,6 +100,13 @@ export const LOW_STOCK_ALERT_THRESHOLD = 2;
 
 /** Falhas seguidas na mesma fonte até o alerta de fonte com problema. */
 export const SOURCE_FAILING_ALERT_AT = 3;
+
+/**
+ * Falhas seguidas por bloqueio de robô antes do mesmo alerta. O bloqueio
+ * costuma ir e voltar ao longo do dia; com a espera crescente, 6 seguidas dão
+ * umas 14 h sem conseguir checar, e aí vale avisar.
+ */
+export const BLOCKED_FAILING_ALERT_AT = 6;
 
 /** Tempo máximo de um envio ao Telegram. */
 export const TELEGRAM_TIMEOUT_MS = 10_000;

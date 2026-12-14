@@ -11,8 +11,8 @@ Fiz para uso próprio, para algumas lojas online brasileiras. As mensagens do bo
 ## O que ele faz
 
 - `/add <link>` no Telegram mostra uma prévia do produto (foto, preços e tamanhos) e pergunta quais tamanhos monitorar. Um produto pode ser monitorado em várias lojas, e um link de loja pode monitorar vários tamanhos.
-- Cada link é checado mais ou menos a cada 30 minutos. Com estoque baixo, o intervalo cai para 10 minutos. Um tamanho esgotado é checado a cada 2 horas por padrão (a cada 30 minutos nos três módulos atuais), e as falhas vão espaçando as tentativas até 6 horas.
-- Alertas: preço-alvo atingido, queda de pelo menos 3% em relação à checagem anterior, preço promocional novo, tamanho de volta ao estoque, estoque baixo, loja mais barata para um produto, link falhando três vezes seguidas, e loja que fecha ou reabre.
+- Cada link é checado mais ou menos a cada 30 minutos. Com estoque baixo, o intervalo cai para 10 minutos. Um tamanho esgotado é checado a cada 2 horas por padrão (a cada 30 minutos na Uoou e na Nuvemshop). As lojas Shopify são checadas a cada hora, porque algumas respondem checagens frequentes com uma página anti-robô. As falhas vão espaçando as tentativas até 6 horas, e um 429 com `Retry-After` espera pelo menos o tempo que a loja pede.
+- Alertas: preço-alvo atingido, queda de pelo menos 3% em relação à checagem anterior, preço promocional novo, tamanho de volta ao estoque, estoque baixo, loja mais barata para um produto, link falhando três vezes seguidas (seis quando a loja está bloqueando o robô, porque esses bloqueios vão e voltam ao longo do dia), e loja que fecha ou reabre.
 - Outros comandos: `/lista`, `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
 
 ## Prints
@@ -42,7 +42,7 @@ O Worker faz pouco. Responde o `/health`, recebe o webhook do Telegram (conferin
 
 ## Decisões
 
-**As checagens rodam num Durable Object.** No plano grátis, cada chamada ao Worker tem 10 ms de CPU. A primeira checagem num isolate novo levou cerca de 6 ms no perfil, quase tudo para ler uma página de produto de 500 KB, o que deixa pouca folga. Uma chamada ao Durable Object tem 30 s. O Worker só repassa o cron e não lê página nenhuma (o P99 de CPU em produção fica perto de 1 ms).
+**As checagens rodam num Durable Object.** No plano grátis, cada chamada ao Worker tem 10 ms de CPU. A primeira checagem num isolate novo levou cerca de 6 ms no perfil, quase tudo para ler uma página de produto de 500 KB, o que deixa pouca folga. Uma chamada ao Durable Object tem 30 s. O Worker só repassa o cron e não lê página nenhuma (o P99 de CPU em produção fica perto de 1 ms). O objeto é criado com `locationHint: 'sam'`, então as páginas das lojas são buscadas da América do Sul, perto das lojas brasileiras.
 
 **Um módulo por plataforma de loja.** As lojas que eu acompanho usam plataformas prontas de e-commerce, então um módulo serve para todas as lojas da mesma plataforma. Hoje são três:
 
