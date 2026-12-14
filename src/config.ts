@@ -7,12 +7,13 @@ export const FETCH_TIMEOUT_MS = 15_000;
 export const MAX_REDIRECTS = 5;
 
 /**
- * User-Agent de um Chrome comum no Windows. O fetch do Worker não manda
- * User-Agent nenhum, e algumas lojas recusam requisição sem ele. Vale
- * atualizar a versão de vez em quando.
+ * O robô se identifica, com o link do repositório, em vez de fingir ser um
+ * navegador. O fetch do Worker não manda User-Agent nenhum, e algumas lojas
+ * recusam requisição sem ele. Decisão de 14/12/2026: num teste saindo da
+ * Cloudflare, as quatro plataformas aceitaram este User-Agent, e a Loja
+ * Integrada recusou (403) o de um Chrome comum, que o robô usava até então.
  */
-export const BROWSER_USER_AGENT =
-	'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';
+export const USER_AGENT = 'StockSniffer/1.0 (+https://github.com/gustsoprani/StockSniffer)';
 
 /** Sem nenhuma mudança, a fonte ganha um snapshot quando o último tem esta idade, para o histórico ter um ponto por dia. */
 export const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;

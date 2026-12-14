@@ -54,7 +54,7 @@ The Worker is thin. It answers `/health`, receives the Telegram webhook (checked
 
 A store that is not in any module's domain list is recognized from its page (`detect`) during `/add` and saved with the module it matched.
 
-**Parsing is a pure function.** Each module turns a page body into a snapshot. The tests feed it reduced copies of real pages (`test/fixtures/`), with product and store names replaced by test names. Every request to a store goes through `fetchPage` (`src/fetcher.ts`), which handles timeouts, redirects and the user agent.
+**Parsing is a pure function.** Each module turns a page body into a snapshot. The tests feed it reduced copies of real pages (`test/fixtures/`), with product and store names replaced by test names. Every request to a store goes through `fetchPage` (`src/fetcher.ts`), which handles timeouts, redirects and the user agent. The bot names itself in that user agent (`StockSniffer/1.0` plus a link to this repository) and doesn't pose as a browser. In a test run from Cloudflare, every platform accepted it, and one of them rejected a regular Chrome user agent with a 403.
 
 **No validation library.** Zod was in the first version. Profiling showed it cost about 1.7 ms of CPU per check, a large share of the 10 ms budget, so the parsers and the webhook now read only the fields they use, by hand. A missing or odd field throws a `ParseError` that names it.
 
