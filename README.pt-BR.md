@@ -54,7 +54,7 @@ O Worker faz pouco. Responde o `/health`, recebe o webhook do Telegram (conferin
 
 Uma loja que não está na lista de domínios de nenhum módulo é reconhecida pela página (`detect`) durante o `/add` e fica gravada com o módulo que a reconheceu.
 
-**O parse é uma função pura.** Cada módulo transforma o corpo da página num snapshot. Os testes usam cópias reduzidas de páginas reais (`test/fixtures/`), com os nomes de produtos e lojas trocados por nomes de teste. Toda requisição às lojas passa pelo `fetchPage` (`src/fetcher.ts`), que cuida do tempo limite, dos redirecionamentos e do user agent.
+**O parse é uma função pura.** Cada módulo transforma o corpo da página num snapshot. Os testes usam cópias reduzidas de páginas reais (`test/fixtures/`), com os nomes de produtos e lojas trocados por nomes de teste. Toda requisição às lojas passa pelo `fetchPage` (`src/fetcher.ts`), que cuida do tempo limite, dos redirecionamentos e do user agent. Nesse user agent o robô se identifica (`StockSniffer/1.0` e o link deste repositório) e não se passa por navegador. Num teste saindo da Cloudflare, todas as plataformas aceitaram, e uma delas recusou com 403 o user agent de um Chrome comum.
 
 **Sem biblioteca de validação.** O Zod estava na primeira versão. O perfil mostrou que ele custava cerca de 1,7 ms de CPU por checagem, uma fatia grande dos 10 ms, então os parsers e o webhook passaram a ler à mão só os campos que usam. Um campo ausente ou estranho lança um `ParseError` com o nome dele.
 
