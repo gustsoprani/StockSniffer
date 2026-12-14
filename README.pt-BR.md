@@ -15,6 +15,16 @@ Fiz para uso próprio, para algumas lojas online brasileiras. As mensagens do bo
 - Alertas: preço-alvo atingido, queda de pelo menos 3% em relação à checagem anterior, preço promocional novo, tamanho de volta ao estoque, estoque baixo, loja mais barata para um produto, link falhando três vezes seguidas, e loja que fecha ou reabre.
 - Outros comandos: `/lista`, `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
 
+## Prints
+
+Alertas como chegam no Telegram, enviados com dados de exemplo pela rota de teste `POST /dev/telegram`:
+
+<p>
+  <img src="docs/images/alert-price.png" alt="Alerta de queda de preço, preço-alvo e promoção" width="36%">
+  <img src="docs/images/alert-restock.png" alt="Alerta de volta ao estoque" width="24%">
+  <img src="docs/images/alert-store.png" alt="Alertas de link com problema, loja fechada e loja reaberta" width="36%">
+</p>
+
 ## Arquitetura
 
 ```mermaid
