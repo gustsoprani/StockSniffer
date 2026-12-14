@@ -36,12 +36,12 @@ describe('fetchPage', () => {
 		expect(page.headers.get('content-type')).toBe('text/html');
 	});
 
-	it('se apresenta como navegador e não deixa o fetch seguir redirecionamentos sozinho', async () => {
+	it('se identifica como o StockSniffer e não deixa o fetch seguir redirecionamentos sozinho', async () => {
 		const spy = mockFetch(() => new Response('ok'));
 		await fetchPage(URL_PRODUTO);
 		const init = spy.mock.calls[0][1] ?? {};
 		const headers = new Headers(init.headers);
-		expect(headers.get('User-Agent')).toMatch(/^Mozilla\/5\.0 .*Chrome\//);
+		expect(headers.get('User-Agent')).toBe('StockSniffer/1.0 (+https://github.com/gustsoprani/StockSniffer)');
 		expect(headers.get('Accept-Language')).toMatch(/^pt-BR/);
 		expect(init.redirect).toBe('manual');
 	});

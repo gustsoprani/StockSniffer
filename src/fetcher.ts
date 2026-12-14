@@ -3,7 +3,7 @@
  * Cloudflare, basta trocar esta função por uma que peça o HTML a um
  * servidor com IP residencial.
  */
-import { BROWSER_USER_AGENT, FETCH_TIMEOUT_MS, MAX_REDIRECTS } from './config';
+import { FETCH_TIMEOUT_MS, MAX_REDIRECTS, USER_AGENT } from './config';
 import type { FetchedPage } from './stores/types';
 
 export type FetchErrorKind = 'timeout' | 'network' | 'redirect';
@@ -23,7 +23,7 @@ export class FetchError extends Error {
 export type PageFetcher = (url: string) => Promise<FetchedPage>;
 
 const REQUEST_HEADERS: Record<string, string> = {
-	'User-Agent': BROWSER_USER_AGENT,
+	'User-Agent': USER_AGENT,
 	Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
 	'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
 };
@@ -31,7 +31,7 @@ const REQUEST_HEADERS: Record<string, string> = {
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 /**
- * Busca uma página como um navegador anônimo, sem cookies.
+ * Busca uma página como um visitante anônimo, sem cookies, identificado pelo USER_AGENT.
  *
  * Os redirecionamentos são seguidos aqui, e não pelo fetch, para guardar a URL
  * final e limitar os saltos. Lança FetchError em timeout, falha de conexão,
