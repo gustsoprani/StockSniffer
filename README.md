@@ -44,13 +44,14 @@ The Worker is thin. It answers `/health`, receives the Telegram webhook (checked
 
 **Checks run in a Durable Object.** A free Worker invocation gets 10 ms of CPU. The first check in a fresh isolate took about 6 ms in profiling, most of it parsing a 500 KB product page, which leaves little room. A Durable Object call gets 30 s. The Worker passes the cron tick along and does no parsing itself (P99 CPU in production is about 1 ms). The object is created with `locationHint: 'sam'`, so the store pages are fetched from South America, close to the Brazilian stores.
 
-**One module per store platform.** The shops I follow run on hosted e-commerce platforms, so one module covers every store on the same platform. There are three today:
+**One module per store platform.** The shops I follow run on hosted e-commerce platforms, so one module covers every store on the same platform. There are four today:
 
-| Module      | Reads                                                                   | Notes                                             |
-| ----------- | ----------------------------------------------------------------------- | ------------------------------------------------- |
-| `uoou`      | the product page HTML                                                   | exact stock per size                              |
-| `nuvemshop` | the `data-variants` attribute of the product block in the HTML          | prices can differ per size                        |
-| `shopify`   | the public `/products/<handle>.js` JSON, through the optional `dataUrl` | no stock count; detects password-protected stores |
+| Module          | Reads                                                                   | Notes                                             |
+| --------------- | ----------------------------------------------------------------------- | ------------------------------------------------- |
+| `uoou`          | the product page HTML                                                   | exact stock per size                              |
+| `nuvemshop`     | the `data-variants` attribute of the product block in the HTML          | prices can differ per size                        |
+| `shopify`       | the public `/products/<handle>.js` JSON, through the optional `dataUrl` | no stock count; detects password-protected stores |
+| `lojaintegrada` | one `acoes-produto` block per size in the HTML                          | no stock count; one size grid per product         |
 
 A store that is not in any module's domain list is recognized from its page (`detect`) during `/add` and saved with the module it matched.
 
