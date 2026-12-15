@@ -8,7 +8,7 @@ import { FAILURE_BACKOFF_MAX_MS } from '../config';
 import { nextCheckAt, nextStoreCheckAt, retryAfterMs } from '../scheduler/next-check';
 import { getAdapter } from '../stores/registry';
 import { classify } from './classify';
-import { type CheckDeps, fetchResult, resolveDeps } from './deps';
+import { type CheckDeps, fetchResult, loggedHeaders, resolveDeps } from './deps';
 import { availableSizeLabels, shouldRecordSnapshot, toSourceState } from './source-state';
 
 export type { CheckDeps };
@@ -27,6 +27,8 @@ export interface CheckReport {
 	storeClosed?: boolean;
 	/** Alertas mandados, ou que tentaram sair, nesta checagem. */
 	alerts?: AlertReport;
+	/** Headers de cache e de CDN da resposta da loja (`LOGGED_HEADERS`), para o log. */
+	headers?: Record<string, string>;
 }
 
 /**
@@ -36,7 +38,20 @@ export interface CheckReport {
  * confirmação pela home. Com `deps.notify`, manda os alertas da seção 7.2.
  */
 export async function checkSource(db: D1Database, sourceId: number, now: number, deps: Partial<CheckDeps> = {}): Promise<CheckReport> {
-	const { fetcher, random, notify } = resolveDeps(deps);
+	const resolved = resolveDeps(deps);
+	// Guarda os headers da resposta da loja no caminho, para o log, sem mexer no resto da checagem.
+	let headers: Record<string, string> | undefined;
+	const fetcher: CheckDeps['fetcher'] = async (url) => {
+		const page = await resolved.fetcher(url);
+		headers = loggedHeaders(page.headers);
+		return page;
+	};
+	const report = await runCheck(db, sourceId, now, { ...resolved, fetcher });
+	return headers ? { ...report, headers } : report;
+}
+
+async function runCheck(db: D1Database, sourceId: number, now: number, deps: CheckDeps): Promise<CheckReport> {
+	const { fetcher, random, notify } = deps;
 	const source = await getSource(db, sourceId);
 	if (!source) throw new Error(`fonte ${sourceId} não existe`);
 	const store = await getStore(db, source.storeId);
@@ -70,7 +85,7 @@ export async function checkSource(db: D1Database, sourceId: number, now: number,
 	const failCount = storeClosed ? source.failCount : source.failCount + 1;
 	// Se a loja disse quanto esperar, espera pelo menos isso (sem passar do teto da espera crescente).
 	const askedWait = retryAfterMs(result.retryAfter, now);
-	const backoffAt = nextCheckAt({ outcome: result.outcome, failCount }, now, random);
+	const backoffAt = nextCheckAt({ outcome: result.outcome, failCount }, now, random, adapter.soldOutIntervalMs, adapter.checkIntervalMs);
 	const next = askedWait === null ? backoffAt : Math.max(backoffAt, now + Math.min(askedWait, FAILURE_BACKOFF_MAX_MS));
 	await saveCheckFailure(db, sourceId, { outcome: result.outcome, error: result.error, failCount, nextCheckAt: next }, now);
 	const report: CheckReport = { sourceId, outcome: result.outcome, error: result.error, snapshotRecorded: false, nextCheckAt: next };

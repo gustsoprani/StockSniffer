@@ -61,7 +61,7 @@ export function text(plain: string): TelegramMessage {
 export function helpMessage(): TelegramMessage {
 	const html = [
 		'<b>Comandos</b>',
-		'/add: cadastra uma peça pelo link da loja',
+		'/add: cadastra uma peça pelo link da loja (ou só cole o link)',
 		'/lista: produtos monitorados',
 		'/status: detalhes de um produto, com foto',
 		'/historico: últimos registros de preço e estoque',

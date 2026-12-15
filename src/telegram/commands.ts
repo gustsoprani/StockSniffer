@@ -193,9 +193,14 @@ async function applyTarget(db: D1Database, product: Product, value: string): Pro
  * Texto sem comando: é a resposta à pergunta que o bot fez, se houver uma
  * ainda válida. Resposta inválida mantém a pergunta, para tentar de novo.
  */
+/** Link com http(s) no texto: colado sozinho ou compartilhado pelo app da loja, no meio de uma frase. */
+const PASTED_LINK = /https?:\/\/\S+/i;
+
 async function handleText(message: string, ctx: BotContext): Promise<TelegramMessage[]> {
 	const { db, chatId, now } = ctx;
 	const pending = await getPendingAction(db, chatId, now);
+	// Link fora de um /add vira um /add com ele. Encerra a pergunta pendente, como qualquer comando.
+	if (PASTED_LINK.test(message) && pending?.kind !== 'add_url') return runCommand({ name: 'add', args: [message.trim()] }, ctx);
 	if (!pending) return [text('Não entendi. O /ajuda mostra os comandos.')];
 	if (pending.kind !== 'target_price') return toList(await handleAddText(message, pending, ctx));
 	const product = await getProduct(db, pending.productId);

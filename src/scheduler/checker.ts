@@ -83,9 +83,9 @@ function minutesUntil(at: number, now: number): number {
 
 /** O Observability indexa os campos do objeto: dá para filtrar e agrupar por `outcome`, por exemplo. */
 function checkLog(check: CheckReport, now: number) {
-	const { sourceId, outcome, state, error, snapshotRecorded, nextCheckAt, storeClosed } = check;
+	const { sourceId, outcome, state, error, snapshotRecorded, nextCheckAt, storeClosed, headers } = check;
 	const nextCheckInMin = minutesUntil(nextCheckAt, now);
-	return { message: 'checagem', sourceId, outcome, state, error, snapshotRecorded, nextCheckInMin, storeClosed };
+	return { message: 'checagem', sourceId, outcome, state, error, snapshotRecorded, nextCheckInMin, storeClosed, headers };
 }
 
 function storeLog(check: StoreCheckReport, now: number) {

@@ -10,8 +10,8 @@ I built it for my own use, for a few Brazilian online shops. The bot messages an
 
 ## What it does
 
-- `/add <link>` in Telegram shows a preview of the product (photo, prices, sizes) and asks which sizes to watch. One store link can watch several sizes.
-- Each store link is checked about every 30 minutes. Low stock shortens the interval to 10 minutes. A sold-out size is checked every 2 hours by default (every 30 minutes on Uoou and Nuvemshop). Shopify stores are checked every hour, because some of them answer frequent checks with an anti-bot page. Failures back off up to 6 hours, and a 429 with `Retry-After` waits at least as long as the store asks.
+- `/add <link>` in Telegram, or just pasting the link, shows a preview of the product (photo, prices, sizes) and asks which sizes to watch. One store link can watch several sizes.
+- Each store link is checked about every 30 minutes. Low stock shortens the interval to 10 minutes. A sold-out size is checked every 2 hours by default (every 30 minutes on Uoou and Nuvemshop). Shopify stores are checked every hour, because some of them answer frequent checks with an anti-bot page. Failures back off up to 6 hours. After a block, the next try never comes sooner than the store's normal interval, and a 429 with `Retry-After` waits at least as long as the store asks.
 - Alerts: target price reached, price drop of at least 3% since the last check, a new sale price, size back in stock, low stock, a store link failing three times in a row (six when the store is blocking the bot, since those blocks come and go during the day), and a store closing or reopening.
 - A daily self-check at 9:00 (Brasília time) only sends a message when something is wrong: a store link the scheduler stopped checking, or Telegram failing to deliver to the webhook. On Mondays it sends a silent weekly summary instead, with the week's price and stock changes, each store's last check and any problems. If the summary doesn't arrive, the bot has stopped.
 - Other commands: `/lista`, `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.

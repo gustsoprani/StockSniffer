@@ -7,29 +7,12 @@
  * No GitHub Actions, grava `pending=true|false` em $GITHUB_OUTPUT.
  */
 import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
+import { appliedNames, destructiveCommands, pendingMigrations } from './migration-rules.mjs';
 
 const MIGRATIONS_DIR = 'migrations';
 
-/** Comandos que apagam ou reescrevem dados. `INSERT OR REPLACE` apaga a linha antiga antes de inserir. */
-const DESTRUCTIVE = /\b(DROP|DELETE|TRUNCATE|RENAME|UPDATE|REPLACE)\b/gi;
-
-/** Tira comentários e textos entre aspas, para um "delete" num comentário ou num valor padrão não contar. */
-function stripCommentsAndStrings(sql) {
-	return sql
-		.replace(/--[^\n]*/g, ' ')
-		.replace(/\/\*[\s\S]*?\*\//g, ' ')
-		.replace(/'(?:[^']|'')*'/g, "''");
-}
-
-function appliedNames(path) {
-	const parsed = JSON.parse(readFileSync(path, 'utf8'));
-	return new Set(parsed.flatMap((result) => result.results.map((row) => row.name)));
-}
-
-const applied = appliedNames(process.argv[2]);
-const pending = readdirSync(MIGRATIONS_DIR)
-	.filter((name) => name.endsWith('.sql') && !applied.has(name))
-	.sort();
+const applied = appliedNames(readFileSync(process.argv[2], 'utf8'));
+const pending = pendingMigrations(readdirSync(MIGRATIONS_DIR), applied);
 
 if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `pending=${pending.length > 0}\n`);
 if (pending.length === 0) {
@@ -39,10 +22,8 @@ if (pending.length === 0) {
 
 console.log(`Migrações pendentes: ${pending.join(', ')}`);
 const blocked = pending.flatMap((name) => {
-	const found = new Set(
-		[...stripCommentsAndStrings(readFileSync(`${MIGRATIONS_DIR}/${name}`, 'utf8')).matchAll(DESTRUCTIVE)].map((m) => m[1].toUpperCase()),
-	);
-	return found.size > 0 ? [`${name} (${[...found].join(', ')})`] : [];
+	const found = destructiveCommands(readFileSync(`${MIGRATIONS_DIR}/${name}`, 'utf8'));
+	return found.length > 0 ? [`${name} (${found.join(', ')})`] : [];
 });
 if (blocked.length > 0) {
 	console.error(`Migração que apaga ou reescreve dados: ${blocked.join('; ')}.`);

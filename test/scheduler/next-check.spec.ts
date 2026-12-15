@@ -35,7 +35,7 @@ describe('baseInterval: checagem ok', () => {
 		expect(baseInterval(ok({ stock: null }), undefined, HOUR)).toBe(HOUR);
 		expect(baseInterval(ok({ available: false, stock: 0 }), undefined, HOUR)).toBe(120 * MINUTE);
 		expect(baseInterval(ok({ stock: 1 }), undefined, HOUR)).toBe(10 * MINUTE);
-		expect(baseInterval({ outcome: 'blocked', failCount: 1 }, undefined, HOUR)).toBe(15 * MINUTE);
+		expect(baseInterval({ outcome: 'blocked', failCount: 1 }, undefined, HOUR)).toBe(HOUR);
 	});
 });
 
@@ -62,8 +62,22 @@ describe('baseInterval: falhas', () => {
 		expect(waits).toEqual([15 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR, 6 * HOUR, 6 * HOUR]);
 	});
 
-	it.each([['blocked'], ['module_broken'], ['unknown_page']] as const)('%s segue a mesma espera', (outcome) => {
+	it.each([['module_broken'], ['unknown_page']] as const)('%s segue a mesma espera', (outcome) => {
 		expect(baseInterval({ outcome, failCount: 3 })).toBe(HOUR);
+	});
+
+	it('bloqueado começa no intervalo normal e dobra até 6 h', () => {
+		const waits = [1, 2, 3, 4, 5].map((failCount) => baseInterval({ outcome: 'blocked', failCount }));
+		expect(waits).toEqual([30 * MINUTE, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR]);
+	});
+
+	it('bloqueado no módulo de 1 h (Shopify) nunca volta antes de 1 h', () => {
+		const waits = [1, 2, 3, 4].map((failCount) => baseInterval({ outcome: 'blocked', failCount }, HOUR, HOUR));
+		expect(waits).toEqual([HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR]);
+	});
+
+	it('o intervalo do módulo não muda a espera das outras falhas', () => {
+		expect(baseInterval({ outcome: 'network_error', failCount: 1 }, HOUR, HOUR)).toBe(15 * MINUTE);
 	});
 
 	it('produto removido para de crescer em 2 h', () => {
@@ -88,6 +102,6 @@ describe('withJitter', () => {
 describe('nextCheckAt', () => {
 	it('soma o intervalo, com a variação, ao momento da checagem', () => {
 		expect(nextCheckAt(ok({ stock: 2 }), 1_000_000, () => 0.5)).toBe(1_000_000 + 10 * MINUTE);
-		expect(nextCheckAt({ outcome: 'blocked', failCount: 1 }, 1_000_000, () => 0)).toBe(1_000_000 + 12.75 * MINUTE);
+		expect(nextCheckAt({ outcome: 'network_error', failCount: 1 }, 1_000_000, () => 0)).toBe(1_000_000 + 12.75 * MINUTE);
 	});
 });
