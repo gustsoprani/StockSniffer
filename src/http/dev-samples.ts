@@ -3,6 +3,7 @@
  * com dados fictícios, montadas pelas mesmas funções dos alertas de verdade.
  */
 import { sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from '../alerts/messages';
+import { suspectReading } from '../check/reading-checks';
 import type { TelegramMessage } from '../telegram/client';
 
 const HOUR = 60 * 60 * 1000;
@@ -11,6 +12,12 @@ const HOUR = 60 * 60 * 1000;
 const SAMPLE_PHOTO = 'https://placehold.co/600x800.jpg';
 /** Página HTML no lugar da foto: o Telegram recusa, e a mensagem tem que chegar só com o texto. */
 const BROKEN_PHOTO = 'https://example.com/foto.jpg';
+
+/** O motivo que a checagem daria para a troca de grade, com o texto de verdade. */
+function gridChange(before: string[], after: string[]): string {
+	const sizes = (labels: string[]) => labels.map((label) => ({ label, available: true }));
+	return suspectReading(sizes(before), sizes(after)) ?? '';
+}
 
 export function sampleMessages(now: number): TelegramMessage[] {
 	const store = { name: 'Loja Exemplo', domain: 'example.com' };
@@ -46,6 +53,10 @@ export function sampleMessages(now: number): TelegramMessage[] {
 		),
 		sourceAlertMessage(ctx, { priceCents: 26242, pixPriceCents: 24930, listPriceCents: null, available: false, stock: null }, [
 			{ type: 'size_missing', labels: ['42'], since: now - 2 * 24 * HOUR, onPage: ['P', 'M', 'G', 'GG'] },
+		]),
+		sourceAlertMessage(ctx, { priceCents: 26242, pixPriceCents: 24930, listPriceCents: null, available: false, stock: null }, [
+			{ type: 'new_baseline', reason: gridChange(['40', '42', '44'], ['P', 'M', 'G']) },
+			{ type: 'size_missing', labels: ['42'], since: now, onPage: ['P', 'M', 'G'] },
 		]),
 		sourceFailingMessage(ctx, {
 			outcome: 'unknown_page',

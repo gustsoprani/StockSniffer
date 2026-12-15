@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SourceState } from '../../src/db/types';
-import { baseInterval, nextCheckAt, notifyRetryAt, retryAfterMs, withJitter } from '../../src/scheduler/next-check';
+import { baseInterval, jumpRecheckAt, nextCheckAt, notifyRetryAt, retryAfterMs, withJitter } from '../../src/scheduler/next-check';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -62,7 +62,7 @@ describe('baseInterval: falhas', () => {
 		expect(waits).toEqual([15 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR, 6 * HOUR, 6 * HOUR]);
 	});
 
-	it.each([['module_broken'], ['unknown_page']] as const)('%s segue a mesma espera', (outcome) => {
+	it.each([['module_broken'], ['unknown_page'], ['suspect']] as const)('%s segue a mesma espera', (outcome) => {
 		expect(baseInterval({ outcome, failCount: 3 })).toBe(HOUR);
 	});
 
@@ -130,5 +130,14 @@ describe('notifyRetryAt', () => {
 		expect(notifyRetryAt(1, normal, now, noJitter, 30 * 1000)).toBe(now + 2 * MINUTE);
 		// Pedido maior que a checagem normal vence a checagem normal.
 		expect(notifyRetryAt(6, normal, now, noJitter, HOUR)).toBe(now + HOUR);
+	});
+});
+
+describe('jumpRecheckAt', () => {
+	it('a segunda leitura de um salto vem entre 2 e 3 min depois', () => {
+		const now = 1_800_000_000_000;
+		expect(jumpRecheckAt(now, () => 0.5)).toBe(now + 2.5 * MINUTE);
+		expect(jumpRecheckAt(now, () => 0) - now).toBeGreaterThanOrEqual(2 * MINUTE);
+		expect(jumpRecheckAt(now, () => 0.999999) - now).toBeLessThanOrEqual(3 * MINUTE);
 	});
 });

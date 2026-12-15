@@ -1,15 +1,17 @@
-import { type AlertReport, sendSourceAlerts, sendSourceFailingAlert, sendStoreClosedAlert } from '../alerts/send';
+import { type AlertReport, previousState, sendSourceAlerts, sendSourceFailingAlert, sendStoreClosedAlert } from '../alerts/send';
 import { applyAlertChanges } from '../db/alerts';
 import { insertSnapshot, getLatestSnapshot } from '../db/snapshots';
 import { getSource, saveCheckFailure, saveCheckOkKeepingState, saveCheckSuccess } from '../db/sources';
 import { closeStore, getStore, requestClosureCheck } from '../db/stores';
-import type { LastError, Outcome, SourceState } from '../db/types';
-import { FAILURE_BACKOFF_MAX_MS } from '../config';
+import type { LastError, Outcome, Snapshot, Source, SourceState, Store } from '../db/types';
+import { FAILURE_BACKOFF_MAX_MS, SUSPECT_ACCEPT_AT } from '../config';
 import { sameSizeLabel, splitSizeLabel } from '../lib/size-label';
-import { nextCheckAt, nextStoreCheckAt, notifyRetryAt, retryAfterMs } from '../scheduler/next-check';
+import { jumpRecheckAt, nextCheckAt, nextStoreCheckAt, notifyRetryAt, retryAfterMs } from '../scheduler/next-check';
 import { getAdapter } from '../stores/registry';
-import { classify } from './classify';
+import type { ProductSnapshot, StoreAdapter } from '../stores/types';
+import { type ClassifiedFailure, classify } from './classify';
 import { type CheckDeps, fetchResult, loggedHeaders, resolveDeps } from './deps';
+import { type ValueJump, suspectReading, valueJump } from './reading-checks';
 import { availableSizeLabels, missingSizeLabels, shouldRecordSnapshot, toSourceState } from './source-state';
 
 export type { CheckDeps };
@@ -34,6 +36,10 @@ export interface CheckReport {
 	missingSizes?: string[];
 	/** Headers de cache e de CDN da resposta da loja (`LOGGED_HEADERS`), para o log. */
 	headers?: Record<string, string>;
+	/** Salto de valor na leitura. Sem confirmação, ela não valeu e a segunda vem em 2 a 3 min. */
+	jump?: { type: ValueJump; confirmed: boolean };
+	/** A leitura virou a base depois de SUSPECT_ACCEPT_AT leituras seguidas que não batiam com a anterior. */
+	newBaseline?: boolean;
 }
 
 /**
@@ -41,6 +47,7 @@ export interface CheckReport {
  * checagem na fonte e no histórico. Com `store_closed`, mexe também na loja:
  * fecha direto quando o módulo reconheceu a página de bloqueio; senão, marca a
  * confirmação pela home. Com `deps.notify`, manda os alertas da seção 7.2.
+ * Uma leitura ok ainda passa pelas conferências da v2.6 (`reading-checks.ts`).
  */
 export async function checkSource(db: D1Database, sourceId: number, now: number, deps: Partial<CheckDeps> = {}): Promise<CheckReport> {
 	const resolved = resolveDeps(deps);
@@ -55,70 +62,153 @@ export async function checkSource(db: D1Database, sourceId: number, now: number,
 	return headers ? { ...report, headers } : report;
 }
 
+interface CheckContext {
+	source: Source;
+	store: Store;
+	adapter: StoreAdapter;
+	deps: CheckDeps;
+	now: number;
+}
+
 async function runCheck(db: D1Database, sourceId: number, now: number, deps: CheckDeps): Promise<CheckReport> {
-	const { fetcher, random, notify } = deps;
 	const source = await getSource(db, sourceId);
 	if (!source) throw new Error(`fonte ${sourceId} não existe`);
 	const store = await getStore(db, source.storeId);
 	if (!store) throw new Error(`loja ${source.storeId} da fonte ${sourceId} não existe`);
 	const adapter = getAdapter(store.adapterId);
 	if (!adapter) throw new Error(`módulo de loja "${store.adapterId}" não registrado`);
+	const ctx: CheckContext = { source, store, adapter, deps, now };
 
 	const target = adapter.dataUrl?.(source.url) ?? source.url;
-	const result = classify(await fetchResult(fetcher, target), target, adapter);
+	const result = classify(await fetchResult(deps.fetcher, target), target, adapter);
+	if (result.outcome !== 'ok') return saveFailure(db, ctx, result);
 
-	if (result.outcome === 'ok') {
-		const state = toSourceState(result.snapshot, source.sizeLabel);
-		const next = nextCheckAt({ outcome: 'ok', state }, now, random, adapter.soldOutIntervalMs, adapter.checkIntervalMs);
-		const report = { sourceId, outcome: 'ok', title: result.snapshot.title, state, nextCheckAt: next } as const;
-		const latest = await getLatestSnapshot(db, sourceId);
-		const previousAvailable = latest && state.availableSizes ? availableSizeLabels(latest.sizes, source.sizeLabel) : null;
-		const missing = missingSizeLabels(result.snapshot.sizes, source.sizeLabel);
-		const sizeMissingSince = missing.length > 0 ? (source.sizeMissingSince ?? now) : null;
-		const watched = splitSizeLabel(source.sizeLabel);
-		const sizes = {
-			missing,
-			since: sizeMissingSince ?? now,
-			// Os botões do aviso: os tamanhos da página que a fonte ainda não vigia.
-			onPage: result.snapshot.sizes.filter((s) => !watched.some((label) => sameSizeLabel(s.label, label))).map((s) => s.label),
-		};
-		const page = { imageUrl: result.snapshot.imageUrl, previousAvailableSizes: previousAvailable, sizes };
-		const alerts = notify && (await sendSourceAlerts(db, source, store, state, notify, page, now));
-		const missingReport = missing.length > 0 ? { missingSizes: missing } : {};
-		if (alerts && alerts.report?.error) {
-			// O alerta não saiu: sem snapshot e sem estado novo, a próxima checagem enxerga a mesma mudança e tenta de
-			// novo, e vem logo, para o aviso não chegar horas depois (ou nunca, se a peça esgotar de novo antes).
-			const notifyAttempts = source.notifyAttempts + 1;
-			const retryAt = notifyRetryAt(notifyAttempts, next, now, random, alerts.report.retryAfterMs);
-			await saveCheckOkKeepingState(db, sourceId, { nextCheckAt: retryAt, notifyAttempts, sizeMissingSince }, now);
-			return { ...report, ...missingReport, nextCheckAt: retryAt, snapshotRecorded: false, alerts: alerts.report, notifyAttempts };
-		}
-		const record = shouldRecordSnapshot(latest, state, now, previousAvailable);
-		if (record) await insertSnapshot(db, { sourceId, checkedAt: now, ...state, sizes: result.snapshot.sizes });
-		await saveCheckSuccess(db, sourceId, { state, nextCheckAt: next, imageUrl: result.snapshot.imageUrl, sizeMissingSince }, now);
-		if (alerts) await applyAlertChanges(db, { subjectType: 'source', subjectId: sourceId }, alerts.changes, now);
-		return { ...report, ...missingReport, snapshotRecorded: record, ...(alerts?.report && { alerts: alerts.report }) };
+	const latest = await getLatestSnapshot(db, sourceId);
+	const suspect = latest ? suspectReading(latest.sizes, result.snapshot.sizes) : null;
+	if (suspect === null) return saveReading(db, ctx, result.snapshot, latest);
+	// Leitura que não bate com a anterior: sem alerta e sem estado novo, até ela se repetir SUSPECT_ACCEPT_AT vezes.
+	const suspectCount = source.suspectCount + 1;
+	if (suspectCount < SUSPECT_ACCEPT_AT) {
+		const error = { message: suspect, title: result.snapshot.title };
+		return saveFailure(db, ctx, { outcome: 'suspect', error }, suspectCount);
 	}
+	return saveReading(db, ctx, result.snapshot, latest, { reason: suspect, suspectCount });
+}
 
-	const storeClosed = result.outcome === 'store_closed';
+/** A leitura que virou a base depois de leituras suspeitas seguidas: o motivo e quantas foram. */
+interface NewBaseline {
+	reason: string;
+	suspectCount: number;
+}
+
+async function saveReading(
+	db: D1Database,
+	{ source, store, adapter, deps, now }: CheckContext,
+	snapshot: ProductSnapshot,
+	latest: Snapshot | null,
+	baseline?: NewBaseline,
+): Promise<CheckReport> {
+	const { random, notify } = deps;
+	const sourceId = source.id;
+	const state = toSourceState(snapshot, source.sizeLabel);
+	const next = nextCheckAt({ outcome: 'ok', state }, now, random, adapter.soldOutIntervalMs, adapter.checkIntervalMs);
+	const missing = missingSizeLabels(snapshot.sizes, source.sizeLabel);
+	const report: Omit<CheckReport, 'snapshotRecorded'> = {
+		sourceId,
+		outcome: 'ok',
+		title: snapshot.title,
+		state,
+		nextCheckAt: next,
+		...(missing.length > 0 && { missingSizes: missing }),
+		...(baseline && { newBaseline: true }),
+	};
+
+	// A leitura que virou a base vale como a primeira checagem: não se compara com o estado anterior.
+	const jumpType = baseline ? null : valueJump(previousState(source), state, snapshot.sizes);
+	if (jumpType && source.jumpSeenAt === null) {
+		// Salto de valor: só vale se a segunda leitura, daqui a 2 ou 3 min, mostrar o mesmo.
+		const recheckAt = jumpRecheckAt(now, random);
+		const keep = { notifyAttempts: source.notifyAttempts, sizeMissingSince: source.sizeMissingSince, suspectCount: 0 };
+		await saveCheckOkKeepingState(db, sourceId, { ...keep, nextCheckAt: recheckAt, jumpSeenAt: now }, now);
+		return { ...report, nextCheckAt: recheckAt, snapshotRecorded: false, jump: { type: jumpType, confirmed: false } };
+	}
+	const jump = jumpType ? { jump: { type: jumpType, confirmed: true } } : {};
+
+	const previousAvailable = !baseline && latest && state.availableSizes ? availableSizeLabels(latest.sizes, source.sizeLabel) : null;
+	const sizeMissingSince = missing.length > 0 ? (source.sizeMissingSince ?? now) : null;
+	const watched = splitSizeLabel(source.sizeLabel);
+	const sizes = {
+		missing,
+		since: sizeMissingSince ?? now,
+		// Os botões do aviso: os tamanhos da página que a fonte ainda não vigia.
+		onPage: snapshot.sizes.filter((s) => !watched.some((label) => sameSizeLabel(s.label, label))).map((s) => s.label),
+	};
+	const page = {
+		imageUrl: snapshot.imageUrl,
+		previousAvailableSizes: previousAvailable,
+		sizes,
+		...(baseline && { newBaseline: baseline.reason }),
+	};
+	const alerts = notify && (await sendSourceAlerts(db, source, store, state, notify, page, now));
+	if (alerts && alerts.report?.error) {
+		// O alerta não saiu: sem snapshot e sem estado novo, a próxima checagem enxerga a mesma mudança e tenta de
+		// novo, e vem logo, para o aviso não chegar horas depois (ou nunca, se a peça esgotar de novo antes). A leitura
+		// nova e o salto já confirmados continuam valendo nela, sem esperar outra vez.
+		const notifyAttempts = source.notifyAttempts + 1;
+		const retryAt = notifyRetryAt(notifyAttempts, next, now, random, alerts.report.retryAfterMs);
+		await saveCheckOkKeepingState(
+			db,
+			sourceId,
+			{
+				nextCheckAt: retryAt,
+				notifyAttempts,
+				sizeMissingSince,
+				suspectCount: baseline?.suspectCount ?? 0,
+				jumpSeenAt: jumpType ? source.jumpSeenAt : null,
+			},
+			now,
+		);
+		return { ...report, ...jump, nextCheckAt: retryAt, snapshotRecorded: false, alerts: alerts.report, notifyAttempts };
+	}
+	// A leitura nova sempre vira snapshot: é com a grade dele que as próximas leituras se comparam.
+	const record = baseline !== undefined || shouldRecordSnapshot(latest, state, now, previousAvailable);
+	if (record) await insertSnapshot(db, { sourceId, checkedAt: now, ...state, sizes: snapshot.sizes });
+	await saveCheckSuccess(db, sourceId, { state, nextCheckAt: next, imageUrl: snapshot.imageUrl, sizeMissingSince }, now);
+	if (alerts) await applyAlertChanges(db, { subjectType: 'source', subjectId: sourceId }, alerts.changes, now);
+	return { ...report, ...jump, snapshotRecorded: record, ...(alerts?.report && { alerts: alerts.report }) };
+}
+
+/** Uma falha da página, ou a leitura suspeita, que só se descobre depois do parse. */
+type Failure = Omit<ClassifiedFailure, 'outcome'> & { outcome: Exclude<Outcome, 'ok'> };
+
+async function saveFailure(
+	db: D1Database,
+	{ source, store, adapter, deps, now }: CheckContext,
+	failure: Failure,
+	suspectCount?: number,
+): Promise<CheckReport> {
+	const { random, notify } = deps;
+	const sourceId = source.id;
+	const storeClosed = failure.outcome === 'store_closed';
 	const failCount = storeClosed ? source.failCount : source.failCount + 1;
 	// Se a loja disse quanto esperar, espera pelo menos isso (sem passar do teto da espera crescente).
-	const askedWait = retryAfterMs(result.retryAfter, now);
-	const backoffAt = nextCheckAt({ outcome: result.outcome, failCount }, now, random, adapter.soldOutIntervalMs, adapter.checkIntervalMs);
+	const askedWait = retryAfterMs(failure.retryAfter, now);
+	const backoffAt = nextCheckAt({ outcome: failure.outcome, failCount }, now, random, adapter.soldOutIntervalMs, adapter.checkIntervalMs);
 	const next = askedWait === null ? backoffAt : Math.max(backoffAt, now + Math.min(askedWait, FAILURE_BACKOFF_MAX_MS));
-	await saveCheckFailure(db, sourceId, { outcome: result.outcome, error: result.error, failCount, nextCheckAt: next }, now);
-	const report: CheckReport = { sourceId, outcome: result.outcome, error: result.error, snapshotRecorded: false, nextCheckAt: next };
-	if (result.outcome !== 'store_closed') {
-		const failure = { outcome: result.outcome, error: result.error, failCount };
-		const alerts = notify && (await sendSourceFailingAlert(db, source, store, failure, notify, now));
+	const saved = { outcome: failure.outcome, error: failure.error, failCount, nextCheckAt: next };
+	await saveCheckFailure(db, sourceId, suspectCount === undefined ? saved : { ...saved, suspectCount }, now);
+	const report: CheckReport = { sourceId, outcome: failure.outcome, error: failure.error, snapshotRecorded: false, nextCheckAt: next };
+	if (failure.outcome !== 'store_closed') {
+		const failing = { outcome: failure.outcome, error: failure.error, failCount };
+		const alerts = notify && (await sendSourceFailingAlert(db, source, store, failing, notify, now));
 		return alerts ? { ...report, alerts } : report;
 	}
 
-	if (!result.storeClosedConfirmed) {
+	if (!failure.storeClosedConfirmed) {
 		await requestClosureCheck(db, store.id, now);
 		return report;
 	}
-	const closure = { closedUrl: result.error.finalUrl ?? source.url, nextCheckAt: nextStoreCheckAt(now, random) };
+	const closure = { closedUrl: failure.error.finalUrl ?? source.url, nextCheckAt: nextStoreCheckAt(now, random) };
 	const closed = await closeStore(db, store.id, closure, now);
 	const alerts =
 		closed && notify ? await sendStoreClosedAlert(db, store, { closedUrl: closure.closedUrl, since: now }, notify, now) : undefined;

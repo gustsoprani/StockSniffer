@@ -107,12 +107,17 @@ describe('sourceFailingMessage', () => {
 		['blocked', 'A loja bloqueou o robô (HTTP 403).'],
 		['product_removed', 'O produto saiu do ar (HTTP 404). A fonte continua sendo checada'],
 		['network_error', 'Erro de rede (sem resposta em 15000 ms).'],
+		[
+			'suspect',
+			'A leitura da página não bateu com a anterior: nenhum tamanho em comum (antes: 40; agora: P). Essas leituras não geram alerta de preço nem de estoque; na 3ª seguida, a leitura nova passa a valer como base.',
+		],
 	] as const)('%s', (outcome, text) => {
 		const messages = {
 			module_broken: 'preço: ausente',
 			blocked: 'HTTP 403',
 			product_removed: 'HTTP 404',
 			network_error: 'sem resposta em 15000 ms',
+			suspect: 'nenhum tamanho em comum (antes: 40; agora: P)',
 		};
 		const { html } = sourceFailingMessage(CTX, { outcome, error: { message: messages[outcome] }, failCount: 4 });
 		expect(html).toContain(`4 falhas seguidas. ${text}`);
@@ -185,5 +190,17 @@ describe('sourceAlertMessage: tamanho sumido', () => {
 		const long = 'TAMANHO ÚNICO COM UM NOME COMPRIDO DEMAIS PARA CABER NO BOTÃO';
 		const message = sourceAlertMessage(CTX, soldOut, [{ type: 'size_missing', labels: ['42'], since: NOW, onPage: ['P', long] }]);
 		expect(message.buttons?.slice(1)).toEqual([[{ text: 'P', callbackData: 'size:3:P' }], [{ text: 'Manter', callbackData: 'keep:3' }]]);
+	});
+});
+
+describe('sourceAlertMessage: leitura nova como base', () => {
+	it('explica a troca na primeira linha', () => {
+		const soldOut: SourceState = { priceCents: 26242, pixPriceCents: 24930, listPriceCents: null, available: false, stock: null };
+		const { html } = sourceAlertMessage(CTX, soldOut, [
+			{ type: 'new_baseline', reason: 'os mesmos tamanhos com outros ids na loja (P, M)' },
+		]);
+		expect(html.split('\n')[1]).toBe(
+			'Em 3 checagens seguidas, a leitura da página não bateu com a anterior: os mesmos tamanhos com outros ids na loja (P, M). A leitura nova passou a valer como base, sem aviso do que mudou nela. Se a loja não trocou a grade, o módulo pode estar lendo a página errado.',
+		);
 	});
 });

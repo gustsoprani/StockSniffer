@@ -7,8 +7,11 @@ import { type FetchedPage, ParseError, type ProductSnapshot, type StoreAdapter }
 /** O que a busca devolveu: a página, ou o erro que impediu de chegar nela. */
 export type FetchResult = { page: FetchedPage } | { error: FetchError };
 
+/** Os resultados que saem só da página. A leitura suspeita depende da anterior e é decidida depois, na checagem. */
+export type PageFailureOutcome = Exclude<Outcome, 'ok' | 'suspect'>;
+
 export interface ClassifiedFailure {
-	outcome: Exclude<Outcome, 'ok'>;
+	outcome: PageFailureOutcome;
 	error: LastError;
 	/** `store_closed` dado pelo `detectClosed` do módulo: dispensa a confirmação pela home. */
 	storeClosedConfirmed?: boolean;
@@ -29,7 +32,7 @@ export function classify(result: FetchResult, productUrl: string, adapter: Store
 	if ('error' in result) return { outcome: 'network_error', error: { message: result.error.message } };
 
 	const { page } = result;
-	const fail = (outcome: Exclude<Outcome, 'ok'>, message: string): ClassifiedFailure => ({
+	const fail = (outcome: PageFailureOutcome, message: string): ClassifiedFailure => ({
 		outcome,
 		error: { message, status: page.status, finalUrl: page.finalUrl, title: pageTitle(page.html) ?? undefined },
 	});
