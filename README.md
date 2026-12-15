@@ -105,9 +105,9 @@ A push to `main` also deploys, in the `production` environment, which holds the 
 
 ## Adding a store module
 
-1. Save a product page (or the store's product JSON) to `test/fixtures/raw/`, which Git ignores.
+1. Save the page of a product you don't track (or the store's product JSON) to `test/fixtures/raw/`, which Git ignores.
 2. Reduce it to a small fixture with only what the parser reads, and replace product and store names (see `scripts/reduce-*-fixture.mjs` and `scripts/anonymize-fixture.mjs`).
-3. Write `src/stores/<platform>.ts` implementing `StoreAdapter` from [`src/stores/types.ts`](src/stores/types.ts): `isProductPage`, `parse`, and optionally `detect`, `dataUrl`, `detectClosed` and `soldOutIntervalMs`.
+3. Write `src/stores/<platform>.ts` implementing `StoreAdapter` from [`src/stores/types.ts`](src/stores/types.ts): `isProductPage`, `parse`, and optionally `detect`, `dataUrl`, `detectClosed`, `soldOutIntervalMs` and `checkIntervalMs`.
 4. Add it to `ADAPTERS` in [`src/stores/registry.ts`](src/stores/registry.ts) and write the tests in `test/stores/`.
 
 The bot only sees what an anonymous visitor sees. Modules never use store accounts, tokens or invite links.

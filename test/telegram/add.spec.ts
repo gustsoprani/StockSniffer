@@ -249,13 +249,13 @@ describe('/add: prévia', () => {
 
 	it('peça já cadastrada, mesmo com parâmetros de rastreio no link', async () => {
 		const store = await seedUoouStore();
-		const product = await createProduct(env.DB, { name: 'Calça baggy', desiredSize: '52' }, NOW);
-		await createSource(env.DB, { productId: product.id, storeId: store.id, url: URL_PRODUTO, sizeLabel: '52' }, NOW);
+		const product = await createProduct(env.DB, { name: 'Calça de teste escura', desiredSize: '42' }, NOW);
+		await createSource(env.DB, { productId: product.id, storeId: store.id, url: URL_PRODUTO, sizeLabel: '42' }, NOW);
 
 		const s = setup();
 		await s.run(`/add ${URL_PRODUTO}?fbclid=abc`);
 		expect(s.sent.map((m) => m.html)).toEqual([
-			`Essa peça já está cadastrada: #${product.id} Calça baggy, tamanho 52. O /status ${product.id} mostra os detalhes.`,
+			`Essa peça já está cadastrada: #${product.id} Calça de teste escura, tamanho 42. O /status ${product.id} mostra os detalhes.`,
 		]);
 		expect(s.previewed).toEqual([]);
 	});
@@ -626,7 +626,7 @@ describe('productName', () => {
 	it.each([
 		['CALÇA DE TESTE ESCURA', 'Calça de teste escura'],
 		['  CAMISETA   OVERSIZED ', 'Camiseta oversized'],
-		['Calça Baggy Dark', 'Calça Baggy Dark'],
+		['Calça Teste Escura', 'Calça Teste Escura'],
 		['2025', '2025'],
 	])('%j vira %j', (title, name) => {
 		expect(productName(title)).toBe(name);
