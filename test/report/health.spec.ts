@@ -59,6 +59,26 @@ describe('assessHealth: fontes paradas', () => {
 	});
 });
 
+describe('assessHealth: alerta que não sai', () => {
+	it('alerta que falhou em 5 checagens seguidas ou mais', () => {
+		const stuck = source({ notifyAttempts: 5 });
+		expect(assessHealth({ products: [product()], sources: [stuck], webhook: WEBHOOK_OK }, NOW)).toEqual([
+			{ kind: 'undelivered', product: { id: 1, name: 'Calça' }, storeName: 'Loja A', attempts: 5 },
+		]);
+	});
+
+	it('menos de 5 falhas ainda está nas tentativas rápidas', () => {
+		const retrying = source({ notifyAttempts: 4 });
+		expect(assessHealth({ products: [product()], sources: [retrying], webhook: WEBHOOK_OK }, NOW)).toEqual([]);
+	});
+
+	it('ignora fonte pausada e produto pausado', () => {
+		const sources = [source({ id: 1, productId: 1, notifyAttempts: 9 }), source({ id: 2, productId: 2, active: false, notifyAttempts: 9 })];
+		const products = [product({ id: 1, active: false }), product({ id: 2 })];
+		expect(assessHealth({ products, sources, webhook: WEBHOOK_OK }, NOW)).toEqual([]);
+	});
+});
+
 describe('assessHealth: webhook', () => {
 	const healthy = { products: [product()], sources: [source()] };
 

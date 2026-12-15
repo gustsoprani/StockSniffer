@@ -4,9 +4,10 @@
  *
  * Não repete o que já tem alerta próprio: fonte falhando (na 3ª ou 6ª falha
  * seguida) e loja fechada. Pega o que hoje passaria em silêncio: fonte que o
- * agendador deixou de checar e webhook do Telegram com erro.
+ * agendador deixou de checar, alerta que o Telegram recusa toda vez e webhook do
+ * Telegram com erro.
  */
-import { HEALTH_OVERDUE_MS, HEALTH_STALE_MS, HEALTH_WEBHOOK_ERROR_WINDOW_MS } from '../config';
+import { HEALTH_OVERDUE_MS, HEALTH_STALE_MS, HEALTH_WEBHOOK_ERROR_WINDOW_MS, NOTIFY_RETRY_MAX } from '../config';
 import type { SourceWithStore } from '../db/sources';
 import type { Product } from '../db/types';
 import type { WebhookInfo } from '../telegram/client';
@@ -18,6 +19,13 @@ export type HealthProblem =
 			storeName: string;
 			/** Nulo se a fonte nunca foi checada. */
 			lastCheckedAt: number | null;
+	  }
+	| {
+			/** O alerta da fonte não saiu em `NOTIFY_RETRY_MAX` checagens seguidas ou mais. */
+			kind: 'undelivered';
+			product: Pick<Product, 'id' | 'name'>;
+			storeName: string;
+			attempts: number;
 	  }
 	| { kind: 'webhook_missing' }
 	| { kind: 'webhook_error'; message: string; at: number; pendingUpdateCount: number }
@@ -46,6 +54,14 @@ export function assessHealth({ products, sources, webhook }: HealthInput, now: n
 				product: { id: product.id, name: product.name },
 				storeName: s.store.name,
 				lastCheckedAt: s.lastCheckedAt,
+			});
+		}
+		if (s.notifyAttempts >= NOTIFY_RETRY_MAX) {
+			problems.push({
+				kind: 'undelivered',
+				product: { id: product.id, name: product.name },
+				storeName: s.store.name,
+				attempts: s.notifyAttempts,
 			});
 		}
 	}

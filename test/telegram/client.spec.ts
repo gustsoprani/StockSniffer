@@ -85,6 +85,16 @@ describe('telegramNotifier: texto', () => {
 		const error = await telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({ html: 'oi' }).catch((e: unknown) => e);
 		expect(error).toBeInstanceOf(TelegramError);
 		expect(error).toMatchObject({ message: 'o Telegram recusou a mensagem (HTTP 400): Bad Request: chat not found', status: 400 });
+		expect((error as TelegramError).retryAfterMs).toBeUndefined();
+	});
+
+	it('no limite de envio (429), guarda quanto o Telegram pediu para esperar', async () => {
+		const tooMany = () =>
+			Response.json({ ok: false, description: 'Too Many Requests: retry after 35', parameters: { retry_after: 35 } }, { status: 429 });
+		const { fetcher } = fakeFetch({ sendMessage: tooMany });
+		const error = await telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({ html: 'oi' }).catch((e: unknown) => e);
+		expect(error).toBeInstanceOf(TelegramError);
+		expect(error).toMatchObject({ status: 429, retryAfterMs: 35_000 });
 	});
 
 	it('resposta que não é JSON também é recusa', async () => {

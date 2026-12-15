@@ -51,8 +51,8 @@ function setup(envOverrides: Partial<RouterEnv> = {}) {
 	return { ...telegram, post };
 }
 
-function textUpdate(text: string, chatId: number | string = Number(CHAT_ID)) {
-	return { update_id: 1, message: { message_id: 9, date: 0, chat: { id: chatId, type: 'private' }, text } };
+function textUpdate(text: string, chatId: number | string = Number(CHAT_ID), updateId = 1) {
+	return { update_id: updateId, message: { message_id: 9, date: 0, chat: { id: chatId, type: 'private' }, text } };
 }
 
 afterEach(() => {
@@ -99,6 +99,19 @@ describe('POST /telegram/webhook', () => {
 		expect((await post('{quebrado')).status).toBe(200);
 		expect((await post({ update_id: 1, edited_message: { message_id: 1, chat: { id: 0 } } })).status).toBe(200);
 		expect(sent).toEqual([]);
+	});
+
+	it('o mesmo update chegando de novo roda uma vez só', async () => {
+		await seed(env.DB);
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		const { post, sent } = setup();
+		expect((await post(textUpdate('/lista', Number(CHAT_ID), 500))).status).toBe(200);
+		expect((await post(textUpdate('/lista', Number(CHAT_ID), 500))).status).toBe(200);
+		expect(sent).toHaveLength(1);
+		expect(log).toHaveBeenCalledWith({ message: 'update repetido ignorado', updateId: 500 });
+		// Outro update, com outro número, roda normalmente.
+		expect((await post(textUpdate('/lista', Number(CHAT_ID), 501))).status).toBe(200);
+		expect(sent).toHaveLength(2);
 	});
 
 	it('erro no comando vai para o log e para o chat, e a resposta continua 200', async () => {

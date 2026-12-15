@@ -29,6 +29,8 @@ export class TelegramError extends Error {
 		message: string,
 		/** Status HTTP, quando o Telegram respondeu. */
 		readonly status?: number,
+		/** Espera pedida pelo Telegram no limite de envio (429, `parameters.retry_after`), em ms. */
+		readonly retryAfterMs?: number,
 	) {
 		super(message);
 		this.name = 'TelegramError';
@@ -166,11 +168,15 @@ async function callApi<T = void>(
 				controller.signal.aborted ? `o Telegram não respondeu em ${timeoutMs} ms` : 'falha de rede ao falar com o Telegram',
 			);
 		}
-		const result = await response.json<{ ok?: boolean; description?: string; result?: T }>().catch(() => null);
+		const result = await response
+			.json<{ ok?: boolean; description?: string; result?: T; parameters?: { retry_after?: unknown } }>()
+			.catch(() => null);
 		if (!response.ok || result?.ok !== true) {
+			const retryAfter = result?.parameters?.retry_after;
 			throw new TelegramError(
 				`o Telegram recusou a mensagem (HTTP ${response.status}): ${result?.description ?? 'sem descrição'}`,
 				response.status,
+				typeof retryAfter === 'number' && retryAfter > 0 ? retryAfter * 1000 : undefined,
 			);
 		}
 		return result.result as T;

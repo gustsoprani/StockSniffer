@@ -18,6 +18,7 @@ interface SourceRow {
 	available: number | null;
 	stock: number | null;
 	image_url: string | null;
+	notify_attempts: number;
 	created_at: number;
 }
 
@@ -40,6 +41,7 @@ function toSource(row: SourceRow): Source {
 		available: row.available === null ? null : row.available === 1,
 		stock: row.stock,
 		imageUrl: row.image_url,
+		notifyAttempts: row.notify_attempts,
 		createdAt: row.created_at,
 	};
 }
@@ -125,8 +127,9 @@ export async function postponeSources(db: D1Database, ids: readonly number[], un
 }
 
 /**
- * Grava uma checagem ok: estado atual da fonte, fail_count zerado, sem erro e
- * a próxima checagem. Sem `imageUrl` nesta checagem, a foto anterior fica.
+ * Grava uma checagem ok: estado atual da fonte, fail_count e tentativas de
+ * alerta zerados, sem erro e a próxima checagem. Sem `imageUrl` nesta checagem,
+ * a foto anterior fica.
  */
 export async function saveCheckSuccess(
 	db: D1Database,
@@ -138,7 +141,7 @@ export async function saveCheckSuccess(
 	await db
 		.prepare(
 			`UPDATE sources SET
-			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, next_check_at = ?,
+			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, notify_attempts = 0, next_check_at = ?,
 			   price_cents = ?, pix_price_cents = ?, list_price_cents = ?, available = ?, stock = ?,
 			   image_url = COALESCE(?, image_url)
 			 WHERE id = ?`,
@@ -158,17 +161,23 @@ export async function saveCheckSuccess(
 }
 
 /**
- * Checagem ok cujo alerta não saiu (o Telegram falhou). Atualiza a agenda, mas
- * não o estado: a próxima checagem compara de novo com o estado anterior e
- * tenta mandar o alerta outra vez.
+ * Checagem ok cujo alerta não saiu (o Telegram falhou). Atualiza a agenda e as
+ * tentativas, mas não o estado: a próxima checagem compara de novo com o
+ * estado anterior e tenta mandar o alerta outra vez.
  */
-export async function saveCheckOkKeepingState(db: D1Database, sourceId: number, nextCheckAt: number, now: number): Promise<void> {
+export async function saveCheckOkKeepingState(
+	db: D1Database,
+	sourceId: number,
+	check: { nextCheckAt: number; notifyAttempts: number },
+	now: number,
+): Promise<void> {
 	await db
 		.prepare(
-			`UPDATE sources SET last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, next_check_at = ?
+			`UPDATE sources SET
+			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, notify_attempts = ?, next_check_at = ?
 			 WHERE id = ?`,
 		)
-		.bind(now, nextCheckAt, sourceId)
+		.bind(now, check.notifyAttempts, check.nextCheckAt, sourceId)
 		.run();
 }
 

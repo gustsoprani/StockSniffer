@@ -53,7 +53,7 @@ export function weeklySummaryMessage(input: WeeklyInput, now: number): TelegramM
 		'',
 		...(problems.length > 0
 			? ['<b>Problemas</b>', ...problems.map(problemLine)]
-			: ['Tudo em dia: nenhuma fonte parada e o webhook sem erro.']),
+			: ['Tudo em dia: nenhuma fonte parada, nenhum alerta preso e o webhook sem erro.']),
 	);
 	return { html: fit(lines.join('\n')), silent: true };
 }
@@ -99,6 +99,8 @@ function problemLine(problem: HealthProblem): string {
 			const since = problem.lastCheckedAt === null ? 'nunca foi checado' : `sem checagem desde ${formatDateTime(problem.lastCheckedAt)}`;
 			return `${productRef(problem.product)} (${escapeHtml(problem.storeName)}): ${since}`;
 		}
+		case 'undelivered':
+			return `${productRef(problem.product)} (${escapeHtml(problem.storeName)}): o alerta não saiu em ${problem.attempts} checagens seguidas; o motivo está no log.`;
 		case 'webhook_missing':
 			return 'O webhook do Telegram não está configurado: os comandos do bot não chegam.';
 		case 'webhook_error': {

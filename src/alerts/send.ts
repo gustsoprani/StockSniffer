@@ -8,7 +8,7 @@ import { type AlertChanges, clearAlert, listActiveAlertTypes, openAlert } from '
 import { getProduct } from '../db/products';
 import { getPriceHistory } from '../db/snapshots';
 import type { AlertType, LastError, Outcome, Product, Source, SourceState, Store } from '../db/types';
-import type { Notifier, TelegramMessage } from '../telegram/client';
+import { type Notifier, TelegramError, type TelegramMessage } from '../telegram/client';
 import { sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from './messages';
 import { planSourceAlerts } from './rules';
 
@@ -17,6 +17,8 @@ export interface AlertReport {
 	types: AlertType[];
 	/** Só quando a mensagem não saiu. */
 	error?: string;
+	/** Quanto o Telegram pediu para esperar antes de outro envio, quando ele recusou por limite. */
+	retryAfterMs?: number;
 }
 
 async function deliver(notify: Notifier, message: TelegramMessage, types: AlertType[]): Promise<AlertReport> {
@@ -24,7 +26,9 @@ async function deliver(notify: Notifier, message: TelegramMessage, types: AlertT
 		await notify(message);
 		return { types };
 	} catch (e) {
-		return { types, error: e instanceof Error ? e.message : String(e) };
+		const report: AlertReport = { types, error: e instanceof Error ? e.message : String(e) };
+		if (e instanceof TelegramError && e.retryAfterMs !== undefined) report.retryAfterMs = e.retryAfterMs;
+		return report;
 	}
 }
 

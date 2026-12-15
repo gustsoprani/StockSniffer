@@ -3,6 +3,8 @@ import type { AlertReport } from '../alerts/send';
 import { type CheckDeps, type CheckReport, checkSource } from '../check/check-source';
 import { type StoreCheckReport, checkStore } from '../check/check-store';
 import { type Preview, previewPage } from '../check/preview';
+import { TELEGRAM_UPDATE_TTL_MS } from '../config';
+import { pruneUpdates } from '../db/telegram-updates';
 import { fetchPage } from '../fetcher';
 import { type DailyReport, runDailyReport } from '../report/run';
 import { getAdapter } from '../stores/registry';
@@ -34,11 +36,16 @@ export class Checker extends DurableObject<Env> {
 		return report;
 	}
 
-	/** A tarefa diária: conferência de saúde e, no dia dele, o resumo semanal. `weekly` força o resumo. */
+	/**
+	 * A tarefa diária: conferência de saúde e, no dia dele, o resumo semanal.
+	 * `weekly` força o resumo. Depois, apaga os updates do Telegram antigos.
+	 */
 	async runDaily(now: number, weekly?: boolean): Promise<DailyReport> {
 		const deps = { notify: notifierFromEnv(this.env), webhookInfo: () => webhookInfoFromEnv(this.env) };
 		const report = await runDailyReport(this.env.DB, now, deps, weekly === undefined ? {} : { weekly });
-		const line = { message: 'resumo', sent: report.sent, problems: report.problems.map((p) => p.kind), error: report.error };
+		const updatesPruned = await pruneUpdates(this.env.DB, now - TELEGRAM_UPDATE_TTL_MS);
+		const problems = report.problems.map((p) => p.kind);
+		const line = { message: 'resumo', sent: report.sent, problems, error: report.error, updatesPruned };
 		if (report.error) console.error(line);
 		else console.log(line);
 		return report;
@@ -83,9 +90,9 @@ function minutesUntil(at: number, now: number): number {
 
 /** O Observability indexa os campos do objeto: dá para filtrar e agrupar por `outcome`, por exemplo. */
 function checkLog(check: CheckReport, now: number) {
-	const { sourceId, outcome, state, error, snapshotRecorded, nextCheckAt, storeClosed, headers } = check;
+	const { sourceId, outcome, state, error, snapshotRecorded, nextCheckAt, storeClosed, notifyAttempts, headers } = check;
 	const nextCheckInMin = minutesUntil(nextCheckAt, now);
-	return { message: 'checagem', sourceId, outcome, state, error, snapshotRecorded, nextCheckInMin, storeClosed, headers };
+	return { message: 'checagem', sourceId, outcome, state, error, snapshotRecorded, nextCheckInMin, storeClosed, notifyAttempts, headers };
 }
 
 function storeLog(check: StoreCheckReport, now: number) {

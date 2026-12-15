@@ -13,7 +13,8 @@ Fiz para uso próprio, para algumas lojas online brasileiras. As mensagens do bo
 - `/add <link>` no Telegram, ou só colar o link, mostra uma prévia do produto (foto, preços e tamanhos) e pergunta quais tamanhos monitorar. Um link de loja pode monitorar vários tamanhos.
 - Cada link é checado mais ou menos a cada 30 minutos. Com estoque baixo, o intervalo cai para 10 minutos. Um tamanho esgotado é checado a cada 2 horas por padrão (a cada 30 minutos na Uoou e na Nuvemshop). As lojas Shopify são checadas a cada hora, porque algumas respondem checagens frequentes com uma página anti-robô. As falhas vão espaçando as tentativas até 6 horas. Depois de um bloqueio, a próxima tentativa nunca vem antes do intervalo normal da loja, e um 429 com `Retry-After` espera pelo menos o tempo que a loja pede.
 - Alertas: preço-alvo atingido, queda de pelo menos 3% em relação à checagem anterior, preço promocional novo, tamanho de volta ao estoque, estoque baixo, link falhando três vezes seguidas (seis quando a loja está bloqueando o robô, porque esses bloqueios vão e voltam ao longo do dia), e loja que fecha ou reabre.
-- Uma conferência diária às 9h (horário de Brasília) só manda mensagem quando algo está errado: um link que o agendador parou de checar, ou o Telegram sem conseguir entregar ao webhook. Na segunda, ela manda no lugar um resumo semanal sem som, com as mudanças de preço e estoque da semana, a última checagem de cada loja e os problemas, se houver. Se o resumo não chegar, o robô parou.
+- Se o Telegram não aceita um alerta, a checagem mantém o estado antigo, e a próxima vê a mesma mudança e tenta de novo. Essa próxima vem mais cedo: 2, 4, 8, 16 e 32 minutos depois, nunca depois do intervalo normal e nunca antes da espera que o Telegram pede quando limita o envio do bot.
+- Uma conferência diária às 9h (horário de Brasília) só manda mensagem quando algo está errado: um link que o agendador parou de checar, um alerta que não saiu depois de cinco tentativas, ou o Telegram sem conseguir entregar ao webhook. Na segunda, ela manda no lugar um resumo semanal sem som, com as mudanças de preço e estoque da semana, a última checagem de cada loja e os problemas, se houver. Se o resumo não chegar, o robô parou.
 - Outros comandos: `/lista`, `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
 
 Planejado: monitorar o mesmo produto em várias lojas, com alerta quando uma delas for a mais barata. O banco já tem as tabelas para isso, mas o `/add` ainda cria um produto novo para cada link.
@@ -41,7 +42,7 @@ flowchart LR
     DO -- alertas --> TG
 ```
 
-O Worker faz pouco. Responde o `/health`, recebe o webhook do Telegram (conferindo um cabeçalho secreto e o id do meu chat) e repassa o cron para o Durable Object `Checker`. O checker pega até três links que estão na hora, busca as páginas, lê cada uma com o módulo da loja, grava o snapshot e decide quais alertas mandar.
+O Worker faz pouco. Responde o `/health`, recebe o webhook do Telegram (conferindo um cabeçalho secreto e o id do meu chat) e repassa o cron para o Durable Object `Checker`. O Telegram manda o mesmo update de novo quando a resposta demora, o que pode acontecer no `/add`, então o webhook guarda o id de cada update no D1 e roda o comando uma vez só. O checker pega até três links que estão na hora, busca as páginas, lê cada uma com o módulo da loja, grava o snapshot e decide quais alertas mandar.
 
 ## Decisões
 
@@ -74,7 +75,7 @@ Uma loja que não está na lista de domínios de nenhum módulo é reconhecida p
 | Links de loja    |                              | cerca de 90 com uma checagem a cada 30 minutos                  |
 | Leituras no D1   | 5 milhões de linhas por dia  | crescem com o histórico de preços; é o primeiro limite a vigiar |
 | Gravações no D1  | 100 mil linhas por dia       | baixas, por causa da regra do snapshot                          |
-| Pacote do Worker | 3 MB comprimido              | cerca de 133 KB, 35 KB comprimido                               |
+| Pacote do Worker | 3 MB comprimido              | cerca de 148 KB, 39 KB comprimido                               |
 
 ## Como rodar localmente
 

@@ -8,12 +8,12 @@ describe('parseUpdate', () => {
 			update_id: 10,
 			message: { message_id: 5, date: 0, chat: { id: 123456789, type: 'private' }, from: { id: 123456789 }, text: '/lista' },
 		};
-		expect(parseUpdate(update)).toEqual({ kind: 'message', chatId: '123456789', messageId: 5, text: '/lista' });
+		expect(parseUpdate(update)).toEqual({ kind: 'message', updateId: 10, chatId: '123456789', messageId: 5, text: '/lista' });
 	});
 
 	it('mensagem sem texto (foto, figurinha) vem com texto vazio', () => {
 		const update = { update_id: 10, message: { message_id: 5, chat: { id: 1 }, photo: [] } };
-		expect(parseUpdate(update)).toEqual({ kind: 'message', chatId: '1', messageId: 5, text: '' });
+		expect(parseUpdate(update)).toEqual({ kind: 'message', updateId: 10, chatId: '1', messageId: 5, text: '' });
 	});
 
 	it('clique num botão, com os botões da mensagem', () => {
@@ -40,6 +40,7 @@ describe('parseUpdate', () => {
 		};
 		expect(parseUpdate(update)).toEqual({
 			kind: 'callback',
+			updateId: 11,
 			chatId: '1',
 			messageId: 77,
 			callbackId: '4382bfdwdsb323b2d9',
@@ -58,6 +59,7 @@ describe('parseUpdate', () => {
 		expect(parseUpdate('texto')).toBeNull();
 		expect(parseUpdate([])).toBeNull();
 		expect(parseUpdate({ update_id: 1, edited_message: { message_id: 1, chat: { id: 1 } } })).toBeNull();
+		expect(parseUpdate({ message: { message_id: 1, chat: { id: 1 }, text: '/lista' } })).toBeNull();
 		expect(parseUpdate({ update_id: 1, message: { chat: { id: 1 } } })).toBeNull();
 		expect(parseUpdate({ update_id: 1, message: { message_id: 1, chat: {} } })).toBeNull();
 		// Clique sem a mensagem: não dá para saber o chat.
