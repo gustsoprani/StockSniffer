@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SourceState } from '../../src/db/types';
-import { baseInterval, nextCheckAt, retryAfterMs, withJitter } from '../../src/scheduler/next-check';
+import { baseInterval, nextCheckAt, notifyRetryAt, retryAfterMs, withJitter } from '../../src/scheduler/next-check';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -103,5 +103,32 @@ describe('nextCheckAt', () => {
 	it('soma o intervalo, com a variação, ao momento da checagem', () => {
 		expect(nextCheckAt(ok({ stock: 2 }), 1_000_000, () => 0.5)).toBe(1_000_000 + 10 * MINUTE);
 		expect(nextCheckAt({ outcome: 'network_error', failCount: 1 }, 1_000_000, () => 0)).toBe(1_000_000 + 12.75 * MINUTE);
+	});
+});
+
+describe('notifyRetryAt', () => {
+	const now = 1_000_000;
+	const normal = now + 30 * MINUTE;
+	const noJitter = () => 0.5;
+
+	it('volta em 2, 4, 8, 16 e 32 min, sem passar da checagem normal', () => {
+		const waits = [1, 2, 3, 4, 5].map((attempts) => notifyRetryAt(attempts, normal, now, noJitter) - now);
+		expect(waits).toEqual([2 * MINUTE, 4 * MINUTE, 8 * MINUTE, 16 * MINUTE, 30 * MINUTE]);
+	});
+
+	it('depois da 5ª tentativa, fica na checagem normal', () => {
+		expect(notifyRetryAt(6, normal, now, noJitter)).toBe(normal);
+		expect(notifyRetryAt(20, now + 2 * HOUR, now, noJitter)).toBe(now + 2 * HOUR);
+	});
+
+	it('a espera rápida também varia', () => {
+		expect(notifyRetryAt(1, normal, now, () => 0)).toBe(now + 1.7 * MINUTE);
+	});
+
+	it('espera pelo menos o que o Telegram pediu no limite de envio', () => {
+		expect(notifyRetryAt(1, normal, now, noJitter, 5 * MINUTE)).toBe(now + 5 * MINUTE);
+		expect(notifyRetryAt(1, normal, now, noJitter, 30 * 1000)).toBe(now + 2 * MINUTE);
+		// Pedido maior que a checagem normal vence a checagem normal.
+		expect(notifyRetryAt(6, normal, now, noJitter, HOUR)).toBe(now + HOUR);
 	});
 });

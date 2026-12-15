@@ -5,7 +5,7 @@ import { getSource, saveCheckFailure, saveCheckOkKeepingState, saveCheckSuccess 
 import { closeStore, getStore, requestClosureCheck } from '../db/stores';
 import type { LastError, Outcome, SourceState } from '../db/types';
 import { FAILURE_BACKOFF_MAX_MS } from '../config';
-import { nextCheckAt, nextStoreCheckAt, retryAfterMs } from '../scheduler/next-check';
+import { nextCheckAt, nextStoreCheckAt, notifyRetryAt, retryAfterMs } from '../scheduler/next-check';
 import { getAdapter } from '../stores/registry';
 import { classify } from './classify';
 import { type CheckDeps, fetchResult, loggedHeaders, resolveDeps } from './deps';
@@ -27,6 +27,8 @@ export interface CheckReport {
 	storeClosed?: boolean;
 	/** Alertas mandados, ou que tentaram sair, nesta checagem. */
 	alerts?: AlertReport;
+	/** Só quando o alerta não saiu: tentativas seguidas, já contando esta. */
+	notifyAttempts?: number;
 	/** Headers de cache e de CDN da resposta da loja (`LOGGED_HEADERS`), para o log. */
 	headers?: Record<string, string>;
 }
@@ -70,9 +72,12 @@ async function runCheck(db: D1Database, sourceId: number, now: number, deps: Che
 		const previousAvailable = latest && state.availableSizes ? availableSizeLabels(latest.sizes, source.sizeLabel) : null;
 		const alerts = notify && (await sendSourceAlerts(db, source, store, state, notify, result.snapshot.imageUrl, previousAvailable));
 		if (alerts && alerts.report?.error) {
-			// O alerta não saiu: sem snapshot e sem estado novo, a próxima checagem enxerga a mesma mudança e tenta de novo.
-			await saveCheckOkKeepingState(db, sourceId, next, now);
-			return { ...report, snapshotRecorded: false, alerts: alerts.report };
+			// O alerta não saiu: sem snapshot e sem estado novo, a próxima checagem enxerga a mesma mudança e tenta de
+			// novo, e vem logo, para o aviso não chegar horas depois (ou nunca, se a peça esgotar de novo antes).
+			const notifyAttempts = source.notifyAttempts + 1;
+			const retryAt = notifyRetryAt(notifyAttempts, next, now, random, alerts.report.retryAfterMs);
+			await saveCheckOkKeepingState(db, sourceId, { nextCheckAt: retryAt, notifyAttempts }, now);
+			return { ...report, nextCheckAt: retryAt, snapshotRecorded: false, alerts: alerts.report, notifyAttempts };
 		}
 		const record = shouldRecordSnapshot(latest, state, now, previousAvailable);
 		if (record) await insertSnapshot(db, { sourceId, checkedAt: now, ...state, sizes: result.snapshot.sizes });

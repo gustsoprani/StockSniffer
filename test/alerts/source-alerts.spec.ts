@@ -7,7 +7,7 @@ import { getLatestSnapshot } from '../../src/db/snapshots';
 import { getSource } from '../../src/db/sources';
 import type { PageFetcher } from '../../src/fetcher';
 import type { FetchedPage } from '../../src/stores/types';
-import type { Notifier, TelegramMessage } from '../../src/telegram/client';
+import { type Notifier, TelegramError, type TelegramMessage } from '../../src/telegram/client';
 import { NOW, seed } from '../db/helpers';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
@@ -81,14 +81,56 @@ describe('alertas de preço e estoque', () => {
 			outcome: 'ok',
 			snapshotRecorded: false,
 			alerts: { types: ['price_drop'], error: 'o Telegram não respondeu em 10000 ms' },
+			notifyAttempts: 1,
+			// Volta em 2 min, em vez dos 10 min do estoque baixo.
+			nextCheckAt: NOW + HOUR + 2 * MINUTE,
 		});
-		expect(await getSource(env.DB, source.id)).toMatchObject({ pixPriceCents: 28254, lastCheckedAt: NOW + HOUR, lastOutcome: 'ok' });
+		expect(await getSource(env.DB, source.id)).toMatchObject({
+			pixPriceCents: 28254,
+			lastCheckedAt: NOW + HOUR,
+			lastOutcome: 'ok',
+			notifyAttempts: 1,
+			nextCheckAt: NOW + HOUR + 2 * MINUTE,
+		});
 		expect((await getLatestSnapshot(env.DB, source.id))?.checkedAt).toBe(NOW);
 
 		bot.setFail(false);
-		const report = await checkSource(env.DB, source.id, NOW + 2 * HOUR, deps(pixAt('R$ 249,30'), bot.notify));
+		const report = await checkSource(env.DB, source.id, NOW + HOUR + 2 * MINUTE, deps(pixAt('R$ 249,30'), bot.notify));
 		expect(report.alerts).toEqual({ types: ['price_drop'] });
-		expect((await getSource(env.DB, source.id))?.pixPriceCents).toBe(24930);
+		expect(report.notifyAttempts).toBeUndefined();
+		expect(await getSource(env.DB, source.id)).toMatchObject({ pixPriceCents: 24930, notifyAttempts: 0 });
+	});
+
+	it('com o Telegram fora, a espera dobra até a checagem normal', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+
+		bot.setFail(true);
+		let at = NOW + HOUR;
+		const waits: number[] = [];
+		for (let i = 0; i < 6; i++) {
+			const report = await checkSource(env.DB, source.id, at, deps(pixAt('R$ 249,30'), bot.notify));
+			waits.push(report.nextCheckAt - at);
+			at = report.nextCheckAt;
+		}
+		// Estoque baixo: a checagem normal é em 10 min, e a espera nunca passa dela.
+		expect(waits).toEqual([2, 4, 8, 10, 10, 10].map((m) => m * MINUTE));
+		expect((await getSource(env.DB, source.id))?.notifyAttempts).toBe(6);
+		expect(bot.sent).toEqual([]);
+	});
+
+	it('no limite de envio do Telegram, espera o que ele pediu', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+
+		const limited: Notifier = async () => {
+			throw new TelegramError('o Telegram recusou a mensagem (HTTP 429): Too Many Requests: retry after 300', 429, 5 * MINUTE);
+		};
+		const report = await checkSource(env.DB, source.id, NOW + HOUR, deps(pixAt('R$ 249,30'), limited));
+		expect(report.alerts).toMatchObject({ types: ['price_drop'], retryAfterMs: 5 * MINUTE });
+		expect(report.nextCheckAt).toBe(NOW + HOUR + 5 * MINUTE);
 	});
 
 	it('reposição com a última unidade: uma mensagem só', async () => {

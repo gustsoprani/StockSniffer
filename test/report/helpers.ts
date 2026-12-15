@@ -30,6 +30,7 @@ export function source(overrides: Partial<SourceWithStore> = {}): SourceWithStor
 		available: true,
 		stock: null,
 		imageUrl: null,
+		notifyAttempts: 0,
 		createdAt: NOW - 30 * DAY,
 		store: { id: 1, name: 'Loja A', domain: 'loja.example', status: 'open', statusSince: NOW - 30 * DAY },
 		...overrides,

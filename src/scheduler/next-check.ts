@@ -6,6 +6,8 @@ import {
 	INTERVAL_JITTER,
 	LOW_STOCK_INTERVAL_MS,
 	LOW_STOCK_THRESHOLD,
+	NOTIFY_RETRY_MAX,
+	NOTIFY_RETRY_START_MS,
 	REMOVED_BACKOFF_MAX_MS,
 	SOLD_OUT_INTERVAL_MS,
 } from '../config';
@@ -59,6 +61,19 @@ export function nextCheckAt(
 	checkIntervalMs?: number,
 ): number {
 	return now + withJitter(baseInterval(summary, soldOutIntervalMs, checkIntervalMs), random);
+}
+
+/**
+ * Próxima checagem depois de um alerta que não saiu, na tentativa `attempts`
+ * (1 na primeira). Até NOTIFY_RETRY_MAX, volta logo (2 min, dobrando), sem
+ * passar de `normalAt`, a checagem que a fonte teria sem a falha. Depois, fica
+ * em `normalAt`. Se o Telegram pediu para esperar (`retryAfterMs`), espera
+ * pelo menos isso.
+ */
+export function notifyRetryAt(attempts: number, normalAt: number, now: number, random: () => number, retryAfterMs?: number): number {
+	const quick = attempts <= NOTIFY_RETRY_MAX ? now + withJitter(NOTIFY_RETRY_START_MS * 2 ** (attempts - 1), random) : normalAt;
+	const at = Math.min(quick, normalAt);
+	return retryAfterMs === undefined ? at : Math.max(at, now + retryAfterMs);
 }
 
 /**

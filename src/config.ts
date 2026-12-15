@@ -136,6 +136,20 @@ export const HEALTH_WEBHOOK_ERROR_WINDOW_MS = 24 * 60 * MINUTE;
 /** Tempo máximo de um envio ao Telegram. */
 export const TELEGRAM_TIMEOUT_MS = 10_000;
 
+/**
+ * Alerta que não saiu: a fonte volta em 2 min e a espera dobra a cada tentativa
+ * (2, 4, 8, 16 e 32 min), nunca além do intervalo normal dela. Depois de
+ * NOTIFY_RETRY_MAX tentativas, fica no intervalo normal e entra na conferência diária.
+ */
+export const NOTIFY_RETRY_START_MS = 2 * MINUTE;
+export const NOTIFY_RETRY_MAX = 5;
+
+/**
+ * Por quanto tempo o webhook lembra um update recebido, para ignorar o reenvio
+ * do Telegram. O Telegram guarda um update não entregue por no máximo 24 h.
+ */
+export const TELEGRAM_UPDATE_TTL_MS = 2 * 24 * 60 * MINUTE;
+
 // Bot (seção 7.3).
 
 /** Tempo que o bot espera a resposta de uma pergunta (o valor do /alvo, por exemplo). */

@@ -4,10 +4,12 @@
  */
 import type { InlineButton } from './client';
 
+/** O `updateId` é o número que o Telegram dá a cada update; o webhook usa para não processar o mesmo duas vezes. */
 export type BotUpdate =
-	| { kind: 'message'; chatId: string; messageId: number; text: string }
+	| { kind: 'message'; updateId: number; chatId: string; messageId: number; text: string }
 	| {
 			kind: 'callback';
+			updateId: number;
 			chatId: string;
 			messageId: number;
 			callbackId: string;
@@ -18,7 +20,8 @@ export type BotUpdate =
 
 /** null para o que o bot não trata: outros tipos de update ou um objeto fora do formato. */
 export function parseUpdate(body: unknown): BotUpdate | null {
-	if (!isObject(body)) return null;
+	if (!isObject(body) || typeof body.update_id !== 'number') return null;
+	const updateId = body.update_id;
 
 	const message = body.message;
 	if (isObject(message)) {
@@ -26,7 +29,7 @@ export function parseUpdate(body: unknown): BotUpdate | null {
 		if (chatId === null || typeof message.message_id !== 'number') return null;
 		// Foto, figurinha e afins chegam sem texto; o bot responde que não entendeu.
 		const text = typeof message.text === 'string' ? message.text : '';
-		return { kind: 'message', chatId, messageId: message.message_id, text };
+		return { kind: 'message', updateId, chatId, messageId: message.message_id, text };
 	}
 
 	const callback = body.callback_query;
@@ -38,6 +41,7 @@ export function parseUpdate(body: unknown): BotUpdate | null {
 		if (chatId === null || typeof callback.id !== 'string') return null;
 		return {
 			kind: 'callback',
+			updateId,
 			chatId,
 			messageId: source.message_id,
 			callbackId: callback.id,

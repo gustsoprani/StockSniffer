@@ -3,6 +3,7 @@
  * mensagem e cada clique em botão para cá, com o header do secret registrado
  * no setWebhook.
  */
+import { claimUpdate } from '../db/telegram-updates';
 import type { CheckerApi } from '../scheduler/checker';
 import type { TelegramBot } from '../telegram/client';
 import { handleUpdate } from '../telegram/commands';
@@ -46,6 +47,10 @@ export async function handleWebhook(request: Request, env: WebhookEnv, deps: Web
 		console.warn({ message: 'update de outro chat ignorado' });
 		return received();
 	}
+	if (!(await firstDelivery(env.DB, update.updateId, deps.now()))) {
+		console.log({ message: 'update repetido ignorado', updateId: update.updateId });
+		return received();
+	}
 
 	try {
 		await handleUpdate(update, { db: env.DB, bot: deps.bot, checker: deps.checker, chatId: update.chatId, now: deps.now() });
@@ -55,6 +60,19 @@ export async function handleWebhook(request: Request, env: WebhookEnv, deps: Web
 		await deps.bot.send(text(`Deu erro ao processar: ${message}`)).catch(() => {});
 	}
 	return received();
+}
+
+/**
+ * Marca o update como recebido e diz se é a primeira vez. Se o D1 falhar aqui,
+ * processa assim mesmo: um comando repetido incomoda menos que um perdido.
+ */
+async function firstDelivery(db: D1Database, updateId: number, now: number): Promise<boolean> {
+	try {
+		return await claimUpdate(db, updateId, now);
+	} catch (e) {
+		console.error({ message: 'registro do update falhou', updateId, error: e instanceof Error ? e.message : String(e) });
+		return true;
+	}
 }
 
 function received(): Response {
