@@ -30,7 +30,12 @@ describe('runDailyReport', () => {
 	it('na segunda manda o resumo semanal sem som, com a mudança da semana', async () => {
 		const { source } = await seed(env.DB);
 		await insertSnapshot(env.DB, { sourceId: source.id, checkedAt: NOW - 8 * DAY, ...STATE, sizes: [] });
-		await saveCheckSuccess(env.DB, source.id, { state: { ...STATE, pixPriceCents: 17000 }, nextCheckAt: NOW + HOUR }, NOW - HOUR);
+		await saveCheckSuccess(
+			env.DB,
+			source.id,
+			{ state: { ...STATE, pixPriceCents: 17000 }, nextCheckAt: NOW + HOUR, sizeMissingSince: null },
+			NOW - HOUR,
+		);
 
 		const { sent, deps: d } = deps();
 		expect(await runDailyReport(env.DB, NOW, d)).toEqual({ sent: 'weekly', problems: [] });
@@ -41,7 +46,7 @@ describe('runDailyReport', () => {
 
 	it('nos outros dias, sem problema, não manda nada', async () => {
 		const { source } = await seed(env.DB);
-		await saveCheckSuccess(env.DB, source.id, { state: STATE, nextCheckAt: TUESDAY + HOUR }, TUESDAY - HOUR);
+		await saveCheckSuccess(env.DB, source.id, { state: STATE, nextCheckAt: TUESDAY + HOUR, sizeMissingSince: null }, TUESDAY - HOUR);
 
 		const { sent, deps: d } = deps();
 		expect(await runDailyReport(env.DB, TUESDAY, d)).toEqual({ sent: 'none', problems: [] });

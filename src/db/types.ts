@@ -22,6 +22,7 @@ export const ALERT_TYPES = [
 	'source_failing',
 	'store_closed',
 	'store_reopened',
+	'size_missing',
 ] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
 
@@ -90,6 +91,8 @@ export interface Source {
 	imageUrl: string | null;
 	/** Checagens seguidas em que o alerta não saiu. Zera quando um envio dá certo. */
 	notifyAttempts: number;
+	/** Desde quando algum dos meus tamanhos não aparece na página; nulo quando todos aparecem. */
+	sizeMissingSince: number | null;
 	createdAt: number;
 }
 

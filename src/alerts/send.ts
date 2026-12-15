@@ -10,7 +10,7 @@ import { getPriceHistory } from '../db/snapshots';
 import type { AlertType, LastError, Outcome, Product, Source, SourceState, Store } from '../db/types';
 import { type Notifier, TelegramError, type TelegramMessage } from '../telegram/client';
 import { sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from './messages';
-import { planSourceAlerts } from './rules';
+import { type MissingSizes, planSourceAlerts } from './rules';
 
 /** O que uma checagem mandou, ou tentou mandar, para o Telegram. */
 export interface AlertReport {
@@ -52,9 +52,19 @@ export interface SourceAlertResult {
 	report?: AlertReport;
 }
 
+/** O que a checagem leu da página além do estado da fonte. */
+export interface PageReading {
+	/** A foto da peça, se a página trouxe. */
+	imageUrl?: string;
+	/** Fonte com vários tamanhos: os que estavam disponíveis no último snapshot. */
+	previousAvailableSizes?: readonly string[] | null;
+	/** Meus tamanhos fora da página. */
+	sizes?: MissingSizes;
+}
+
 /**
- * Alertas de preço e estoque de uma checagem ok. `source` é a fonte antes de
- * gravar a checagem; `imageUrl` é a foto lida da página, se houver.
+ * Alertas de preço, estoque e tamanho sumido de uma checagem ok. `source` é a
+ * fonte antes de gravar a checagem.
  */
 export async function sendSourceAlerts(
 	db: D1Database,
@@ -62,8 +72,8 @@ export async function sendSourceAlerts(
 	store: Store,
 	state: SourceState,
 	notify: Notifier,
-	imageUrl?: string,
-	previousAvailableSizes?: readonly string[] | null,
+	page: PageReading,
+	now: number,
 ): Promise<SourceAlertResult> {
 	const [product, history, active] = await Promise.all([
 		requireProduct(db, source),
@@ -76,11 +86,13 @@ export async function sendSourceAlerts(
 		targetPriceCents: product.targetPriceCents,
 		history,
 		active,
-		previousAvailableSizes,
+		previousAvailableSizes: page.previousAvailableSizes,
+		sizes: page.sizes,
+		now,
 	});
 	const changes = { open: plan.open, clear: plan.clear };
 	if (plan.notify.length === 0) return { changes };
-	const message = sourceAlertMessage({ product, store, source }, state, plan.notify, imageUrl);
+	const message = sourceAlertMessage({ product, store, source }, state, plan.notify, page.imageUrl);
 	return {
 		changes,
 		report: await deliver(

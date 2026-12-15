@@ -8,10 +8,11 @@
  * - de mudança (reposição, queda de preço, promoção): comparam com a checagem
  *   anterior ou com o histórico, então só valem uma vez por natureza.
  */
-import { LOW_STOCK_ALERT_THRESHOLD, PRICE_DROP_MIN_PERCENT } from '../config';
+import { LOW_STOCK_ALERT_THRESHOLD, PRICE_DROP_MIN_PERCENT, SIZE_MISSING_ALERT_MS } from '../config';
 import type { AlertChanges } from '../db/alerts';
 import type { PriceHistory } from '../db/snapshots';
 import type { AlertType, SourceState } from '../db/types';
+import { joinSizeLabels } from '../lib/size-label';
 
 export interface ReferencePrice {
 	kind: 'pix' | 'card';
@@ -29,7 +30,18 @@ export type SourceTrigger =
 	| { type: 'low_stock'; stock: number }
 	| { type: 'target_price'; targetCents: number; price: ReferencePrice }
 	| { type: 'price_drop'; kind: ReferencePrice['kind']; fromCents: number; toCents: number; lowestEver: boolean }
-	| { type: 'promo'; listPriceCents: number; previousListPriceCents: number | null };
+	| { type: 'promo'; listPriceCents: number; previousListPriceCents: number | null }
+	/** `labels`: os meus tamanhos que sumiram; `onPage`: os que a página mostra agora, para os botões. */
+	| { type: 'size_missing'; labels: string[]; since: number; onPage: string[] };
+
+/** Os meus tamanhos que não aparecem na página e desde quando. Sem `missing`, todos aparecem. */
+export interface MissingSizes {
+	missing: readonly string[];
+	/** Primeira checagem ok sem eles. */
+	since: number;
+	/** Os rótulos da página que a fonte ainda não vigia, na ordem dela. */
+	onPage: readonly string[];
+}
 
 export interface SourceAlertInput {
 	/** Estado gravado na fonte antes desta checagem; null se ela nunca deu ok. */
@@ -42,6 +54,9 @@ export interface SourceAlertInput {
 	active: ReadonlySet<AlertType>;
 	/** Fonte com vários tamanhos: os que estavam disponíveis na checagem anterior (do último snapshot). */
 	previousAvailableSizes?: readonly string[] | null;
+	/** Tamanhos fora da página. Sem o campo, a regra de tamanho sumido não roda. */
+	sizes?: MissingSizes;
+	now?: number;
 }
 
 export interface SourceAlertPlan extends AlertChanges {
@@ -50,7 +65,14 @@ export interface SourceAlertPlan extends AlertChanges {
 }
 
 /** O que muda a decisão de comprar vem primeiro. */
-const TRIGGER_ORDER: Record<SourceTrigger['type'], number> = { restock: 0, low_stock: 1, target_price: 2, price_drop: 3, promo: 4 };
+const TRIGGER_ORDER: Record<SourceTrigger['type'], number> = {
+	restock: 0,
+	low_stock: 1,
+	target_price: 2,
+	price_drop: 3,
+	promo: 4,
+	size_missing: 5,
+};
 
 export function planSourceAlerts({
 	previous,
@@ -59,6 +81,8 @@ export function planSourceAlerts({
 	history,
 	active,
 	previousAvailableSizes,
+	sizes,
+	now,
 }: SourceAlertInput): SourceAlertPlan {
 	const plan: SourceAlertPlan = { notify: [], open: [], clear: [] };
 	// Na primeira checagem só se grava a linha de base. A exceção é o preço-alvo.
@@ -108,6 +132,18 @@ export function planSourceAlerts({
 		const listPrice = current.listPriceCents;
 		if (listPrice !== null && listPrice !== history.lastListPriceCents) {
 			plan.notify.push({ type: 'promo', listPriceCents: listPrice, previousListPriceCents: history.lastListPriceCents });
+		}
+	}
+
+	// Tamanho fora da página há SIZE_MISSING_ALERT_MS: um aviso só, que encerra em silêncio quando todos voltam.
+	if (sizes && now !== undefined) {
+		const missing = sizes.missing.length > 0;
+		if (missing && now - sizes.since >= SIZE_MISSING_ALERT_MS && !active.has('size_missing')) {
+			plan.notify.push({ type: 'size_missing', labels: [...sizes.missing], since: sizes.since, onPage: [...sizes.onPage] });
+			// O botão de troca lê daqui quais tamanhos tirar.
+			plan.open.push({ type: 'size_missing', value: joinSizeLabels(sizes.missing) });
+		} else if (!missing && active.has('size_missing')) {
+			plan.clear.push('size_missing');
 		}
 	}
 

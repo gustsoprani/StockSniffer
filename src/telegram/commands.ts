@@ -14,6 +14,7 @@ import { askForUrl, handleAddCallback, handleAddText, startAdd } from './add';
 import { type PickableCommand, parseCallbackData, pauseButton, resumeButton } from './callbacks';
 import type { InlineButton, TelegramMessage } from './client';
 import { type BotContext, type Reply, editButtons, editTextOrSend, errorMessage, sendAll, toList } from './context';
+import { handleSizeCallback } from './size-choice';
 import { type BotUpdate, type Command, parseCommand } from './update';
 import {
 	type ProductView,
@@ -237,6 +238,7 @@ async function handleCallback(update: Extract<BotUpdate, { kind: 'callback' }>, 
 	console.log({ message: 'botão', action: action?.action ?? 'desconhecido' });
 	if (!action) return answer('Esse botão não faz nada.');
 	if (action.action === 'add') return handleAddCallback(update, action, ctx, answer);
+	if (action.action === 'size' || action.action === 'keep') return handleSizeCallback(update, action, ctx, answer);
 
 	if (action.action === 'command') {
 		// Responde ao toque antes: o /checar leva uns segundos, e o botão ficaria girando.

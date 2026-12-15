@@ -96,6 +96,9 @@ describe('parseCallbackData', () => {
 		expect(parseCallbackData('add:0a1b2c3d:12')).toEqual({ action: 'add', token: '0a1b2c3d', choice: 12 });
 		expect(parseCallbackData('add:0a1b2c3d:skip')).toEqual({ action: 'add', token: '0a1b2c3d', choice: 'skip' });
 		expect(parseCallbackData('add:0a1b2c3d:cancel')).toEqual({ action: 'add', token: '0a1b2c3d', choice: 'cancel' });
+		expect(parseCallbackData('size:4:GG')).toEqual({ action: 'size', sourceId: 4, label: 'GG' });
+		expect(parseCallbackData('size:4:P / PRETA:OFF')).toEqual({ action: 'size', sourceId: 4, label: 'P / PRETA:OFF' });
+		expect(parseCallbackData('keep:4')).toEqual({ action: 'keep', sourceId: 4 });
 	});
 
 	it.each([
@@ -115,6 +118,11 @@ describe('parseCallbackData', () => {
 		'add:0a1b2c3d:-1',
 		'add:0a1b2c3d:1234',
 		'add:0a1b2c3d:pular',
+		'size:4',
+		'size:4:',
+		'size:x:G',
+		'keep:',
+		'keep:4:G',
 	])('%j não é de nenhum botão', (data) => {
 		expect(parseCallbackData(data)).toBeNull();
 	});

@@ -5,11 +5,12 @@ import { getSource, saveCheckFailure, saveCheckOkKeepingState, saveCheckSuccess 
 import { closeStore, getStore, requestClosureCheck } from '../db/stores';
 import type { LastError, Outcome, SourceState } from '../db/types';
 import { FAILURE_BACKOFF_MAX_MS } from '../config';
+import { sameSizeLabel, splitSizeLabel } from '../lib/size-label';
 import { nextCheckAt, nextStoreCheckAt, notifyRetryAt, retryAfterMs } from '../scheduler/next-check';
 import { getAdapter } from '../stores/registry';
 import { classify } from './classify';
 import { type CheckDeps, fetchResult, loggedHeaders, resolveDeps } from './deps';
-import { availableSizeLabels, shouldRecordSnapshot, toSourceState } from './source-state';
+import { availableSizeLabels, missingSizeLabels, shouldRecordSnapshot, toSourceState } from './source-state';
 
 export type { CheckDeps };
 
@@ -29,6 +30,8 @@ export interface CheckReport {
 	alerts?: AlertReport;
 	/** Só quando o alerta não saiu: tentativas seguidas, já contando esta. */
 	notifyAttempts?: number;
+	/** Meus tamanhos que não aparecem na página, quando falta algum. */
+	missingSizes?: string[];
 	/** Headers de cache e de CDN da resposta da loja (`LOGGED_HEADERS`), para o log. */
 	headers?: Record<string, string>;
 }
@@ -70,20 +73,31 @@ async function runCheck(db: D1Database, sourceId: number, now: number, deps: Che
 		const report = { sourceId, outcome: 'ok', title: result.snapshot.title, state, nextCheckAt: next } as const;
 		const latest = await getLatestSnapshot(db, sourceId);
 		const previousAvailable = latest && state.availableSizes ? availableSizeLabels(latest.sizes, source.sizeLabel) : null;
-		const alerts = notify && (await sendSourceAlerts(db, source, store, state, notify, result.snapshot.imageUrl, previousAvailable));
+		const missing = missingSizeLabels(result.snapshot.sizes, source.sizeLabel);
+		const sizeMissingSince = missing.length > 0 ? (source.sizeMissingSince ?? now) : null;
+		const watched = splitSizeLabel(source.sizeLabel);
+		const sizes = {
+			missing,
+			since: sizeMissingSince ?? now,
+			// Os botões do aviso: os tamanhos da página que a fonte ainda não vigia.
+			onPage: result.snapshot.sizes.filter((s) => !watched.some((label) => sameSizeLabel(s.label, label))).map((s) => s.label),
+		};
+		const page = { imageUrl: result.snapshot.imageUrl, previousAvailableSizes: previousAvailable, sizes };
+		const alerts = notify && (await sendSourceAlerts(db, source, store, state, notify, page, now));
+		const missingReport = missing.length > 0 ? { missingSizes: missing } : {};
 		if (alerts && alerts.report?.error) {
 			// O alerta não saiu: sem snapshot e sem estado novo, a próxima checagem enxerga a mesma mudança e tenta de
 			// novo, e vem logo, para o aviso não chegar horas depois (ou nunca, se a peça esgotar de novo antes).
 			const notifyAttempts = source.notifyAttempts + 1;
 			const retryAt = notifyRetryAt(notifyAttempts, next, now, random, alerts.report.retryAfterMs);
-			await saveCheckOkKeepingState(db, sourceId, { nextCheckAt: retryAt, notifyAttempts }, now);
-			return { ...report, nextCheckAt: retryAt, snapshotRecorded: false, alerts: alerts.report, notifyAttempts };
+			await saveCheckOkKeepingState(db, sourceId, { nextCheckAt: retryAt, notifyAttempts, sizeMissingSince }, now);
+			return { ...report, ...missingReport, nextCheckAt: retryAt, snapshotRecorded: false, alerts: alerts.report, notifyAttempts };
 		}
 		const record = shouldRecordSnapshot(latest, state, now, previousAvailable);
 		if (record) await insertSnapshot(db, { sourceId, checkedAt: now, ...state, sizes: result.snapshot.sizes });
-		await saveCheckSuccess(db, sourceId, { state, nextCheckAt: next, imageUrl: result.snapshot.imageUrl }, now);
+		await saveCheckSuccess(db, sourceId, { state, nextCheckAt: next, imageUrl: result.snapshot.imageUrl, sizeMissingSince }, now);
 		if (alerts) await applyAlertChanges(db, { subjectType: 'source', subjectId: sourceId }, alerts.changes, now);
-		return { ...report, snapshotRecorded: record, ...(alerts?.report && { alerts: alerts.report }) };
+		return { ...report, ...missingReport, snapshotRecorded: record, ...(alerts?.report && { alerts: alerts.report }) };
 	}
 
 	const storeClosed = result.outcome === 'store_closed';

@@ -9,12 +9,22 @@ describe('sources', () => {
 		const { source } = await seed(env.DB);
 		expect(source.imageUrl).toBeNull();
 		const state = { priceCents: 100, pixPriceCents: null, listPriceCents: null, available: true, stock: 3 };
-		await saveCheckSuccess(env.DB, source.id, { state, nextCheckAt: NOW + 1, imageUrl: 'https://cdn.example/a.jpg' }, NOW);
+		await saveCheckSuccess(
+			env.DB,
+			source.id,
+			{ state, nextCheckAt: NOW + 1, imageUrl: 'https://cdn.example/a.jpg', sizeMissingSince: null },
+			NOW,
+		);
 		expect((await getSource(env.DB, source.id))?.imageUrl).toBe('https://cdn.example/a.jpg');
 		// Página sem og:image nesta checagem: a foto anterior fica.
-		await saveCheckSuccess(env.DB, source.id, { state, nextCheckAt: NOW + 2 }, NOW + 1);
+		await saveCheckSuccess(env.DB, source.id, { state, nextCheckAt: NOW + 2, sizeMissingSince: null }, NOW + 1);
 		expect((await getSource(env.DB, source.id))?.imageUrl).toBe('https://cdn.example/a.jpg');
-		await saveCheckSuccess(env.DB, source.id, { state, nextCheckAt: NOW + 3, imageUrl: 'https://cdn.example/b.jpg' }, NOW + 2);
+		await saveCheckSuccess(
+			env.DB,
+			source.id,
+			{ state, nextCheckAt: NOW + 3, imageUrl: 'https://cdn.example/b.jpg', sizeMissingSince: null },
+			NOW + 2,
+		);
 		expect((await getSource(env.DB, source.id))?.imageUrl).toBe('https://cdn.example/b.jpg');
 	});
 

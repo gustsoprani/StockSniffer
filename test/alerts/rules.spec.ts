@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { type SourceAlertInput, planSourceAlerts, referencePrice } from '../../src/alerts/rules';
 import type { AlertType, SourceState } from '../../src/db/types';
 
+const DAY = 24 * 60 * 60 * 1000;
+const NOW = 1_800_000_000_000;
+
 /** Meu tamanho disponível, com 5 unidades, Pix e "De". */
 const BASE: SourceState = { priceCents: 30000, pixPriceCents: 28500, listPriceCents: 35000, available: true, stock: 5 };
 
@@ -180,5 +183,45 @@ describe('planSourceAlerts com vários tamanhos', () => {
 	it('voltou de tudo esgotado: a reposição diz quais tamanhos', () => {
 		const p = plan({ previous: state({ available: false, availableSizes: [] }), current: gg, previousAvailableSizes: [] });
 		expect(p.notify).toEqual([{ type: 'restock', sizes: ['GG'] }]);
+	});
+});
+
+describe('planSourceAlerts: tamanho sumido', () => {
+	const esgotado = state({ available: false, stock: null });
+	const missing = (since: number) => ({ missing: ['52'], since, onPage: ['P', 'M', 'G'] });
+
+	it('com menos de 2 dias fora da página, nada', () => {
+		expect(plan({ previous: esgotado, current: esgotado, sizes: missing(NOW - DAY), now: NOW })).toEqual({
+			notify: [],
+			open: [],
+			clear: [],
+		});
+	});
+
+	it('com 2 dias, avisa uma vez, com os tamanhos da página', () => {
+		const p = plan({ previous: esgotado, current: esgotado, sizes: missing(NOW - 2 * DAY), now: NOW });
+		expect(p.notify).toEqual([{ type: 'size_missing', labels: ['52'], since: NOW - 2 * DAY, onPage: ['P', 'M', 'G'] }]);
+		expect(p.open).toEqual([{ type: 'size_missing', value: '52' }]);
+	});
+
+	it('não repete enquanto estiver ativo', () => {
+		const active = new Set<AlertType>(['size_missing']);
+		expect(plan({ previous: esgotado, current: esgotado, sizes: missing(NOW - 9 * DAY), now: NOW, active }).notify).toEqual([]);
+	});
+
+	it('todos os tamanhos de volta à página: encerra em silêncio', () => {
+		const active = new Set<AlertType>(['size_missing']);
+		const back = { missing: [], since: NOW, onPage: ['P'] };
+		expect(plan({ sizes: back, now: NOW, active })).toEqual({ notify: [], open: [], clear: ['size_missing'] });
+	});
+
+	it('vai depois dos alertas de compra na mesma mensagem', () => {
+		const p = plan({
+			previous: state({ available: false }),
+			current: BASE,
+			sizes: { ...missing(NOW - 3 * DAY), missing: ['54'] },
+			now: NOW,
+		});
+		expect(types(p)).toEqual(['restock', 'size_missing']);
 	});
 });

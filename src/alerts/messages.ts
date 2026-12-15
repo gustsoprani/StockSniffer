@@ -3,7 +3,7 @@ import type { LastError, Outcome, Product, Source, SourceState, Store } from '..
 import { formatBrl } from '../lib/money';
 import { sizeLabelText } from '../lib/size-label';
 import { formatDateTime, formatDuration } from '../lib/time';
-import { pauseButton } from '../telegram/callbacks';
+import { keepSizeButton, pauseButton, sizeButton } from '../telegram/callbacks';
 import type { InlineButton, TelegramMessage } from '../telegram/client';
 import type { SourceTrigger } from './rules';
 
@@ -17,7 +17,7 @@ export function escapeHtml(text: string): string {
 export interface SourceContext {
 	product: Pick<Product, 'id' | 'name'>;
 	store: Pick<Store, 'name'>;
-	source: Pick<Source, 'url' | 'sizeLabel'>;
+	source: Pick<Source, 'id' | 'url' | 'sizeLabel'>;
 }
 
 function triggerLine(trigger: SourceTrigger): string {
@@ -38,7 +38,29 @@ function triggerLine(trigger: SourceTrigger): string {
 			return trigger.previousListPriceCents === null
 				? 'Entrou em promoção'
 				: `A promoção mudou: o preço "De" era ${formatBrl(trigger.previousListPriceCents)}`;
+		case 'size_missing':
+			return sizeMissingLine(trigger);
 	}
+}
+
+function sizeMissingLine({ labels, since, onPage }: Extract<SourceTrigger, { type: 'size_missing' }>): string {
+	const one = labels.length === 1;
+	const what = one ? `O tamanho ${labels[0]} sumiu` : `Os tamanhos ${labels.join(', ')} sumiram`;
+	const state = one ? 'conta como esgotado' : 'contam como esgotados';
+	const keep = one ? `para seguir com o ${labels[0]}` : 'para seguir com eles';
+	const choice =
+		onPage.length > 0
+			? `Se a loja trocou o nome, toque no tamanho novo; ${keep}, toque em Manter.`
+			: `A página não mostra outro tamanho; ${keep}, toque em Manter.`;
+	return `${what} da página em ${formatDateTime(since)} e, desde então, ${state}. ${choice}`;
+}
+
+/** Os tamanhos da página, quatro por linha, e o "Manter" embaixo. */
+function sizeButtons(sourceId: number, onPage: readonly string[]): InlineButton[][] {
+	const buttons = onPage.map((label) => sizeButton(sourceId, label)).filter((b): b is InlineButton => b !== null);
+	const rows: InlineButton[][] = [];
+	for (let i = 0; i < buttons.length; i += 4) rows.push(buttons.slice(i, i + 4));
+	return [...rows, [keepSizeButton(sourceId)]];
 }
 
 function units(stock: number): string {
@@ -75,7 +97,9 @@ export function sourceAlertMessage(
 		...(state.availableSizes?.length ? [`Com estoque: ${escapeHtml(state.availableSizes.join(', '))}`] : []),
 	];
 	const html = [`<b>${escapeHtml(ctx.product.name)}</b>`, ...lines.map(escapeHtml), '', ...details].join('\n');
-	return { html, buttons: sourceButtons(ctx), ...(photoUrl && { photoUrl }) };
+	const missing = triggers.find((t): t is Extract<SourceTrigger, { type: 'size_missing' }> => t.type === 'size_missing');
+	const buttons = [...sourceButtons(ctx), ...(missing ? sizeButtons(ctx.source.id, missing.onPage) : [])];
+	return { html, buttons, ...(photoUrl && { photoUrl }) };
 }
 
 function failureDetail(outcome: Exclude<Outcome, 'ok' | 'store_closed'>, error: LastError): string {
