@@ -10,12 +10,10 @@ export default defineConfig({
 				wrangler: { configPath: './wrangler.jsonc' },
 				miniflare: {
 					// Os do .dev.vars são de verdade; com estes, nenhum teste fala com o bot real.
-					// LOG_COLO desligado: a busca do data center mudaria a contagem de fetch dos testes.
 					bindings: {
 						TEST_MIGRATIONS: migrations,
 						TELEGRAM_TOKEN: 'telegram-token-de-teste',
 						TELEGRAM_CHAT_ID: '0',
-						LOG_COLO: '0',
 					},
 				},
 			};

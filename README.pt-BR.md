@@ -10,10 +10,12 @@ Fiz para uso próprio, para algumas lojas online brasileiras. As mensagens do bo
 
 ## O que ele faz
 
-- `/add <link>` no Telegram mostra uma prévia do produto (foto, preços e tamanhos) e pergunta quais tamanhos monitorar. Um produto pode ser monitorado em várias lojas, e um link de loja pode monitorar vários tamanhos.
+- `/add <link>` no Telegram mostra uma prévia do produto (foto, preços e tamanhos) e pergunta quais tamanhos monitorar. Um link de loja pode monitorar vários tamanhos.
 - Cada link é checado mais ou menos a cada 30 minutos. Com estoque baixo, o intervalo cai para 10 minutos. Um tamanho esgotado é checado a cada 2 horas por padrão (a cada 30 minutos na Uoou e na Nuvemshop). As lojas Shopify são checadas a cada hora, porque algumas respondem checagens frequentes com uma página anti-robô. As falhas vão espaçando as tentativas até 6 horas, e um 429 com `Retry-After` espera pelo menos o tempo que a loja pede.
-- Alertas: preço-alvo atingido, queda de pelo menos 3% em relação à checagem anterior, preço promocional novo, tamanho de volta ao estoque, estoque baixo, loja mais barata para um produto, link falhando três vezes seguidas (seis quando a loja está bloqueando o robô, porque esses bloqueios vão e voltam ao longo do dia), e loja que fecha ou reabre.
+- Alertas: preço-alvo atingido, queda de pelo menos 3% em relação à checagem anterior, preço promocional novo, tamanho de volta ao estoque, estoque baixo, link falhando três vezes seguidas (seis quando a loja está bloqueando o robô, porque esses bloqueios vão e voltam ao longo do dia), e loja que fecha ou reabre.
 - Outros comandos: `/lista`, `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
+
+Planejado: monitorar o mesmo produto em várias lojas, com alerta quando uma delas for a mais barata. O banco já tem as tabelas para isso, mas o `/add` ainda cria um produto novo para cada link.
 
 ## Prints
 
@@ -42,7 +44,7 @@ O Worker faz pouco. Responde o `/health`, recebe o webhook do Telegram (conferin
 
 ## Decisões
 
-**As checagens rodam num Durable Object.** No plano grátis, cada chamada ao Worker tem 10 ms de CPU. A primeira checagem num isolate novo levou cerca de 6 ms no perfil, quase tudo para ler uma página de produto de 500 KB, o que deixa pouca folga. Uma chamada ao Durable Object tem 30 s. O Worker só repassa o cron e não lê página nenhuma (o P99 de CPU em produção fica perto de 1 ms). O objeto é criado com `locationHint: 'sam'`, então as páginas das lojas são buscadas da América do Sul, perto das lojas brasileiras.
+**As checagens rodam num Durable Object.** No plano grátis, cada chamada ao Worker tem 10 ms de CPU. A primeira checagem num isolate novo levou cerca de 6 ms no perfil, quase tudo para ler uma página de produto de 500 KB, o que deixa pouca folga. Uma chamada ao Durable Object tem 30 s. O Worker só repassa o cron e não lê página nenhuma (o P99 de CPU em produção fica perto de 1 ms). O objeto é criado com `locationHint: 'sam'`, mas a dica não leva o objeto para a América do Sul: o log mostra que ele roda em Chicago (ORD), e as páginas das lojas são buscadas de lá.
 
 **Um módulo por plataforma de loja.** As lojas que eu acompanho usam plataformas prontas de e-commerce, então um módulo serve para todas as lojas da mesma plataforma. Hoje são quatro:
 
@@ -71,7 +73,7 @@ Uma loja que não está na lista de domínios de nenhum módulo é reconhecida p
 | Links de loja    |                              | cerca de 90 com uma checagem a cada 30 minutos                  |
 | Leituras no D1   | 5 milhões de linhas por dia  | crescem com o histórico de preços; é o primeiro limite a vigiar |
 | Gravações no D1  | 100 mil linhas por dia       | baixas, por causa da regra do snapshot                          |
-| Pacote do Worker | 3 MB comprimido              | cerca de 126 KB antes da compressão                             |
+| Pacote do Worker | 3 MB comprimido              | cerca de 133 KB, 35 KB comprimido                               |
 
 ## Como rodar localmente
 
@@ -95,7 +97,7 @@ npm run format:check
 
 ## CI/CD
 
-O [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) roda em todo PR e em todo push na `main`: typecheck, Prettier, testes e um `wrangler deploy --dry-run`, que pega erro de build e o tamanho do pacote.
+O [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) roda em todo PR e em todo push na `main`: typecheck, Prettier, testes e um `wrangler deploy --dry-run`, que pega erro de build e mostra o tamanho do pacote. O limite de 3 MB só é cobrado pela Cloudflare no deploy de verdade.
 
 O push na `main` também publica, no ambiente `production`, que guarda os secrets da Cloudflare e só aceita a `main`. Antes do deploy, o job lista as migrações já aplicadas no D1 remoto e roda o [`scripts/check-migrations.mjs`](scripts/check-migrations.mjs). Uma migração pendente com `DROP`, `DELETE`, `TRUNCATE`, `RENAME`, `UPDATE` ou `REPLACE` trava o deploy e é aplicada na mão. Nas outras, o job mostra um marcador do Time Travel do D1, aplica as migrações e só então publica o Worker.
 

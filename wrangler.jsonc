@@ -15,8 +15,6 @@
 	"vars": {
 		// Rotas /dev/*: desligadas. Para um teste, DEV_ROUTES=1 no .dev.vars ou wrangler deploy --var DEV_ROUTES:1.
 		"DEV_ROUTES": "0",
-		// Log "data center" do Checker, uma vez por instância (src/scheduler/colo.ts). Os testes desligam.
-		"LOG_COLO": "1",
 	},
 	"d1_databases": [
 		{

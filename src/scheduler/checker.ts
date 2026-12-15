@@ -6,7 +6,6 @@ import { type Preview, previewPage } from '../check/preview';
 import { fetchPage } from '../fetcher';
 import { getAdapter } from '../stores/registry';
 import { notifierFromEnv } from '../telegram/client';
-import { lookupColo } from './colo';
 import { type RunReport, runDueChecks } from './run';
 
 /**
@@ -16,12 +15,8 @@ import { type RunReport, runDueChecks } from './run';
  * no D1.
  */
 export class Checker extends DurableObject<Env> {
-	/** Se o data center desta instância já foi para o log. Fica na memória, então vale até a instância dormir. */
-	private coloLogged = false;
-
 	/** Uma execução do agendador. */
 	async runDue(now: number): Promise<RunReport> {
-		const colo = this.logColoOnce();
 		const report = await runDueChecks(this.env.DB, now, this.deps());
 		// O D1 só guarda o último resultado de cada fonte; o histórico das checagens fica no log.
 		for (const store of report.stores) {
@@ -35,16 +30,12 @@ export class Checker extends DurableObject<Env> {
 		for (const { subject, id, message } of report.errors) {
 			console.error(`checagem da ${subject === 'store' ? 'loja' : 'fonte'} ${id} falhou: ${message}`);
 		}
-		await colo;
 		return report;
 	}
 
 	/** Checa uma fonte agora, fora da fila. Os alertas saem como numa checagem do Cron. */
 	async checkOne(sourceId: number, now: number): Promise<CheckReport> {
-		const colo = this.logColoOnce();
-		const report = await checkSource(this.env.DB, sourceId, now, this.deps());
-		await colo;
-		return report;
+		return checkSource(this.env.DB, sourceId, now, this.deps());
 	}
 
 	/** Checa a home de uma loja agora, fora da fila. */
@@ -60,17 +51,6 @@ export class Checker extends DurableObject<Env> {
 		const adapter = adapterId === undefined ? undefined : getAdapter(adapterId);
 		if (adapterId !== undefined && !adapter) throw new Error(`módulo de loja "${adapterId}" não registrado`);
 		return previewPage(url, adapter, fetchPage);
-	}
-
-	/**
-	 * Grava no log, uma vez por instância, de qual data center saem as buscas às
-	 * lojas. Roda junto com as checagens, sem atrasar nenhuma, e nunca falha.
-	 * Desligado nos testes (`LOG_COLO`), para não contar como busca.
-	 */
-	private async logColoOnce(): Promise<void> {
-		if (this.env.LOG_COLO !== '1' || this.coloLogged) return;
-		this.coloLogged = true;
-		console.log({ message: 'data center', colo: await lookupColo() });
 	}
 
 	private deps(): Partial<CheckDeps> {
@@ -112,10 +92,12 @@ export interface CheckerApi {
 }
 
 /**
- * Todas as chamadas vão para a mesma instância, criada na América do Sul, perto
- * das lojas. A dica de local só vale quando a instância nasce: a primeira,
- * `checker`, nasceu fora da América do Sul e ficou sem uso (o estado fica no D1,
- * nada se perde). O log "data center" mostra onde a instância está.
+ * Todas as chamadas vão para a mesma instância. A dica `sam` não leva a
+ * instância para a América do Sul: segundo a documentação da Cloudflare, um
+ * Durable Object com essa dica nasce no leste da América do Norte, e o log de
+ * 14/12/2026 mostrou o `checker-sam` em ORD (Chicago). Fica assim porque trocar o
+ * nome criaria outra instância sem ganho. A primeira, `checker`, ficou sem uso (o
+ * estado fica no D1, nada se perdeu).
  */
 export function getChecker(env: { CHECKER: DurableObjectNamespace<Checker> }): DurableObjectStub<Checker> {
 	return env.CHECKER.getByName('checker-sam', { locationHint: 'sam' });
