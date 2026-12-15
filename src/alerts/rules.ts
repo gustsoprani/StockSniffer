@@ -32,7 +32,9 @@ export type SourceTrigger =
 	| { type: 'price_drop'; kind: ReferencePrice['kind']; fromCents: number; toCents: number; lowestEver: boolean }
 	| { type: 'promo'; listPriceCents: number; previousListPriceCents: number | null }
 	/** `labels`: os meus tamanhos que sumiram; `onPage`: os que a página mostra agora, para os botões. */
-	| { type: 'size_missing'; labels: string[]; since: number; onPage: string[] };
+	| { type: 'size_missing'; labels: string[]; since: number; onPage: string[] }
+	/** A leitura que não batia com a anterior virou a base. `reason`: o que não bateu. */
+	| { type: 'new_baseline'; reason: string };
 
 /** Os meus tamanhos que não aparecem na página e desde quando. Sem `missing`, todos aparecem. */
 export interface MissingSizes {
@@ -57,6 +59,12 @@ export interface SourceAlertInput {
 	/** Tamanhos fora da página. Sem o campo, a regra de tamanho sumido não roda. */
 	sizes?: MissingSizes;
 	now?: number;
+	/**
+	 * A leitura virou a base depois de SUSPECT_ACCEPT_AT leituras que não
+	 * batiam com a anterior, com o motivo. Vem com `previous` nulo: vale como a
+	 * primeira checagem.
+	 */
+	newBaseline?: string;
 }
 
 export interface SourceAlertPlan extends AlertChanges {
@@ -64,14 +72,15 @@ export interface SourceAlertPlan extends AlertChanges {
 	notify: SourceTrigger[];
 }
 
-/** O que muda a decisão de comprar vem primeiro. */
+/** O que muda a decisão de comprar vem primeiro. A leitura nova vem antes de tudo, porque explica o resto. */
 const TRIGGER_ORDER: Record<SourceTrigger['type'], number> = {
-	restock: 0,
-	low_stock: 1,
-	target_price: 2,
-	price_drop: 3,
-	promo: 4,
-	size_missing: 5,
+	new_baseline: 0,
+	restock: 1,
+	low_stock: 2,
+	target_price: 3,
+	price_drop: 4,
+	promo: 5,
+	size_missing: 6,
 };
 
 export function planSourceAlerts({
@@ -83,8 +92,10 @@ export function planSourceAlerts({
 	previousAvailableSizes,
 	sizes,
 	now,
+	newBaseline,
 }: SourceAlertInput): SourceAlertPlan {
 	const plan: SourceAlertPlan = { notify: [], open: [], clear: [] };
+	if (newBaseline !== undefined) plan.notify.push({ type: 'new_baseline', reason: newBaseline });
 	// Na primeira checagem só se grava a linha de base. A exceção é o preço-alvo.
 	const firstCheck = previous === null;
 	const price = referencePrice(current);
@@ -136,9 +147,11 @@ export function planSourceAlerts({
 	}
 
 	// Tamanho fora da página há SIZE_MISSING_ALERT_MS: um aviso só, que encerra em silêncio quando todos voltam.
+	// Com a leitura nova virando a base, a troca de grade já foi confirmada, e o aviso sai junto.
 	if (sizes && now !== undefined) {
 		const missing = sizes.missing.length > 0;
-		if (missing && now - sizes.since >= SIZE_MISSING_ALERT_MS && !active.has('size_missing')) {
+		const due = newBaseline !== undefined || now - sizes.since >= SIZE_MISSING_ALERT_MS;
+		if (missing && due && !active.has('size_missing')) {
 			plan.notify.push({ type: 'size_missing', labels: [...sizes.missing], since: sizes.since, onPage: [...sizes.onPage] });
 			// O botão de troca lê daqui quais tamanhos tirar.
 			plan.open.push({ type: 'size_missing', value: joinSizeLabels(sizes.missing) });

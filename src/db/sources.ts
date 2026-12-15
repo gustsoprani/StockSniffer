@@ -20,6 +20,8 @@ interface SourceRow {
 	image_url: string | null;
 	notify_attempts: number;
 	size_missing_since: number | null;
+	suspect_count: number;
+	jump_seen_at: number | null;
 	created_at: number;
 }
 
@@ -44,6 +46,8 @@ function toSource(row: SourceRow): Source {
 		imageUrl: row.image_url,
 		notifyAttempts: row.notify_attempts,
 		sizeMissingSince: row.size_missing_since,
+		suspectCount: row.suspect_count,
+		jumpSeenAt: row.jump_seen_at,
 		createdAt: row.created_at,
 	};
 }
@@ -129,9 +133,10 @@ export async function postponeSources(db: D1Database, ids: readonly number[], un
 }
 
 /**
- * Grava uma checagem ok: estado atual da fonte, fail_count e tentativas de
- * alerta zerados, sem erro, desde quando falta tamanho na página e a próxima
- * checagem. Sem `imageUrl` nesta checagem, a foto anterior fica.
+ * Grava uma checagem ok: estado atual da fonte, fail_count, tentativas de
+ * alerta e leituras suspeitas zerados, sem erro e sem salto esperando
+ * confirmação, desde quando falta tamanho na página e a próxima checagem. Sem
+ * `imageUrl` nesta checagem, a foto anterior fica.
  */
 export async function saveCheckSuccess(
 	db: D1Database,
@@ -145,7 +150,7 @@ export async function saveCheckSuccess(
 			`UPDATE sources SET
 			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, notify_attempts = 0, next_check_at = ?,
 			   price_cents = ?, pix_price_cents = ?, list_price_cents = ?, available = ?, stock = ?,
-			   image_url = COALESCE(?, image_url), size_missing_since = ?
+			   image_url = COALESCE(?, image_url), size_missing_since = ?, suspect_count = 0, jump_seen_at = NULL
 			 WHERE id = ?`,
 		)
 		.bind(
@@ -164,24 +169,25 @@ export async function saveCheckSuccess(
 }
 
 /**
- * Checagem ok cujo alerta não saiu (o Telegram falhou). Atualiza a agenda, as
- * tentativas e desde quando falta tamanho, mas não o estado: a próxima
- * checagem compara de novo com o estado anterior e tenta mandar o alerta outra vez.
+ * Checagem ok que não vale ainda: o alerta não saiu (o Telegram falhou) ou a
+ * leitura tem um salto esperando a segunda. Atualiza a agenda, as tentativas,
+ * desde quando falta tamanho, as leituras suspeitas e o salto, mas não o
+ * estado: a próxima checagem compara de novo com o estado anterior.
  */
 export async function saveCheckOkKeepingState(
 	db: D1Database,
 	sourceId: number,
-	check: { nextCheckAt: number; notifyAttempts: number; sizeMissingSince: number | null },
+	check: { nextCheckAt: number; notifyAttempts: number; sizeMissingSince: number | null; suspectCount: number; jumpSeenAt: number | null },
 	now: number,
 ): Promise<void> {
 	await db
 		.prepare(
 			`UPDATE sources SET
 			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, notify_attempts = ?, next_check_at = ?,
-			   size_missing_since = ?
+			   size_missing_since = ?, suspect_count = ?, jump_seen_at = ?
 			 WHERE id = ?`,
 		)
-		.bind(now, check.notifyAttempts, check.nextCheckAt, check.sizeMissingSince, sourceId)
+		.bind(now, check.notifyAttempts, check.nextCheckAt, check.sizeMissingSince, check.suspectCount, check.jumpSeenAt, sourceId)
 		.run();
 }
 
@@ -229,6 +235,8 @@ export interface CheckFailure {
 	/** Falhas seguidas, já contando esta quando ela conta como falha. */
 	failCount: number;
 	nextCheckAt: number;
+	/** Só na leitura suspeita: as seguidas, já contando esta. As outras falhas não mexem na contagem. */
+	suspectCount?: number;
 }
 
 /** Grava uma checagem que não deu ok. O último estado conhecido (preços e estoque) continua o mesmo. */
@@ -236,10 +244,19 @@ export async function saveCheckFailure(db: D1Database, sourceId: number, failure
 	await db
 		.prepare(
 			`UPDATE sources SET
-			   last_checked_at = ?, last_outcome = ?, last_error = ?, fail_count = ?, next_check_at = ?
+			   last_checked_at = ?, last_outcome = ?, last_error = ?, fail_count = ?, next_check_at = ?,
+			   suspect_count = COALESCE(?, suspect_count)
 			 WHERE id = ?`,
 		)
-		.bind(now, failure.outcome, JSON.stringify(failure.error), failure.failCount, failure.nextCheckAt, sourceId)
+		.bind(
+			now,
+			failure.outcome,
+			JSON.stringify(failure.error),
+			failure.failCount,
+			failure.nextCheckAt,
+			failure.suspectCount ?? null,
+			sourceId,
+		)
 		.run();
 }
 

@@ -40,6 +40,7 @@ export const OUTCOME_LABELS: Record<Outcome, string> = {
 	module_broken: 'o módulo não conseguiu ler a página',
 	unknown_page: 'página desconhecida',
 	network_error: 'erro de rede',
+	suspect: 'leitura que não bate com a anterior',
 };
 
 const ALERT_LABELS: Record<AlertType, string> = {
@@ -53,6 +54,7 @@ const ALERT_LABELS: Record<AlertType, string> = {
 	store_closed: 'loja fechada',
 	store_reopened: 'loja reabriu',
 	size_missing: 'tamanho sumido da página',
+	new_baseline: 'leitura nova como base',
 };
 
 export function text(plain: string): TelegramMessage {
@@ -308,7 +310,9 @@ function sourceSummary(s: SourceWithStore): string {
 function reportSummary(report: CheckReport): string {
 	const next = `Próxima checagem: ${formatDateTime(report.nextCheckAt)}.`;
 	if (report.outcome === 'ok' && report.state) {
-		return `${sizeText(report.state.available, report.state.stock)} · ${pricesText(report.state)}. ${next}`;
+		// Salto de valor esperando a segunda leitura: o que aparece aqui ainda não foi gravado.
+		const pending = report.jump?.confirmed === false ? ' (mudança grande, a confirmar)' : '';
+		return `${sizeText(report.state.available, report.state.stock)} · ${pricesText(report.state)}${pending}. ${next}`;
 	}
 	const detail = report.error ? ` (${report.error.message})` : '';
 	return `${OUTCOME_LABELS[report.outcome]}${detail}. ${next}`;

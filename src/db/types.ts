@@ -9,7 +9,17 @@ import type { SizeState } from '../stores/types';
 export type { SizeState };
 
 /** Resultado de uma checagem (seção 7.4 do PROJETO.md). */
-export const OUTCOMES = ['ok', 'store_closed', 'product_removed', 'blocked', 'module_broken', 'unknown_page', 'network_error'] as const;
+export const OUTCOMES = [
+	'ok',
+	'store_closed',
+	'product_removed',
+	'blocked',
+	'module_broken',
+	'unknown_page',
+	'network_error',
+	// A página foi lida, mas não bate com a leitura anterior (v2.6). Não vem do `classify`.
+	'suspect',
+] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
 export const ALERT_TYPES = [
@@ -23,6 +33,7 @@ export const ALERT_TYPES = [
 	'store_closed',
 	'store_reopened',
 	'size_missing',
+	'new_baseline',
 ] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
 
@@ -93,6 +104,10 @@ export interface Source {
 	notifyAttempts: number;
 	/** Desde quando algum dos meus tamanhos não aparece na página; nulo quando todos aparecem. */
 	sizeMissingSince: number | null;
+	/** Leituras seguidas que não bateram com a anterior. Zera numa leitura que bate ou quando a nova vira a base. */
+	suspectCount: number;
+	/** Quando uma leitura com salto de preço ou de estoque ficou esperando a segunda; nulo sem nenhuma. */
+	jumpSeenAt: number | null;
 	createdAt: number;
 }
 

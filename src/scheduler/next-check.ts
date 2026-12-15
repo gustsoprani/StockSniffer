@@ -4,6 +4,7 @@ import {
 	FAILURE_BACKOFF_MAX_MS,
 	FAILURE_BACKOFF_START_MS,
 	INTERVAL_JITTER,
+	JUMP_RECHECK_MS,
 	LOW_STOCK_INTERVAL_MS,
 	LOW_STOCK_THRESHOLD,
 	NOTIFY_RETRY_MAX,
@@ -74,6 +75,11 @@ export function notifyRetryAt(attempts: number, normalAt: number, now: number, r
 	const quick = attempts <= NOTIFY_RETRY_MAX ? now + withJitter(NOTIFY_RETRY_START_MS * 2 ** (attempts - 1), random) : normalAt;
 	const at = Math.min(quick, normalAt);
 	return retryAfterMs === undefined ? at : Math.max(at, now + retryAfterMs);
+}
+
+/** Segunda leitura de um salto de valor (v2.6): 2 a 3 min depois. */
+export function jumpRecheckAt(now: number, random: () => number): number {
+	return now + withJitter(JUMP_RECHECK_MS, random);
 }
 
 /**

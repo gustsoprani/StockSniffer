@@ -117,6 +117,27 @@ export const BLOCKED_FAILING_ALERT_AT = 6;
  */
 export const SIZE_MISSING_ALERT_MS = 2 * 24 * 60 * MINUTE;
 
+// Checagem suspeita (v2.6).
+
+/**
+ * Leituras seguidas que não batem com a anterior (nenhum tamanho em comum, ou
+ * os mesmos tamanhos com outros ids) até a nova virar a base, com um aviso.
+ * Antes disso, elas contam como falha e não geram alerta nem gravam estado. Ler
+ * de novo logo não adianta: um módulo que lê errado erra igual.
+ */
+export const SUSPECT_ACCEPT_AT = 3;
+
+/**
+ * Salto do preço de referência que só vale depois de uma segunda leitura, em %
+ * do preço anterior. Inteiros, para a conta ser exata. Um preço lido errado e
+ * gravado viraria alerta falso de queda, na hora ou quando a leitura certa voltasse.
+ */
+export const PRICE_JUMP_DROP_PERCENT = 50;
+export const PRICE_JUMP_RISE_PERCENT = 100;
+
+/** Espera até a segunda leitura de um salto de valor. Com a variação de ±15%, fica entre 2,1 e 2,9 min. */
+export const JUMP_RECHECK_MS = 2.5 * MINUTE;
+
 // Saúde do robô e resumo semanal.
 
 /**

@@ -60,6 +60,8 @@ export interface PageReading {
 	previousAvailableSizes?: readonly string[] | null;
 	/** Meus tamanhos fora da página. */
 	sizes?: MissingSizes;
+	/** A leitura virou a base depois de leituras suspeitas seguidas, com o motivo. Ela não é comparada com o estado anterior. */
+	newBaseline?: string;
 }
 
 /**
@@ -81,7 +83,7 @@ export async function sendSourceAlerts(
 		listActiveAlertTypes(db, 'source', source.id),
 	]);
 	const plan = planSourceAlerts({
-		previous: previousState(source),
+		previous: page.newBaseline === undefined ? previousState(source) : null,
 		current: state,
 		targetPriceCents: product.targetPriceCents,
 		history,
@@ -89,6 +91,7 @@ export async function sendSourceAlerts(
 		previousAvailableSizes: page.previousAvailableSizes,
 		sizes: page.sizes,
 		now,
+		newBaseline: page.newBaseline,
 	});
 	const changes = { open: plan.open, clear: plan.clear };
 	if (plan.notify.length === 0) return { changes };
