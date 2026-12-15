@@ -6,8 +6,8 @@ import { NOW } from './helpers';
 
 describe('products', () => {
 	it('cria e lê, com preço-alvo opcional', async () => {
-		const p = await createProduct(env.DB, { name: 'Jorts', desiredSize: 'M' }, NOW);
-		expect(p).toEqual({ id: p.id, name: 'Jorts', desiredSize: 'M', targetPriceCents: null, active: true, createdAt: NOW });
+		const p = await createProduct(env.DB, { name: 'Bermuda de teste', desiredSize: 'M' }, NOW);
+		expect(p).toEqual({ id: p.id, name: 'Bermuda de teste', desiredSize: 'M', targetPriceCents: null, active: true, createdAt: NOW });
 		expect(await getProduct(env.DB, p.id)).toEqual(p);
 
 		const comAlvo = await createProduct(env.DB, { name: 'Calça', desiredSize: '42', targetPriceCents: 25000 }, NOW);

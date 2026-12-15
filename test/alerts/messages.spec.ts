@@ -3,7 +3,7 @@ import { escapeHtml, sourceAlertMessage, sourceFailingMessage, storeClosedMessag
 import type { SourceState } from '../../src/db/types';
 
 const CTX = {
-	product: { id: 7, name: 'Calça <baggy> & cia' },
+	product: { id: 7, name: 'Calça <teste> & cia' },
 	store: { name: 'Loja Exemplo' },
 	source: { url: 'https://loja.example/p/calca', sizeLabel: '42' },
 };
@@ -28,7 +28,7 @@ describe('sourceAlertMessage', () => {
 		const message = sourceAlertMessage(CTX, STATE, [{ type: 'restock' }, { type: 'low_stock', stock: 1 }]);
 		expect(message.html).toBe(
 			[
-				'<b>Calça &lt;baggy&gt; &amp; cia</b>',
+				'<b>Calça &lt;teste&gt; &amp; cia</b>',
 				'Voltou ao estoque',
 				'Última unidade',
 				'',
@@ -72,7 +72,7 @@ describe('sourceAlertMessage', () => {
 			],
 		);
 		expect(html.split('\n')).toEqual([
-			'<b>Calça &lt;baggy&gt; &amp; cia</b>',
+			'<b>Calça &lt;teste&gt; &amp; cia</b>',
 			'O preço caiu 10%: de R$ 300,00 para R$ 270,00',
 			'Entrou em promoção',
 			'',
@@ -91,7 +91,7 @@ describe('sourceFailingMessage', () => {
 		});
 		expect(message.html).toBe(
 			[
-				'<b>Fonte com problema: Calça &lt;baggy&gt; &amp; cia</b>',
+				'<b>Fonte com problema: Calça &lt;teste&gt; &amp; cia</b>',
 				'Loja Exemplo · tamanho 42',
 				'3 falhas seguidas. A página não parece de produto: HTTP 200, título &quot;Nova&quot;, URL final https://loja.example/x.',
 			].join('\n'),

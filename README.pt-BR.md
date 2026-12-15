@@ -105,9 +105,9 @@ O push na `main` também publica, no ambiente `production`, que guarda os secret
 
 ## Como criar um módulo de loja
 
-1. Salve uma página de produto (ou o JSON de produto da loja) em `test/fixtures/raw/`, que o Git ignora.
+1. Salve a página de um produto que você não monitora (ou o JSON de produto da loja) em `test/fixtures/raw/`, que o Git ignora.
 2. Reduza para uma fixture pequena, só com o que o parser lê, e troque os nomes de produtos e lojas (veja `scripts/reduce-*-fixture.mjs` e `scripts/anonymize-fixture.mjs`).
-3. Escreva `src/stores/<plataforma>.ts` implementando o `StoreAdapter` de [`src/stores/types.ts`](src/stores/types.ts): `isProductPage`, `parse` e, se precisar, `detect`, `dataUrl`, `detectClosed` e `soldOutIntervalMs`.
+3. Escreva `src/stores/<plataforma>.ts` implementando o `StoreAdapter` de [`src/stores/types.ts`](src/stores/types.ts): `isProductPage`, `parse` e, se precisar, `detect`, `dataUrl`, `detectClosed`, `soldOutIntervalMs` e `checkIntervalMs`.
 4. Acrescente o módulo ao `ADAPTERS` em [`src/stores/registry.ts`](src/stores/registry.ts) e escreva os testes em `test/stores/`.
 
 O bot só vê o que um visitante anônimo vê. Os módulos nunca usam conta, token ou convite de loja.
