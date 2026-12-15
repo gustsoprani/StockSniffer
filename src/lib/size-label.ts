@@ -10,6 +10,11 @@ export function splitSizeLabel(sizeLabel: string): string[] {
 	return sizeLabel.split(SEPARATOR);
 }
 
+/** O mesmo tamanho, sem diferenciar maiúsculas nem espaços nas pontas. */
+export function sameSizeLabel(a: string, b: string): boolean {
+	return a.trim().toUpperCase() === b.trim().toUpperCase();
+}
+
 export function joinSizeLabels(labels: readonly string[]): string {
 	return labels.join(SEPARATOR);
 }

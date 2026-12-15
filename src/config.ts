@@ -109,6 +109,14 @@ export const SOURCE_FAILING_ALERT_AT = 3;
  */
 export const BLOCKED_FAILING_ALERT_AT = 6;
 
+/**
+ * Tempo com um dos meus tamanhos fora da página até o aviso de tamanho sumido.
+ * Os quatro módulos leem os tamanhos esgotados também, então sumir quer dizer
+ * que a loja trocou o nome do tamanho ou tirou ele da grade. Dois dias dão
+ * folga para uma página que a loja está editando.
+ */
+export const SIZE_MISSING_ALERT_MS = 2 * 24 * 60 * MINUTE;
+
 // Saúde do robô e resumo semanal.
 
 /**

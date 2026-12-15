@@ -1,12 +1,11 @@
 import { SNAPSHOT_MAX_AGE_MS } from '../config';
 import type { Snapshot, SourceState } from '../db/types';
-import { splitSizeLabel } from '../lib/size-label';
+import { sameSizeLabel, splitSizeLabel } from '../lib/size-label';
 import type { ProductSnapshot, SizeState } from '../stores/types';
 
 /** O tamanho com este rótulo, sem diferenciar maiúsculas nem espaços nas pontas. */
 export function findSize(sizes: SizeState[], label: string): SizeState | undefined {
-	const wanted = label.trim().toUpperCase();
-	return sizes.find((s) => s.label.trim().toUpperCase() === wanted);
+	return sizes.find((s) => sameSizeLabel(s.label, label));
 }
 
 /**
@@ -33,6 +32,14 @@ export function toSourceState(snapshot: ProductSnapshot, sizeLabel: string): Sou
 	};
 	if (labels.length > 1) state.availableSizes = inStock.map((s) => s.label);
 	return state;
+}
+
+/**
+ * Quais dos meus tamanhos não aparecem na página. Os módulos leem também os
+ * tamanhos esgotados, então um rótulo que falta foi trocado ou saiu da grade.
+ */
+export function missingSizeLabels(sizes: SizeState[], sizeLabel: string): string[] {
+	return splitSizeLabel(sizeLabel).filter((label) => findSize(sizes, label) === undefined);
 }
 
 /** Quais dos meus tamanhos dá para comprar, com o rótulo da página. */

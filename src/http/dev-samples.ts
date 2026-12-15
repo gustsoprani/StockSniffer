@@ -15,10 +15,10 @@ const BROKEN_PHOTO = 'https://example.com/foto.jpg';
 export function sampleMessages(now: number): TelegramMessage[] {
 	const store = { name: 'Loja Exemplo', domain: 'example.com' };
 	const ctx = {
-		// Nenhum produto tem id 0: o "Pausar" das amostras responde que o produto não existe.
+		// Nenhum produto nem fonte tem id 0: os botões das amostras respondem que eles não existem.
 		product: { id: 0, name: 'Calça de exemplo' },
 		store,
-		source: { url: 'https://example.com/produto/calca', sizeLabel: '42' },
+		source: { id: 0, url: 'https://example.com/produto/calca', sizeLabel: '42' },
 	};
 	return [
 		{
@@ -44,6 +44,9 @@ export function sampleMessages(now: number): TelegramMessage[] {
 			],
 			BROKEN_PHOTO,
 		),
+		sourceAlertMessage(ctx, { priceCents: 26242, pixPriceCents: 24930, listPriceCents: null, available: false, stock: null }, [
+			{ type: 'size_missing', labels: ['42'], since: now - 2 * 24 * HOUR, onPage: ['P', 'M', 'G', 'GG'] },
+		]),
 		sourceFailingMessage(ctx, {
 			outcome: 'unknown_page',
 			error: {

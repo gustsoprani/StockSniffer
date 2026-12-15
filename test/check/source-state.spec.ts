@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findSize, shouldRecordSnapshot, toSourceState } from '../../src/check/source-state';
+import { findSize, missingSizeLabels, shouldRecordSnapshot, toSourceState } from '../../src/check/source-state';
 import { SNAPSHOT_MAX_AGE_MS } from '../../src/config';
 import type { Snapshot, SourceState } from '../../src/db/types';
 import { parseNuvemshop } from '../../src/stores/nuvemshop';
@@ -10,6 +10,16 @@ import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
 const HOUR = 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 10, 30, 12, 0, 0);
+
+describe('missingSizeLabels', () => {
+	const sizes = parseUoou(parcial).sizes;
+
+	it('os meus tamanhos que não aparecem na página, sem diferenciar maiúsculas', () => {
+		expect(missingSizeLabels(sizes, '42')).toEqual([]);
+		expect(missingSizeLabels(sizes, ' 42 |56|GG')).toEqual(['56', 'GG']);
+		expect(missingSizeLabels([{ label: 'gg', available: false }], 'GG')).toEqual([]);
+	});
+});
 
 describe('findSize', () => {
 	const sizes = [
