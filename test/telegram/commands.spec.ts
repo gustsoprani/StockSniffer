@@ -370,6 +370,26 @@ describe('/checar', () => {
 		expect(await getSource(env.DB, source.id)).toMatchObject({ lastCheckedAt: NOW, nextCheckAt: NOW + 10 * MINUTE, imageUrl: PHOTO });
 	});
 
+	it('salto de valor esperando a segunda leitura: a resposta diz que ainda falta confirmar', async () => {
+		const { product } = await seed(env.DB);
+		const s = setup();
+		s.ctx.checker = {
+			...s.ctx.checker,
+			checkOne: async (id, now) => ({
+				sourceId: id,
+				outcome: 'ok',
+				state: { priceCents: 29741, pixPriceCents: 9990, listPriceCents: null, available: true, stock: 2 },
+				snapshotRecorded: false,
+				nextCheckAt: now + 3 * MINUTE,
+				jump: { type: 'price_drop', confirmed: false },
+			}),
+		};
+		await s.run(`/checar ${product.id}`);
+		expect(s.sent.at(-1)?.html.split('\n')[1]).toBe(
+			'Loja Exemplo: 2 unidades · Pix R$ 99,90 · cartão R$ 297,41 (mudança grande, a confirmar). Próxima checagem: 30/11 às 09:03.',
+		);
+	});
+
 	it('loja fechada fica de fora; erro do Checker vira uma linha da resposta', async () => {
 		const { product, store } = await seed(env.DB);
 		await createSource(

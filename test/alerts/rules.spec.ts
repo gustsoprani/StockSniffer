@@ -225,3 +225,30 @@ describe('planSourceAlerts: tamanho sumido', () => {
 		expect(types(p)).toEqual(['restock', 'size_missing']);
 	});
 });
+
+describe('planSourceAlerts: leitura nova como base', () => {
+	const reason = 'nenhum tamanho em comum (antes: 40, 42; agora: P, M)';
+	const FIRST = { previous: null, history: { lowestPixCents: null, lowestCardCents: null, lastListPriceCents: null } };
+
+	it('avisa a troca, antes de tudo, e vale como a primeira checagem', () => {
+		const p = plan({ ...FIRST, current: state({ stock: 2 }), targetPriceCents: 29000, newBaseline: reason });
+		expect(types(p)).toEqual(['new_baseline', 'target_price']);
+		expect(p.notify[0]).toEqual({ type: 'new_baseline', reason });
+		// O estoque baixo abre em silêncio, como na primeira checagem.
+		expect(p.open).toEqual([
+			{ type: 'target_price', value: '28500' },
+			{ type: 'low_stock', value: '2' },
+		]);
+	});
+
+	it('o meu tamanho fora da grade nova: o aviso de tamanho sumido sai junto, sem esperar os 2 dias', () => {
+		const esgotado = state({ available: false, stock: null });
+		const sizes = { missing: ['42'], since: NOW, onPage: ['P', 'M'] };
+		const p = plan({ ...FIRST, current: esgotado, sizes, now: NOW, newBaseline: reason });
+		expect(p.notify).toEqual([
+			{ type: 'new_baseline', reason },
+			{ type: 'size_missing', labels: ['42'], since: NOW, onPage: ['P', 'M'] },
+		]);
+		expect(p.open).toEqual([{ type: 'size_missing', value: '42' }]);
+	});
+});

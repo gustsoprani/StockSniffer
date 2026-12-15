@@ -5,7 +5,7 @@ import type { CheckDeps } from '../../src/check/deps';
 import { getActiveAlert, listActiveAlertTypes } from '../../src/db/alerts';
 import { getLatestSnapshot } from '../../src/db/snapshots';
 import { getSource } from '../../src/db/sources';
-import type { PageFetcher } from '../../src/fetcher';
+import { FetchError, type PageFetcher } from '../../src/fetcher';
 import type { FetchedPage } from '../../src/stores/types';
 import { type Notifier, TelegramError, type TelegramMessage } from '../../src/telegram/client';
 import { NOW, seed } from '../db/helpers';
@@ -283,5 +283,165 @@ describe('tamanho sumido', () => {
 		await checkSource(env.DB, source.id, failed.nextCheckAt, deps(page(), bot.notify));
 		expect(bot.sent).toHaveLength(1);
 		expect(bot.sent[0].html).toContain('sumiu da página em 30/11 às 09:00');
+	});
+});
+
+describe('leitura que não bate com a anterior', () => {
+	const NUMBERS = ['36', '38', '40', '42', '44', '46', '48', '50', '52', '54'];
+	const LETTERS = ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XGG', 'G1', 'G2', 'G3'];
+
+	/** A fixture com a grade em letras. Com `newIds`, os tamanhos com estoque (42 e 48) também mudam de id. */
+	function letters({ newIds }: { newIds: boolean }): PageFetcher {
+		let html = NUMBERS.reduce((h, n, i) => h.replaceAll(`"value":"${n}"`, `"value":"${LETTERS[i]}"`), parcial);
+		if (newIds) html = html.replaceAll('3610905', '9990905').replaceAll('3610908', '9990908');
+		return page({ html });
+	}
+
+	it('não avisa nem grava; na 3ª seguida vira a base, com o aviso e os botões de tamanho', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		const other = letters({ newIds: true });
+
+		const first = await checkSource(env.DB, source.id, NOW + HOUR, deps(other, bot.notify));
+		expect(first).toMatchObject({ outcome: 'suspect', snapshotRecorded: false, nextCheckAt: NOW + HOUR + 15 * MINUTE });
+		expect(first.error?.message).toBe(`nenhum tamanho em comum (antes: ${NUMBERS.join(', ')}; agora: ${LETTERS.join(', ')})`);
+		expect(await getSource(env.DB, source.id)).toMatchObject({ suspectCount: 1, failCount: 1, lastOutcome: 'suspect', stock: 2 });
+
+		const second = await checkSource(env.DB, source.id, first.nextCheckAt, deps(other, bot.notify));
+		expect(second.outcome).toBe('suspect');
+		expect(bot.sent).toEqual([]);
+
+		const third = await checkSource(env.DB, source.id, second.nextCheckAt, deps(other, bot.notify));
+		expect(third).toMatchObject({
+			outcome: 'ok',
+			newBaseline: true,
+			snapshotRecorded: true,
+			missingSizes: ['42'],
+			alerts: { types: ['new_baseline', 'size_missing'] },
+		});
+		expect(bot.sent).toHaveLength(1);
+		expect(bot.sent[0].html).toContain('Em 3 checagens seguidas, a leitura da página não bateu com a anterior: nenhum tamanho em comum');
+		expect(bot.sent[0].html).toContain('O tamanho 42 sumiu da página');
+		expect(bot.sent[0].buttons?.at(-1)).toEqual([{ text: 'Manter', callbackData: `keep:${source.id}` }]);
+		expect(await getSource(env.DB, source.id)).toMatchObject({
+			suspectCount: 0,
+			failCount: 0,
+			lastOutcome: 'ok',
+			available: false,
+			sizeMissingSince: second.nextCheckAt,
+		});
+		expect((await getLatestSnapshot(env.DB, source.id))?.sizes.map((s) => s.label)).toEqual(LETTERS);
+		expect(await listActiveAlertTypes(env.DB, 'source', source.id)).toEqual(new Set(['size_missing']));
+
+		// Daqui em diante, a grade nova é a referência.
+		const fourth = await checkSource(env.DB, source.id, third.nextCheckAt, deps(other, bot.notify));
+		expect(fourth.outcome).toBe('ok');
+		expect(bot.sent).toHaveLength(1);
+	});
+
+	it('rótulos trocados com os mesmos ids: é a loja renomeando, segue como tamanho sumido', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+
+		const report = await checkSource(env.DB, source.id, NOW + HOUR, deps(letters({ newIds: false }), bot.notify));
+		expect(report).toMatchObject({ outcome: 'ok', missingSizes: ['42'] });
+		expect(report.newBaseline).toBeUndefined();
+		expect((await getSource(env.DB, source.id))?.sizeMissingSince).toBe(NOW + HOUR);
+	});
+
+	it('outra falha no meio não zera a contagem, e o aviso de fonte com problema explica a leitura', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		const other = letters({ newIds: true });
+
+		await checkSource(env.DB, source.id, NOW + HOUR, deps(other, bot.notify));
+		const offline: PageFetcher = async () => {
+			throw new FetchError('timeout', 'sem resposta em 15000 ms');
+		};
+		await checkSource(env.DB, source.id, NOW + 2 * HOUR, deps(offline, bot.notify));
+		expect(await getSource(env.DB, source.id)).toMatchObject({ suspectCount: 1, failCount: 2, lastOutcome: 'network_error' });
+
+		const third = await checkSource(env.DB, source.id, NOW + 3 * HOUR, deps(other, bot.notify));
+		expect(third).toMatchObject({ outcome: 'suspect', alerts: { types: ['source_failing'] } });
+		expect(await getSource(env.DB, source.id)).toMatchObject({ suspectCount: 2, failCount: 3 });
+		expect(bot.sent[0].html).toContain('3 falhas seguidas. A leitura da página não bateu com a anterior: nenhum tamanho em comum');
+	});
+});
+
+describe('salto de valor', () => {
+	const allSoldOut = page({
+		html: parcial.replaceAll('"variants":[3610905]', '"variants":[]').replaceAll('"variants":[3610908]', '"variants":[]'),
+	});
+
+	it('queda de 50% ou mais: espera a segunda leitura, 2 a 3 min depois, para avisar', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+
+		const first = await checkSource(env.DB, source.id, NOW + HOUR, deps(pixAt('R$ 99,90'), bot.notify));
+		expect(first).toMatchObject({
+			outcome: 'ok',
+			snapshotRecorded: false,
+			nextCheckAt: NOW + HOUR + 2.5 * MINUTE,
+			jump: { type: 'price_drop', confirmed: false },
+		});
+		expect(first.alerts).toBeUndefined();
+		expect(bot.sent).toEqual([]);
+		expect(await getSource(env.DB, source.id)).toMatchObject({ pixPriceCents: 28254, jumpSeenAt: NOW + HOUR, lastCheckedAt: NOW + HOUR });
+
+		const second = await checkSource(env.DB, source.id, first.nextCheckAt, deps(pixAt('R$ 99,90'), bot.notify));
+		expect(second).toMatchObject({
+			jump: { type: 'price_drop', confirmed: true },
+			alerts: { types: ['price_drop'] },
+			snapshotRecorded: true,
+		});
+		expect(bot.sent[0].html).toContain('O preço no Pix caiu 65%: de R$ 282,54 para R$ 99,90');
+		expect(await getSource(env.DB, source.id)).toMatchObject({ pixPriceCents: 9990, jumpSeenAt: null });
+	});
+
+	it('salto que não se repete fica de fora', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		const first = await checkSource(env.DB, source.id, NOW + HOUR, deps(pixAt('R$ 99,90'), bot.notify));
+
+		const second = await checkSource(env.DB, source.id, first.nextCheckAt, deps(page(), bot.notify));
+		expect(second.jump).toBeUndefined();
+		expect(bot.sent).toEqual([]);
+		expect(await getSource(env.DB, source.id)).toMatchObject({ pixPriceCents: 28254, jumpSeenAt: null });
+	});
+
+	it('a peça inteira esgotada também espera a segunda leitura', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+
+		const first = await checkSource(env.DB, source.id, NOW + HOUR, deps(allSoldOut, bot.notify));
+		expect(first).toMatchObject({ jump: { type: 'sold_out', confirmed: false }, nextCheckAt: NOW + HOUR + 2.5 * MINUTE });
+		expect((await getSource(env.DB, source.id))?.available).toBe(true);
+
+		const second = await checkSource(env.DB, source.id, first.nextCheckAt, deps(allSoldOut, bot.notify));
+		expect(second.jump).toEqual({ type: 'sold_out', confirmed: true });
+		expect((await getSource(env.DB, source.id))?.available).toBe(false);
+		expect(bot.sent).toEqual([]);
+	});
+
+	it('se o Telegram falhar depois da confirmação, o reenvio não espera outra segunda leitura', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		const first = await checkSource(env.DB, source.id, NOW + HOUR, deps(pixAt('R$ 99,90'), bot.notify));
+
+		bot.setFail(true);
+		const second = await checkSource(env.DB, source.id, first.nextCheckAt, deps(pixAt('R$ 99,90'), bot.notify));
+		expect(second).toMatchObject({ alerts: { error: 'o Telegram não respondeu em 10000 ms' }, notifyAttempts: 1 });
+		expect((await getSource(env.DB, source.id))?.jumpSeenAt).toBe(NOW + HOUR);
+
+		bot.setFail(false);
+		const third = await checkSource(env.DB, source.id, second.nextCheckAt, deps(pixAt('R$ 99,90'), bot.notify));
+		expect(third).toMatchObject({ jump: { type: 'price_drop', confirmed: true }, alerts: { types: ['price_drop'] } });
 	});
 });

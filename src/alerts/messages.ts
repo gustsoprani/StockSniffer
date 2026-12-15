@@ -1,4 +1,5 @@
 /** Texto dos alertas no HTML do Telegram. Funções puras. */
+import { SUSPECT_ACCEPT_AT } from '../config';
 import type { LastError, Outcome, Product, Source, SourceState, Store } from '../db/types';
 import { formatBrl } from '../lib/money';
 import { sizeLabelText } from '../lib/size-label';
@@ -40,6 +41,12 @@ function triggerLine(trigger: SourceTrigger): string {
 				: `A promoção mudou: o preço "De" era ${formatBrl(trigger.previousListPriceCents)}`;
 		case 'size_missing':
 			return sizeMissingLine(trigger);
+		case 'new_baseline':
+			return (
+				`Em ${SUSPECT_ACCEPT_AT} checagens seguidas, a leitura da página não bateu com a anterior: ${trigger.reason}. ` +
+				'A leitura nova passou a valer como base, sem aviso do que mudou nela. ' +
+				'Se a loja não trocou a grade, o módulo pode estar lendo a página errado.'
+			);
 	}
 }
 
@@ -116,6 +123,11 @@ function failureDetail(outcome: Exclude<Outcome, 'ok' | 'store_closed'>, error: 
 			return `O produto saiu do ar (${error.message}). A fonte continua sendo checada, porque a página pode voltar na reposição.`;
 		case 'network_error':
 			return `Erro de rede (${error.message}).`;
+		case 'suspect':
+			return (
+				`A leitura da página não bateu com a anterior: ${error.message}. Essas leituras não geram alerta de preço nem de ` +
+				`estoque; na ${SUSPECT_ACCEPT_AT}ª seguida, a leitura nova passa a valer como base.`
+			);
 	}
 }
 
