@@ -13,6 +13,7 @@ Fiz para uso próprio, para algumas lojas online brasileiras. As mensagens do bo
 - `/add <link>` no Telegram mostra uma prévia do produto (foto, preços e tamanhos) e pergunta quais tamanhos monitorar. Um link de loja pode monitorar vários tamanhos.
 - Cada link é checado mais ou menos a cada 30 minutos. Com estoque baixo, o intervalo cai para 10 minutos. Um tamanho esgotado é checado a cada 2 horas por padrão (a cada 30 minutos na Uoou e na Nuvemshop). As lojas Shopify são checadas a cada hora, porque algumas respondem checagens frequentes com uma página anti-robô. As falhas vão espaçando as tentativas até 6 horas, e um 429 com `Retry-After` espera pelo menos o tempo que a loja pede.
 - Alertas: preço-alvo atingido, queda de pelo menos 3% em relação à checagem anterior, preço promocional novo, tamanho de volta ao estoque, estoque baixo, link falhando três vezes seguidas (seis quando a loja está bloqueando o robô, porque esses bloqueios vão e voltam ao longo do dia), e loja que fecha ou reabre.
+- Uma conferência diária às 9h (horário de Brasília) só manda mensagem quando algo está errado: um link que o agendador parou de checar, ou o Telegram sem conseguir entregar ao webhook. Na segunda, ela manda no lugar um resumo semanal sem som, com as mudanças de preço e estoque da semana, a última checagem de cada loja e os problemas, se houver. Se o resumo não chegar, o robô parou.
 - Outros comandos: `/lista`, `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
 
 Planejado: monitorar o mesmo produto em várias lojas, com alerta quando uma delas for a mais barata. O banco já tem as tabelas para isso, mas o `/add` ainda cria um produto novo para cada link.
@@ -32,7 +33,7 @@ Alertas como chegam no Telegram, enviados com dados de exemplo pela rota de test
 ```mermaid
 flowchart LR
     TG[Telegram] -- webhook --> W[Worker]
-    CRON[Cron, a cada minuto] --> W
+    CRON[Cron, a cada minuto<br/>e diário às 9h] --> W
     W -- RPC --> DO[Checker<br/>Durable Object]
     DO -- fetchPage --> S[Páginas e JSON<br/>das lojas]
     DO --> D1[(D1)]

@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CAPTION_MAX_LENGTH, TelegramError, botFromEnv, notifierFromEnv, telegramBot, telegramNotifier } from '../../src/telegram/client';
+import {
+	CAPTION_MAX_LENGTH,
+	TelegramError,
+	botFromEnv,
+	getWebhookInfo,
+	notifierFromEnv,
+	telegramBot,
+	telegramNotifier,
+	webhookInfoFromEnv,
+} from '../../src/telegram/client';
 
 /** Valor de teste, não é segredo de verdade. */
 const TOKEN = '123456:token-de-teste';
@@ -7,7 +16,7 @@ const PHOTO = 'https://cdn.example/calca.jpg';
 
 type Reply = () => Response | Promise<Response>;
 
-type ApiMethod = 'sendMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup' | 'editMessageText';
+type ApiMethod = 'sendMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup' | 'editMessageText' | 'getWebhookInfo';
 
 /** fetch falso que responde por método da API (`sendMessage`, `sendPhoto`...) e guarda as chamadas. */
 function fakeFetch(replies: Partial<Record<ApiMethod, Reply>>) {
@@ -246,5 +255,62 @@ describe('telegramBot', () => {
 		await expect(bot.answerCallback('x')).rejects.toThrow(TelegramError);
 		await expect(bot.editButtons(1, [])).rejects.toThrow(TelegramError);
 		await expect(bot.editText(1, { html: 'oi' })).rejects.toThrow(TelegramError);
+	});
+});
+
+describe('mensagem silenciosa', () => {
+	it('com `silent`, manda disable_notification no texto e na foto', async () => {
+		const { fetcher, calls } = fakeFetch({ sendMessage: ok, sendPhoto: ok });
+		const notify = telegramNotifier({ token: TOKEN, chatId: '42', fetcher });
+		await notify({ html: 'Resumo', silent: true });
+		await notify({ html: 'Resumo', photoUrl: PHOTO, silent: true });
+		expect(calls.map((c) => [c.method, c.body.disable_notification])).toEqual([
+			['sendMessage', true],
+			['sendPhoto', true],
+		]);
+	});
+
+	it('sem `silent`, não manda o campo', async () => {
+		const { fetcher, calls } = fakeFetch({ sendMessage: ok });
+		await telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({ html: 'Alerta' });
+		expect(calls[0].body).not.toHaveProperty('disable_notification');
+	});
+});
+
+describe('getWebhookInfo', () => {
+	it('lê o webhook e passa a data do erro para milissegundos', async () => {
+		const { fetcher, calls } = fakeFetch({
+			getWebhookInfo: () =>
+				Response.json({
+					ok: true,
+					result: {
+						url: 'https://example.com/hook',
+						pending_update_count: 2,
+						last_error_date: 1_796_000_000,
+						last_error_message: 'Read timeout expired',
+					},
+				}),
+		});
+		expect(await getWebhookInfo({ token: TOKEN, chatId: '42', fetcher })).toEqual({
+			url: 'https://example.com/hook',
+			pendingUpdateCount: 2,
+			lastErrorAt: 1_796_000_000_000,
+			lastErrorMessage: 'Read timeout expired',
+		});
+		expect(calls[0].url).toBe(`https://api.telegram.org/bot${TOKEN}/getWebhookInfo`);
+	});
+
+	it('sem webhook e sem erro', async () => {
+		const { fetcher } = fakeFetch({ getWebhookInfo: () => Response.json({ ok: true, result: { url: '', pending_update_count: 0 } }) });
+		expect(await getWebhookInfo({ token: TOKEN, chatId: '42', fetcher })).toEqual({
+			url: '',
+			pendingUpdateCount: 0,
+			lastErrorAt: null,
+			lastErrorMessage: null,
+		});
+	});
+
+	it('sem os secrets, falha dizendo o que falta', async () => {
+		await expect(webhookInfoFromEnv({})).rejects.toThrow('TELEGRAM_TOKEN ou TELEGRAM_CHAT_ID não configurado');
 	});
 });

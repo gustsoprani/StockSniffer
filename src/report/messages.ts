@@ -1,0 +1,127 @@
+/** Texto do aviso de saúde e do resumo semanal, no HTML do Telegram. Funções puras. */
+import { escapeHtml } from '../alerts/messages';
+import { referencePrice } from '../alerts/rules';
+import type { SourceWithStore } from '../db/sources';
+import type { Product, Snapshot } from '../db/types';
+import { formatBrl } from '../lib/money';
+import { formatDate, formatDateTime } from '../lib/time';
+import type { TelegramMessage } from '../telegram/client';
+import { MESSAGE_MAX_LENGTH, OUTCOME_LABELS } from '../telegram/views';
+import type { HealthProblem } from './health';
+
+/** Aviso com som: só sai quando a conferência diária acha problema. */
+export function healthAlertMessage(problems: readonly HealthProblem[]): TelegramMessage {
+	const html = ['<b>Robô com problema</b>', ...problems.map(problemLine), '', 'A conferência roda de novo amanhã.'].join('\n');
+	return { html: fit(html) };
+}
+
+export interface WeeklyInput {
+	products: readonly Product[];
+	sources: readonly SourceWithStore[];
+	/** Como cada fonte estava no começo da semana (`getSnapshotsAt`). */
+	weekStart: ReadonlyMap<number, Snapshot>;
+	problems: readonly HealthProblem[];
+	/** Começo da semana. */
+	since: number;
+}
+
+/** Resumo silencioso da semana. Também é o sinal de vida: se ele não chegar, o robô parou. */
+export function weeklySummaryMessage(input: WeeklyInput, now: number): TelegramMessage {
+	const { products, sources, weekStart, problems, since } = input;
+	const active = new Map(products.filter((p) => p.active).map((p) => [p.id, p]));
+	const watched = sources.filter((s) => s.active && active.has(s.productId));
+	const storeCount = new Set(watched.map((s) => s.storeId)).size;
+	const paused = products.length - active.size;
+
+	const lines = [
+		`<b>Resumo da semana</b> (${formatDate(since)} a ${formatDate(now)})`,
+		`${plural(active.size, 'produto monitorado', 'produtos monitorados')} em ${plural(storeCount, 'loja', 'lojas')}` +
+			(paused > 0 ? `, ${plural(paused, 'pausado', 'pausados')}` : '') +
+			'.',
+	];
+
+	const changes = watched.flatMap((s) => {
+		const start = weekStart.get(s.id);
+		const change = start ? changeText(start, s) : null;
+		return change === null ? [] : [`${productRef(active.get(s.productId)!)} (${escapeHtml(s.store.name)}): ${change}`];
+	});
+	lines.push('', '<b>Mudanças</b>', ...(changes.length > 0 ? changes : ['Nenhuma mudança de preço ou estoque.']));
+
+	lines.push('', '<b>Lojas</b>', ...storeLines(watched));
+
+	lines.push(
+		'',
+		...(problems.length > 0
+			? ['<b>Problemas</b>', ...problems.map(problemLine)]
+			: ['Tudo em dia: nenhuma fonte parada e o webhook sem erro.']),
+	);
+	return { html: fit(lines.join('\n')), silent: true };
+}
+
+/** Preço de referência e meu tamanho no começo da semana e agora. Nulo sem mudança, ou sem checagem ok. */
+function changeText(start: Snapshot, now: SourceWithStore): string | null {
+	if (now.priceCents === null || now.available === null) return null;
+	const parts: string[] = [];
+	const before = referencePrice(start);
+	const after = referencePrice({ priceCents: now.priceCents, pixPriceCents: now.pixPriceCents });
+	// Pix com Pix, cartão com cartão; se um dos lados não tem Pix, compara o cartão.
+	const [from, to, label] =
+		before.kind === after.kind
+			? [before.cents, after.cents, after.kind === 'pix' ? 'Pix' : 'cartão']
+			: [start.priceCents, now.priceCents, 'cartão'];
+	if (from !== to) parts.push(`${label} de ${formatBrl(from)} para ${formatBrl(to)}`);
+	if (start.available !== now.available) parts.push(now.available ? 'voltou ao estoque' : 'esgotou');
+	return parts.length > 0 ? parts.join('; ') : null;
+}
+
+function storeLines(watched: readonly SourceWithStore[]): string[] {
+	const byStore = new Map<number, SourceWithStore[]>();
+	for (const s of watched) byStore.set(s.storeId, [...(byStore.get(s.storeId) ?? []), s]);
+	if (byStore.size === 0) return ['Nenhuma loja monitorada.'];
+	return [...byStore.values()].map((group) => {
+		const { store } = group[0];
+		const parts = [plural(group.length, 'link', 'links')];
+		if (store.status === 'closed') parts.push(`fechada desde ${formatDateTime(store.statusSince)}`);
+		const checks = group.map((s) => s.lastCheckedAt).filter((at): at is number => at !== null);
+		parts.push(checks.length > 0 ? `última checagem ${formatDateTime(Math.max(...checks))}` : 'ainda não checada');
+		const failing = group.filter((s) => s.failCount > 0 && s.lastOutcome !== null && s.lastOutcome !== 'ok');
+		if (failing.length > 0) {
+			const reasons = [...new Set(failing.map((s) => OUTCOME_LABELS[s.lastOutcome!]))].join(', ');
+			parts.push(`${failing.length} com falha (${reasons})`);
+		}
+		return `${escapeHtml(store.name)}: ${parts.join(', ')}`;
+	});
+}
+
+function problemLine(problem: HealthProblem): string {
+	switch (problem.kind) {
+		case 'stale': {
+			const since = problem.lastCheckedAt === null ? 'nunca foi checado' : `sem checagem desde ${formatDateTime(problem.lastCheckedAt)}`;
+			return `${productRef(problem.product)} (${escapeHtml(problem.storeName)}): ${since}`;
+		}
+		case 'webhook_missing':
+			return 'O webhook do Telegram não está configurado: os comandos do bot não chegam.';
+		case 'webhook_error': {
+			const pending =
+				problem.pendingUpdateCount > 0 ? ` ${plural(problem.pendingUpdateCount, 'mensagem esperando', 'mensagens esperando')}.` : '';
+			return `O Telegram não conseguiu entregar ao webhook em ${formatDateTime(problem.at)}: ${escapeHtml(problem.message)}.${pending}`;
+		}
+		case 'webhook_unknown':
+			return `Não consegui consultar o webhook do Telegram: ${escapeHtml(problem.error)}`;
+	}
+}
+
+function productRef(product: Pick<Product, 'id' | 'name'>): string {
+	return `#${product.id} ${escapeHtml(product.name)}`;
+}
+
+function plural(count: number, one: string, many: string): string {
+	return `${count} ${count === 1 ? one : many}`;
+}
+
+/** Corta o fim de uma mensagem grande demais, para ela sair mesmo assim. */
+function fit(html: string): string {
+	if (html.length <= MESSAGE_MAX_LENGTH) return html;
+	const cut = html.lastIndexOf('\n', MESSAGE_MAX_LENGTH - 20);
+	return `${html.slice(0, cut)}\n(mensagem cortada)`;
+}

@@ -28,7 +28,8 @@ export interface DevDeps {
 /**
  * POST /dev/check/:id checa a fonte na hora; POST /dev/store/:id checa a home
  * da loja e aplica o resultado; POST /dev/run roda uma execução do agendador,
- * como o Cron; POST /dev/telegram manda as mensagens de exemplo de cada alerta.
+ * como o Cron; POST /dev/telegram manda as mensagens de exemplo de cada alerta;
+ * POST /dev/resumo roda a tarefa diária com o resumo semanal, em qualquer dia.
  * Todas devolvem o resultado em JSON.
  * Com DEV_ROUTES diferente de "1", toda rota /dev/* responde 404; sem o header
  * `Authorization: Bearer <DEV_TOKEN>`, 401.
@@ -42,6 +43,10 @@ export async function handleDev(request: Request, env: DevEnv, pathname: string,
 	if (pathname === '/dev/run') {
 		if (request.method !== 'POST') return methodNotAllowed();
 		return Response.json(await deps.checker.runDue(deps.now()));
+	}
+	if (pathname === '/dev/resumo') {
+		if (request.method !== 'POST') return methodNotAllowed();
+		return Response.json(await deps.checker.runDaily(deps.now(), true));
 	}
 	if (pathname === '/dev/telegram') {
 		if (request.method !== 'POST') return methodNotAllowed();

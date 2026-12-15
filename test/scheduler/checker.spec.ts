@@ -1,6 +1,7 @@
 import { createScheduledController } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DAILY_CRON } from '../../src/config';
 import { createProduct } from '../../src/db/products';
 import { createSource, getSource } from '../../src/db/sources';
 import { createStore } from '../../src/db/stores';
@@ -84,6 +85,24 @@ describe('Checker (Durable Object)', () => {
 });
 
 describe('scheduled', () => {
+	it('o cron diário roda a tarefa diária e não checa lojas', async () => {
+		fetchSpy.mockImplementation(async (input) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.endsWith('/getWebhookInfo'))
+				return Response.json({ ok: true, result: { url: 'https://example.com/hook', pending_update_count: 0 } });
+			return Response.json({ ok: true, result: {} });
+		});
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+
+		await worker.scheduled(createScheduledController({ scheduledTime: Date.now(), cron: DAILY_CRON }), env);
+
+		const urls = fetchSpy.mock.calls.map(([input]) => String(input instanceof Request ? input.url : input));
+		expect(urls.some((u) => u.endsWith('/getWebhookInfo'))).toBe(true);
+		expect(urls).not.toContain(URL_PRODUTO);
+		expect(log.mock.calls.map(([line]) => line)).toContainEqual(expect.objectContaining({ message: 'resumo' }));
+	});
+
 	it('o Cron roda uma execução do agendador no Checker', async () => {
 		await worker.scheduled(createScheduledController({ scheduledTime: Date.now(), cron: '* * * * *' }), env);
 

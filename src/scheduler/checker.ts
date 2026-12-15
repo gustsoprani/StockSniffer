@@ -4,8 +4,9 @@ import { type CheckDeps, type CheckReport, checkSource } from '../check/check-so
 import { type StoreCheckReport, checkStore } from '../check/check-store';
 import { type Preview, previewPage } from '../check/preview';
 import { fetchPage } from '../fetcher';
+import { type DailyReport, runDailyReport } from '../report/run';
 import { getAdapter } from '../stores/registry';
-import { notifierFromEnv } from '../telegram/client';
+import { notifierFromEnv, webhookInfoFromEnv } from '../telegram/client';
 import { type RunReport, runDueChecks } from './run';
 
 /**
@@ -30,6 +31,16 @@ export class Checker extends DurableObject<Env> {
 		for (const { subject, id, message } of report.errors) {
 			console.error(`checagem da ${subject === 'store' ? 'loja' : 'fonte'} ${id} falhou: ${message}`);
 		}
+		return report;
+	}
+
+	/** A tarefa diária: conferência de saúde e, no dia dele, o resumo semanal. `weekly` força o resumo. */
+	async runDaily(now: number, weekly?: boolean): Promise<DailyReport> {
+		const deps = { notify: notifierFromEnv(this.env), webhookInfo: () => webhookInfoFromEnv(this.env) };
+		const report = await runDailyReport(this.env.DB, now, deps, weekly === undefined ? {} : { weekly });
+		const line = { message: 'resumo', sent: report.sent, problems: report.problems.map((p) => p.kind), error: report.error };
+		if (report.error) console.error(line);
+		else console.log(line);
 		return report;
 	}
 
@@ -88,6 +99,7 @@ export interface CheckerApi {
 	checkOne(sourceId: number, now: number): Promise<CheckReport>;
 	checkStoreOne(storeId: number, now: number): Promise<StoreCheckReport>;
 	runDue(now: number): Promise<RunReport>;
+	runDaily(now: number, weekly?: boolean): Promise<DailyReport>;
 	preview(url: string, adapterId?: string): Promise<Preview>;
 }
 

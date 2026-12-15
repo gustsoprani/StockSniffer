@@ -16,6 +16,8 @@ export interface TelegramMessage {
 	 * conseguir, ou se o texto não couber numa legenda, a mensagem sai só com o texto.
 	 */
 	photoUrl?: string;
+	/** Chega sem som nem vibração (`disable_notification`). */
+	silent?: boolean;
 }
 
 /** Manda uma mensagem para o dono do bot. Lança TelegramError se ela não sair. */
@@ -50,6 +52,7 @@ export function telegramNotifier(config: TelegramConfig): Notifier {
 	const { chatId } = config;
 	return async (message) => {
 		const markup = message.buttons && { reply_markup: inlineKeyboard(message.buttons) };
+		const silent = message.silent && { disable_notification: true };
 		if (message.photoUrl && message.html.length <= CAPTION_MAX_LENGTH) {
 			try {
 				await callApi(config, 'sendPhoto', {
@@ -58,6 +61,7 @@ export function telegramNotifier(config: TelegramConfig): Notifier {
 					caption: message.html,
 					parse_mode: 'HTML',
 					...markup,
+					...silent,
 				});
 				return;
 			} catch (e) {
@@ -73,7 +77,36 @@ export function telegramNotifier(config: TelegramConfig): Notifier {
 			parse_mode: 'HTML',
 			link_preview_options: { is_disabled: true },
 			...markup,
+			...silent,
 		});
+	};
+}
+
+/** O que o Telegram diz do webhook (`getWebhookInfo`). */
+export interface WebhookInfo {
+	/** Vazio quando não há webhook configurado. */
+	url: string;
+	/** Atualizações esperando entrega. */
+	pendingUpdateCount: number;
+	/** Último erro de entrega ao webhook, em milissegundos (o Telegram manda em segundos). */
+	lastErrorAt: number | null;
+	lastErrorMessage: string | null;
+}
+
+interface WebhookInfoResult {
+	url?: string;
+	pending_update_count?: number;
+	last_error_date?: number;
+	last_error_message?: string;
+}
+
+export async function getWebhookInfo(config: TelegramConfig): Promise<WebhookInfo> {
+	const result = await callApi<WebhookInfoResult>(config, 'getWebhookInfo', {});
+	return {
+		url: result?.url ?? '',
+		pendingUpdateCount: result?.pending_update_count ?? 0,
+		lastErrorAt: result?.last_error_date === undefined ? null : result.last_error_date * 1000,
+		lastErrorMessage: result?.last_error_message ?? null,
 	};
 }
 
@@ -107,13 +140,14 @@ export function telegramBot(config: TelegramConfig): TelegramBot {
 	};
 }
 
-type ApiMethod = 'sendMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup' | 'editMessageText';
+type ApiMethod = 'sendMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup' | 'editMessageText' | 'getWebhookInfo';
 
-async function callApi(
+/** Chama um método do Bot API e devolve o `result` da resposta. */
+async function callApi<T = void>(
 	{ token, fetcher = fetch, timeoutMs = TELEGRAM_TIMEOUT_MS }: TelegramConfig,
 	method: ApiMethod,
 	body: Record<string, unknown>,
-): Promise<void> {
+): Promise<T> {
 	// Mesmo cuidado do fetchPage: um timer que dá para cancelar, senão o evento do Durable Object espera por ele.
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -132,13 +166,14 @@ async function callApi(
 				controller.signal.aborted ? `o Telegram não respondeu em ${timeoutMs} ms` : 'falha de rede ao falar com o Telegram',
 			);
 		}
-		const result = await response.json<{ ok?: boolean; description?: string }>().catch(() => null);
+		const result = await response.json<{ ok?: boolean; description?: string; result?: T }>().catch(() => null);
 		if (!response.ok || result?.ok !== true) {
 			throw new TelegramError(
 				`o Telegram recusou a mensagem (HTTP ${response.status}): ${result?.description ?? 'sem descrição'}`,
 				response.status,
 			);
 		}
+		return result.result as T;
 	} finally {
 		clearTimeout(timer);
 	}
@@ -157,6 +192,13 @@ type TelegramEnv = { TELEGRAM_TOKEN?: string; TELEGRAM_CHAT_ID?: string };
 /** Notificador com os secrets do Worker. Sem eles, cada envio falha com um erro que diz o que falta. */
 export function notifierFromEnv(env: TelegramEnv): Notifier {
 	return botFromEnv(env).send;
+}
+
+/** O webhook, consultado com os secrets do Worker. Sem eles, falha com um erro que diz o que falta. */
+export async function webhookInfoFromEnv(env: TelegramEnv): Promise<WebhookInfo> {
+	const { TELEGRAM_TOKEN: token, TELEGRAM_CHAT_ID: chatId } = env;
+	if (!token || !chatId) throw new TelegramError('TELEGRAM_TOKEN ou TELEGRAM_CHAT_ID não configurado');
+	return getWebhookInfo({ token, chatId });
 }
 
 /** Bot com os secrets do Worker. Sem eles, cada chamada falha com um erro que diz o que falta. */
