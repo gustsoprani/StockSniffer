@@ -109,6 +109,30 @@ export const SOURCE_FAILING_ALERT_AT = 3;
  */
 export const BLOCKED_FAILING_ALERT_AT = 6;
 
+// Saúde do robô e resumo semanal.
+
+/**
+ * Cron da tarefa diária: 12:00 UTC, 9h em Brasília (o Brasil não tem horário de
+ * verão desde 2019). Tem que ser igual ao segundo cron do wrangler.jsonc.
+ */
+export const DAILY_CRON = '0 12 * * *';
+
+/** Dia do resumo semanal, no horário de Brasília: 0 é domingo, 1 é segunda. */
+export const WEEKLY_SUMMARY_WEEKDAY = 1;
+
+/** Fonte vencida há mais que isto conta como parada: o agendador já devia ter pegado ela. */
+export const HEALTH_OVERDUE_MS = 60 * MINUTE;
+
+/**
+ * Fonte sem checagem há mais que isto conta como parada, mesmo com a próxima
+ * marcada para o futuro. A maior espera normal fica perto de 7 h (6 h de falha
+ * mais a variação de 15%).
+ */
+export const HEALTH_STALE_MS = 12 * 60 * MINUTE;
+
+/** Erro de entrega do webhook mais novo que isto entra no aviso. */
+export const HEALTH_WEBHOOK_ERROR_WINDOW_MS = 24 * 60 * MINUTE;
+
 /** Tempo máximo de um envio ao Telegram. */
 export const TELEGRAM_TIMEOUT_MS = 10_000;
 

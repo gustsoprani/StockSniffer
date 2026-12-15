@@ -1,0 +1,71 @@
+/**
+ * Tarefa diária, chamada pelo segundo Cron (`DAILY_CRON`). No dia do resumo,
+ * manda o resumo semanal sem som, com os problemas dentro. Nos outros dias, só
+ * manda mensagem, com som, se a conferência achar problema.
+ */
+import { WEEKLY_SUMMARY_WEEKDAY } from '../config';
+import { listProducts } from '../db/products';
+import { getSnapshotsAt } from '../db/snapshots';
+import { listSourcesWithStore } from '../db/sources';
+import { weekdayInSaoPaulo } from '../lib/time';
+import type { Notifier, WebhookInfo } from '../telegram/client';
+import { type HealthProblem, type WebhookStatus, assessHealth } from './health';
+import { healthAlertMessage, weeklySummaryMessage } from './messages';
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface DailyDeps {
+	notify: Notifier;
+	webhookInfo: () => Promise<WebhookInfo>;
+}
+
+export interface DailyReport {
+	/** O que saiu: o resumo semanal, o aviso de problema ou nada. */
+	sent: 'weekly' | 'health' | 'none';
+	problems: HealthProblem[];
+	/** A mensagem não saiu. */
+	error?: string;
+}
+
+/** `weekly` força (ou impede) o resumo, fora do dia dele. */
+export async function runDailyReport(
+	db: D1Database,
+	now: number,
+	deps: DailyDeps,
+	options: { weekly?: boolean } = {},
+): Promise<DailyReport> {
+	const [products, sources, webhook] = await Promise.all([listProducts(db), listSourcesWithStore(db), readWebhook(deps)]);
+	const problems = assessHealth({ products, sources, webhook }, now);
+	const weekly = options.weekly ?? weekdayInSaoPaulo(now) === WEEKLY_SUMMARY_WEEKDAY;
+
+	let message;
+	if (weekly) {
+		const since = now - WEEK_MS;
+		const weekStart = await getSnapshotsAt(
+			db,
+			sources.map((s) => s.id),
+			since,
+		);
+		message = weeklySummaryMessage({ products, sources, weekStart, problems, since }, now);
+	} else if (problems.length > 0) {
+		message = healthAlertMessage(problems);
+	} else {
+		return { sent: 'none', problems };
+	}
+
+	const sent = weekly ? 'weekly' : 'health';
+	try {
+		await deps.notify(message);
+		return { sent, problems };
+	} catch (e) {
+		return { sent: 'none', problems, error: e instanceof Error ? e.message : String(e) };
+	}
+}
+
+async function readWebhook(deps: DailyDeps): Promise<WebhookStatus> {
+	try {
+		return { info: await deps.webhookInfo() };
+	} catch (e) {
+		return { error: e instanceof Error ? e.message : String(e) };
+	}
+}

@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest';
+import type { HealthProblem } from '../../src/report/health';
+import { healthAlertMessage, weeklySummaryMessage } from '../../src/report/messages';
+import { MESSAGE_MAX_LENGTH } from '../../src/telegram/views';
+import { NOW } from '../db/helpers';
+import { DAY, HOUR, product, snapshot, source } from './helpers';
+
+const SINCE = NOW - 7 * DAY;
+
+describe('weeklySummaryMessage', () => {
+	it('sem som, com o período, a contagem, as lojas e "tudo em dia"', () => {
+		const message = weeklySummaryMessage(
+			{ products: [product()], sources: [source()], weekStart: new Map([[1, snapshot()]]), problems: [], since: SINCE },
+			NOW,
+		);
+		expect(message.silent).toBe(true);
+		expect(message.html.split('\n')).toEqual([
+			'<b>Resumo da semana</b> (23/11 a 30/11)',
+			'1 produto monitorado em 1 loja.',
+			'',
+			'<b>Mudanças</b>',
+			'Nenhuma mudança de preço ou estoque.',
+			'',
+			'<b>Lojas</b>',
+			'Loja A: 1 link, última checagem 30/11 às 08:50',
+			'',
+			'Tudo em dia: nenhuma fonte parada e o webhook sem erro.',
+		]);
+	});
+
+	it('mostra a mudança de preço no Pix e de estoque desde o começo da semana', () => {
+		const sources = [
+			source({ id: 1, pixPriceCents: 17000 }),
+			source({ id: 2, productId: 2, available: false }),
+			source({ id: 3, productId: 3, pixPriceCents: null, priceCents: 18000 }),
+		];
+		const weekStart = new Map([
+			[1, snapshot({ sourceId: 1 })],
+			[2, snapshot({ sourceId: 2 })],
+			// No começo da semana tinha Pix, agora não: compara o cartão.
+			[3, snapshot({ sourceId: 3, available: false })],
+		]);
+		const products = [product(), product({ id: 2, name: 'Camiseta' }), product({ id: 3, name: 'Jaqueta' })];
+		const { html } = weeklySummaryMessage({ products, sources, weekStart, problems: [], since: SINCE }, NOW);
+		expect(html).toContain(
+			[
+				'<b>Mudanças</b>',
+				'#1 Calça (Loja A): Pix de R$ 190,00 para R$ 170,00',
+				'#2 Camiseta (Loja A): esgotou',
+				'#3 Jaqueta (Loja A): cartão de R$ 200,00 para R$ 180,00; voltou ao estoque',
+			].join('\n'),
+		);
+		expect(html).toContain('3 produtos monitorados em 1 loja.');
+	});
+
+	it('fonte sem registro do começo da semana ou ainda sem checagem ok fica fora das mudanças', () => {
+		const sources = [source({ id: 1 }), source({ id: 2, productId: 2, priceCents: null, pixPriceCents: null, available: null })];
+		const products = [product(), product({ id: 2, name: 'Camiseta' })];
+		const weekStart = new Map([[2, snapshot({ sourceId: 2 })]]);
+		const { html } = weeklySummaryMessage({ products, sources, weekStart, problems: [], since: SINCE }, NOW);
+		expect(html).toContain('Nenhuma mudança de preço ou estoque.');
+	});
+
+	it('produto pausado conta à parte e fica fora das lojas e das mudanças', () => {
+		const sources = [source({ id: 1 }), source({ id: 2, productId: 2, pixPriceCents: 1000 })];
+		const products = [product(), product({ id: 2, name: 'Camiseta', active: false })];
+		const weekStart = new Map([[2, snapshot({ sourceId: 2 })]]);
+		const { html } = weeklySummaryMessage({ products, sources, weekStart, problems: [], since: SINCE }, NOW);
+		expect(html).toContain('1 produto monitorado em 1 loja, 1 pausado.');
+		expect(html).toContain('Loja A: 1 link,');
+		expect(html).not.toContain('Camiseta');
+	});
+
+	it('loja fechada e fontes com falha aparecem na linha da loja', () => {
+		const closed = { id: 2, name: 'Loja B', domain: 'b.example', status: 'closed' as const, statusSince: NOW - 2 * DAY };
+		const sources = [
+			source({ id: 1, failCount: 2, lastOutcome: 'blocked' }),
+			source({ id: 2, failCount: 1, lastOutcome: 'network_error' }),
+			source({ id: 3, storeId: 2, store: closed }),
+		];
+		const { html } = weeklySummaryMessage({ products: [product()], sources, weekStart: new Map(), problems: [], since: SINCE }, NOW);
+		expect(html).toContain('Loja A: 2 links, última checagem 30/11 às 08:50, 2 com falha (robô bloqueado, erro de rede)');
+		expect(html).toContain('Loja B: 1 link, fechada desde 28/11 às 09:00, última checagem 30/11 às 08:50');
+	});
+
+	it('com problemas, lista eles no fim', () => {
+		const problems: HealthProblem[] = [{ kind: 'webhook_missing' }];
+		const { html } = weeklySummaryMessage(
+			{ products: [product()], sources: [source()], weekStart: new Map(), problems, since: SINCE },
+			NOW,
+		);
+		expect(html.split('\n').slice(-2)).toEqual([
+			'<b>Problemas</b>',
+			'O webhook do Telegram não está configurado: os comandos do bot não chegam.',
+		]);
+	});
+
+	it('escapa o nome do produto e da loja', () => {
+		const sources = [source({ store: { id: 1, name: 'A & B', domain: 'ab.example', status: 'open', statusSince: NOW } })];
+		const { html } = weeklySummaryMessage({ products: [product()], sources, weekStart: new Map(), problems: [], since: SINCE }, NOW);
+		expect(html).toContain('A &amp; B: 1 link');
+	});
+
+	it('mensagem grande demais é cortada para caber', () => {
+		const products = Array.from({ length: 200 }, (_, i) => product({ id: i + 1, name: `Peça com um nome bem comprido ${i}` }));
+		const sources = products.map((p) => source({ id: p.id, productId: p.id, pixPriceCents: 10000 }));
+		const weekStart = new Map(sources.map((s) => [s.id, snapshot({ sourceId: s.id })]));
+		const { html } = weeklySummaryMessage({ products, sources, weekStart, problems: [], since: SINCE }, NOW);
+		expect(html.length).toBeLessThanOrEqual(MESSAGE_MAX_LENGTH);
+		expect(html.endsWith('(mensagem cortada)')).toBe(true);
+	});
+});
+
+describe('healthAlertMessage', () => {
+	it('com som, uma linha por problema', () => {
+		const message = healthAlertMessage([
+			{ kind: 'stale', product: { id: 3, name: 'Calça <baggy>' }, storeName: 'Loja A', lastCheckedAt: NOW - 20 * HOUR },
+			{ kind: 'stale', product: { id: 4, name: 'Jaqueta' }, storeName: 'Loja B', lastCheckedAt: null },
+			{ kind: 'webhook_error', message: 'Wrong response from the webhook: 500', at: NOW - 2 * HOUR, pendingUpdateCount: 2 },
+			{ kind: 'webhook_unknown', error: 'falha de rede ao falar com o Telegram' },
+		]);
+		expect(message.silent).toBeUndefined();
+		expect(message.html.split('\n')).toEqual([
+			'<b>Robô com problema</b>',
+			'#3 Calça &lt;baggy&gt; (Loja A): sem checagem desde 29/11 às 13:00',
+			'#4 Jaqueta (Loja B): nunca foi checado',
+			'O Telegram não conseguiu entregar ao webhook em 30/11 às 07:00: Wrong response from the webhook: 500. 2 mensagens esperando.',
+			'Não consegui consultar o webhook do Telegram: falha de rede ao falar com o Telegram',
+			'',
+			'A conferência roda de novo amanhã.',
+		]);
+	});
+});

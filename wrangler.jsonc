@@ -42,6 +42,7 @@
 		},
 	],
 	"triggers": {
-		"crons": ["* * * * *"],
+		// Agendador a cada minuto e a tarefa diária às 12:00 UTC (9h em Brasília), igual ao DAILY_CRON do src/config.ts.
+		"crons": ["* * * * *", "0 12 * * *"],
 	},
 }

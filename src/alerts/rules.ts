@@ -19,7 +19,7 @@ export interface ReferencePrice {
 }
 
 /** O Pix quando a loja mostra; senão, o preço do cartão. */
-export function referencePrice(state: SourceState): ReferencePrice {
+export function referencePrice(state: Pick<SourceState, 'priceCents' | 'pixPriceCents'>): ReferencePrice {
 	return state.pixPriceCents !== null ? { kind: 'pix', cents: state.pixPriceCents } : { kind: 'card', cents: state.priceCents };
 }
 

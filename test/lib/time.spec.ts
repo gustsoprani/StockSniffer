@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDateTime, formatDuration } from '../../src/lib/time';
+import { formatDate, formatDateTime, formatDuration, weekdayInSaoPaulo } from '../../src/lib/time';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -12,6 +12,27 @@ describe('formatDateTime', () => {
 	it('vira o dia pelo horário de Brasília', () => {
 		expect(formatDateTime(Date.UTC(2026, 11, 9, 2, 5))).toBe('08/12 às 23:05');
 		expect(formatDateTime(Date.UTC(2026, 11, 9, 3, 0))).toBe('09/12 às 00:00');
+	});
+});
+
+describe('formatDate', () => {
+	it('dia e mês no horário de Brasília', () => {
+		expect(formatDate(Date.UTC(2026, 11, 8, 21, 39))).toBe('08/12');
+		// 02:00 UTC ainda é o dia anterior em Brasília.
+		expect(formatDate(Date.UTC(2026, 11, 8, 2, 0))).toBe('07/12');
+	});
+});
+
+describe('weekdayInSaoPaulo', () => {
+	it('dia da semana em Brasília, de 0 (domingo) a 6 (sábado)', () => {
+		// 30/11/2026 foi uma segunda.
+		expect(weekdayInSaoPaulo(Date.UTC(2026, 10, 30, 12, 0))).toBe(1);
+		expect(weekdayInSaoPaulo(Date.UTC(2026, 11, 6, 12, 0))).toBe(0);
+	});
+
+	it('segue o dia de Brasília perto da meia-noite UTC', () => {
+		// Terça 01/12 às 01:00 UTC ainda é segunda 30/11 às 22:00 em Brasília.
+		expect(weekdayInSaoPaulo(Date.UTC(2026, 11, 1, 1, 0))).toBe(1);
 	});
 });
 

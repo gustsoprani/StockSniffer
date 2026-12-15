@@ -13,6 +13,7 @@ I built it for my own use, for a few Brazilian online shops. The bot messages an
 - `/add <link>` in Telegram shows a preview of the product (photo, prices, sizes) and asks which sizes to watch. One store link can watch several sizes.
 - Each store link is checked about every 30 minutes. Low stock shortens the interval to 10 minutes. A sold-out size is checked every 2 hours by default (every 30 minutes on Uoou and Nuvemshop). Shopify stores are checked every hour, because some of them answer frequent checks with an anti-bot page. Failures back off up to 6 hours, and a 429 with `Retry-After` waits at least as long as the store asks.
 - Alerts: target price reached, price drop of at least 3% since the last check, a new sale price, size back in stock, low stock, a store link failing three times in a row (six when the store is blocking the bot, since those blocks come and go during the day), and a store closing or reopening.
+- A daily self-check at 9:00 (Brasília time) only sends a message when something is wrong: a store link the scheduler stopped checking, or Telegram failing to deliver to the webhook. On Mondays it sends a silent weekly summary instead, with the week's price and stock changes, each store's last check and any problems. If the summary doesn't arrive, the bot has stopped.
 - Other commands: `/lista`, `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
 
 Planned: watching the same product in several stores, with an alert when one of them is the cheapest. The database already has the tables for it, but `/add` still creates a new product for every link.
@@ -32,7 +33,7 @@ Alerts as they arrive in Telegram, sent with sample data by the `POST /dev/teleg
 ```mermaid
 flowchart LR
     TG[Telegram] -- webhook --> W[Worker]
-    CRON[Cron, every minute] --> W
+    CRON[Cron, every minute<br/>and daily at 9:00] --> W
     W -- RPC --> DO[Checker<br/>Durable Object]
     DO -- fetchPage --> S[Store pages<br/>and JSON]
     DO --> D1[(D1)]
