@@ -112,8 +112,8 @@ describe('checkSource: falhas', () => {
 			deps(fakeFetcher({ status: 429, html: '', headers: new Headers({ 'retry-after': String(seconds) }) }));
 
 		expect((await checkSource(env.DB, source.id, NOW, pediu(3600))).nextCheckAt).toBe(NOW + HOUR);
-		// Pedido menor que a espera crescente (30 min na segunda falha): vale a espera crescente.
-		expect((await checkSource(env.DB, source.id, NOW + HOUR, pediu(60))).nextCheckAt).toBe(NOW + HOUR + 30 * MINUTE);
+		// Pedido menor que a espera crescente (1 h na segunda falha, porque o bloqueio começa nos 30 min do módulo): vale a espera.
+		expect((await checkSource(env.DB, source.id, NOW + HOUR, pediu(60))).nextCheckAt).toBe(NOW + 2 * HOUR);
 		expect((await checkSource(env.DB, source.id, NOW + 2 * HOUR, pediu(24 * 3600))).nextCheckAt).toBe(NOW + 8 * HOUR);
 	});
 
@@ -181,6 +181,40 @@ describe('checkSource: falhas', () => {
 
 	it('fonte inexistente é erro', async () => {
 		await expect(checkSource(env.DB, 999, NOW, deps(fakeFetcher()))).rejects.toThrow('fonte 999 não existe');
+	});
+});
+
+describe('checkSource: headers no relatório', () => {
+	it('leva só os headers de cache e de CDN, no ok e na falha', async () => {
+		const { source } = await seed(env.DB);
+		const headers = new Headers({
+			age: '120',
+			'cf-ray': 'abc-GRU',
+			server: 'cloudflare',
+			'set-cookie': 'sessao=x',
+			'content-type': 'text/html',
+		});
+		expect((await checkSource(env.DB, source.id, NOW, deps(fakeFetcher({ headers })))).headers).toEqual({
+			age: '120',
+			'cf-ray': 'abc-GRU',
+			server: 'cloudflare',
+		});
+		const blocked = await checkSource(env.DB, source.id, NOW + HOUR, deps(fakeFetcher({ status: 429, html: '', headers })));
+		expect(blocked).toMatchObject({ outcome: 'blocked', headers: { 'cf-ray': 'abc-GRU' } });
+	});
+
+	it('sem nenhum desses headers, ou sem resposta, o campo não aparece', async () => {
+		const { source } = await seed(env.DB);
+		expect(await checkSource(env.DB, source.id, NOW, deps(fakeFetcher()))).not.toHaveProperty('headers');
+		const semResposta = await checkSource(env.DB, source.id, NOW + HOUR, deps(failingFetcher(new FetchError('timeout', 'sem resposta'))));
+		expect(semResposta).not.toHaveProperty('headers');
+	});
+
+	it('bloqueio na Shopify espera pelo menos o intervalo do módulo (1 h)', async () => {
+		const { store, source } = await seed(env.DB);
+		await env.DB.prepare("UPDATE stores SET adapter_id = 'shopify' WHERE id = ?").bind(store.id).run();
+		const report = await checkSource(env.DB, source.id, NOW, deps(fakeFetcher({ status: 429, html: '' })));
+		expect(report).toMatchObject({ outcome: 'blocked', nextCheckAt: NOW + HOUR });
 	});
 });
 

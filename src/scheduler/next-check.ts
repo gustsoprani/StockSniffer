@@ -31,14 +31,18 @@ export function baseInterval(summary: CheckSummary, soldOutIntervalMs = SOLD_OUT
 			return CLOSED_STORE_INTERVAL_MS;
 		case 'product_removed':
 			return backoff(summary.failCount, REMOVED_BACKOFF_MAX_MS);
+		// Bloqueado pela loja: voltar antes do intervalo normal só insiste mais. A espera começa nele
+		// (1 h na Shopify, 30 min no padrão) e dobra até o teto.
+		case 'blocked':
+			return backoff(summary.failCount, FAILURE_BACKOFF_MAX_MS, Math.max(FAILURE_BACKOFF_START_MS, checkIntervalMs));
 		default:
 			return backoff(summary.failCount, FAILURE_BACKOFF_MAX_MS);
 	}
 }
 
-function backoff(failCount: number, maxMs: number): number {
+function backoff(failCount: number, maxMs: number, startMs = FAILURE_BACKOFF_START_MS): number {
 	const doublings = Math.max(failCount, 1) - 1;
-	return Math.min(FAILURE_BACKOFF_START_MS * 2 ** doublings, maxMs);
+	return Math.min(startMs * 2 ** doublings, maxMs);
 }
 
 /** Aplica a variação de ±INTERVAL_JITTER. `random` devolve um número em [0, 1), como o Math.random. */

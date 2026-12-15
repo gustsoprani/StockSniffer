@@ -1,15 +1,19 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { getSource, listClosedSuspects, markSuspectsUnknown } from '../../src/db/sources';
+import { createProduct, setProductActive } from '../../src/db/products';
+import { createSource, getSource, listClosedSuspects, markSuspectsUnknown } from '../../src/db/sources';
 import { closeStore, createStore, getStore, listDueStores, reopenStore, reserveStores } from '../../src/db/stores';
 import { NOW, seed } from './helpers';
 
 const MINUTE = 60 * 1000;
 const HOME = { finalUrl: 'https://loja-exemplo.com.br/', title: 'Loja Exemplo', linkCount: 40 };
 
+/** Loja com uma fonte ativa (de produto ativo) e a home vencendo em `nextCheckAt`. */
 async function storeDueAt(domain: string, nextCheckAt: number | null) {
 	const store = await createStore(env.DB, { domain, adapterId: 'uoou', name: domain }, NOW);
 	await env.DB.prepare('UPDATE stores SET next_check_at = ? WHERE id = ?').bind(nextCheckAt, store.id).run();
+	const product = await createProduct(env.DB, { name: `Peça ${domain}`, desiredSize: '42' }, NOW);
+	await createSource(env.DB, { productId: product.id, storeId: store.id, url: `https://${domain}/p`, sizeLabel: '42' }, NOW);
 	return store.id;
 }
 
@@ -23,6 +27,21 @@ describe('listDueStores e reserveStores', () => {
 
 		expect(await listDueStores(env.DB, NOW, 10)).toEqual([atrasada, meio, recente]);
 		expect(await listDueStores(env.DB, NOW, 1)).toEqual([atrasada]);
+	});
+
+	it('loja sem fonte ativa de produto ativo fica de fora', async () => {
+		const ativa = await storeDueAt('a.com.br', NOW);
+		const semFonte = await createStore(env.DB, { domain: 'b.com.br', adapterId: 'uoou', name: 'b' }, NOW);
+		await env.DB.prepare('UPDATE stores SET next_check_at = ? WHERE id = ?').bind(NOW, semFonte.id).run();
+		const fontePausada = await storeDueAt('c.com.br', NOW);
+		await env.DB.prepare('UPDATE sources SET active = 0 WHERE store_id = ?').bind(fontePausada).run();
+		const produtoPausado = await storeDueAt('d.com.br', NOW);
+		const { results } = await env.DB.prepare('SELECT product_id FROM sources WHERE store_id = ?')
+			.bind(produtoPausado)
+			.all<{ product_id: number }>();
+		await setProductActive(env.DB, results[0].product_id, false, NOW);
+
+		expect(await listDueStores(env.DB, NOW, 10)).toEqual([ativa]);
 	});
 
 	it('a reserva adia a home e uma segunda execução não pega a mesma loja', async () => {

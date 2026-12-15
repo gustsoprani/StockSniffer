@@ -77,10 +77,22 @@ export async function requestClosureCheck(db: D1Database, storeId: number, now: 
 		.run();
 }
 
-/** Lojas com checagem da home vencida (confirmação pendente ou loja fechada), da mais atrasada para a menos. */
+/**
+ * Lojas com checagem da home vencida (confirmação pendente ou loja fechada), da
+ * mais atrasada para a menos. Só loja com pelo menos uma fonte ativa de produto
+ * ativo: a home de uma loja que ninguém mais acompanha não é checada.
+ */
 export async function listDueStores(db: D1Database, now: number, limit: number): Promise<number[]> {
 	const { results } = await db
-		.prepare('SELECT id FROM stores WHERE next_check_at <= ?1 ORDER BY next_check_at, id LIMIT ?2')
+		.prepare(
+			`SELECT st.id FROM stores st
+			 WHERE st.next_check_at <= ?1
+			   AND EXISTS (
+			     SELECT 1 FROM sources s JOIN products p ON p.id = s.product_id
+			     WHERE s.store_id = st.id AND s.active = 1 AND p.active = 1
+			   )
+			 ORDER BY st.next_check_at, st.id LIMIT ?2`,
+		)
 		.bind(now, limit)
 		.all<{ id: number }>();
 	return results.map((row) => row.id);

@@ -548,6 +548,40 @@ describe('/add: desistir', () => {
 	});
 });
 
+describe('/add: link colado sem comando', () => {
+	it('link sozinho abre a prévia, como /add', async () => {
+		await seedUoouStore();
+		const s = setup();
+		await s.run(URL_PRODUTO);
+		expect(s.previewed).toEqual([URL_PRODUTO]);
+		expect(s.sent[0].html).toContain('<b>Calça de teste escura</b>');
+	});
+
+	it('link no meio de um texto compartilhado também', async () => {
+		await seedUoouStore();
+		const s = setup();
+		await s.run(`Olha essa calça na Loja Uoou! ${URL_PRODUTO}`);
+		expect(s.previewed).toEqual([URL_PRODUTO]);
+	});
+
+	it('link durante outra pergunta troca de cadastro', async () => {
+		await seedUoouStore();
+		const product = await createProduct(env.DB, { name: 'Outra peça', desiredSize: 'M' }, NOW);
+		await setPendingAction(env.DB, CHAT_ID, { kind: 'target_price', productId: product.id }, NOW + PENDING_ACTION_TTL_MS, NOW);
+		const s = setup();
+		await s.run(URL_PRODUTO);
+		expect(s.previewed).toEqual([URL_PRODUTO]);
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({ kind: 'add_size' });
+	});
+
+	it('texto sem link continua sem entender', async () => {
+		const s = setup();
+		await s.run('oi');
+		expect(s.previewed).toEqual([]);
+		expect(s.sent.at(-1)?.html).toBe('Não entendi. O /ajuda mostra os comandos.');
+	});
+});
+
 describe('createTrackedProduct', () => {
 	const input = {
 		name: 'Calça',
