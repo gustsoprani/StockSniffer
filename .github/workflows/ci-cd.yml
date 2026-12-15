@@ -31,7 +31,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run format:check
       - run: npm test
-      # Monta o pacote do Worker sem publicar: pega erro de build e o limite de tamanho do plano grátis.
+      # Monta o pacote do Worker sem publicar: pega erro de build e mostra o tamanho no log.
+      # O limite do plano grátis (3 MB comprimido) só é cobrado pela Cloudflare no deploy de verdade.
       - run: npx wrangler deploy --dry-run --outdir dist
 
   deploy:
@@ -40,9 +41,8 @@ jobs:
     runs-on: ubuntu-latest
     # Os secrets da Cloudflare ficam no ambiente, que só aceita a main: um job de outra branch não chega a eles.
     environment: production
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    # O token vai só nos passos que chamam o Wrangler. No job inteiro, o `npm ci` rodaria com ele no
+    # ambiente, e o script de instalação de qualquer dependência conseguiria ler.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -52,6 +52,9 @@ jobs:
       - run: npm ci
       - name: Migrações aplicadas no D1 remoto
         run: npx wrangler d1 execute DB --remote --json --command "SELECT name FROM d1_migrations" > applied.json
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Trava de migração destrutiva
         id: migrations
         run: node scripts/check-migrations.mjs applied.json
@@ -59,8 +62,18 @@ jobs:
       - name: Ponto de restauração (Time Travel)
         if: steps.migrations.outputs.pending == 'true'
         run: npx wrangler d1 time-travel info DB
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       # Antes do deploy: o código novo pode depender da coluna ou tabela nova.
       - name: Migrações
         if: steps.migrations.outputs.pending == 'true'
         run: npx wrangler d1 migrations apply DB --remote
-      - run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Deploy
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
