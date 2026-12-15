@@ -88,6 +88,8 @@ export interface Source {
 	stock: number | null;
 	/** Foto da peça na última checagem ok que trouxe uma. */
 	imageUrl: string | null;
+	/** Checagens seguidas em que o alerta não saiu. Zera quando um envio dá certo. */
+	notifyAttempts: number;
 	createdAt: number;
 }
 

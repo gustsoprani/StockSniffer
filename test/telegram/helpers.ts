@@ -28,9 +28,9 @@ export function fakeBot() {
 export const CHAT_ID = '0';
 
 export function messageUpdate(text: string): BotUpdate {
-	return { kind: 'message', chatId: CHAT_ID, messageId: 1, text };
+	return { kind: 'message', updateId: 1, chatId: CHAT_ID, messageId: 1, text };
 }
 
 export function callbackUpdate(data: string, buttons: InlineButton[][] = []): BotUpdate {
-	return { kind: 'callback', chatId: CHAT_ID, messageId: 50, callbackId: 'clique-1', data, buttons };
+	return { kind: 'callback', updateId: 2, chatId: CHAT_ID, messageId: 50, callbackId: 'clique-1', data, buttons };
 }

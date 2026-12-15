@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { seed } from './helpers';
 
-describe('migração 0001', () => {
+describe('migrações', () => {
 	it('cria todas as tabelas', async () => {
 		const { results } = await env.DB.prepare(
 			`SELECT name FROM sqlite_master
@@ -17,6 +17,7 @@ describe('migração 0001', () => {
 			'snapshots',
 			'sources',
 			'stores',
+			'telegram_updates',
 		]);
 	});
 

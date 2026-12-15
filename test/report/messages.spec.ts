@@ -24,7 +24,7 @@ describe('weeklySummaryMessage', () => {
 			'<b>Lojas</b>',
 			'Loja A: 1 link, última checagem 30/11 às 08:50',
 			'',
-			'Tudo em dia: nenhuma fonte parada e o webhook sem erro.',
+			'Tudo em dia: nenhuma fonte parada, nenhum alerta preso e o webhook sem erro.',
 		]);
 	});
 
@@ -116,6 +116,7 @@ describe('healthAlertMessage', () => {
 		const message = healthAlertMessage([
 			{ kind: 'stale', product: { id: 3, name: 'Calça <baggy>' }, storeName: 'Loja A', lastCheckedAt: NOW - 20 * HOUR },
 			{ kind: 'stale', product: { id: 4, name: 'Jaqueta' }, storeName: 'Loja B', lastCheckedAt: null },
+			{ kind: 'undelivered', product: { id: 5, name: 'Camisa' }, storeName: 'Loja C', attempts: 7 },
 			{ kind: 'webhook_error', message: 'Wrong response from the webhook: 500', at: NOW - 2 * HOUR, pendingUpdateCount: 2 },
 			{ kind: 'webhook_unknown', error: 'falha de rede ao falar com o Telegram' },
 		]);
@@ -124,6 +125,7 @@ describe('healthAlertMessage', () => {
 			'<b>Robô com problema</b>',
 			'#3 Calça &lt;baggy&gt; (Loja A): sem checagem desde 29/11 às 13:00',
 			'#4 Jaqueta (Loja B): nunca foi checado',
+			'#5 Camisa (Loja C): o alerta não saiu em 7 checagens seguidas; o motivo está no log.',
 			'O Telegram não conseguiu entregar ao webhook em 30/11 às 07:00: Wrong response from the webhook: 500. 2 mensagens esperando.',
 			'Não consegui consultar o webhook do Telegram: falha de rede ao falar com o Telegram',
 			'',
