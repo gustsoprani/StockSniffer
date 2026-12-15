@@ -19,6 +19,25 @@ export function formatDateTime(ms: number): string {
 	return `${parts.day}/${parts.month} às ${parts.hour}:${parts.minute}`;
 }
 
+const DATE_PARTS = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
+
+/**
+ * Dia e mês em America/Sao_Paulo.
+ *
+ * formatDate(Date.UTC(2026, 11, 8, 2, 0)) === '07/12'
+ */
+export function formatDate(ms: number): string {
+	return DATE_PARTS.format(ms);
+}
+
+const WEEKDAY = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', weekday: 'short' });
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** Dia da semana em America/Sao_Paulo, de 0 (domingo) a 6 (sábado), como `Date.getDay()`. */
+export function weekdayInSaoPaulo(ms: number): number {
+	return WEEKDAYS.indexOf(WEEKDAY.format(ms));
+}
+
 /**
  * Duração arredondada para minutos, com no máximo duas unidades.
  *

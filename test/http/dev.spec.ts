@@ -4,7 +4,8 @@ import { type CheckDeps, type CheckReport, checkSource } from '../../src/check/c
 import { type StoreCheckReport, checkStore } from '../../src/check/check-store';
 import { type RouterDeps, type RouterEnv, handleRequest } from '../../src/http/router';
 import { type RunReport, runDueChecks } from '../../src/scheduler/run';
-import type { Notifier, TelegramMessage } from '../../src/telegram/client';
+import { runDailyReport } from '../../src/report/run';
+import type { Notifier, TelegramMessage, WebhookInfo } from '../../src/telegram/client';
 import { NOW, seed } from '../db/helpers';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
@@ -16,11 +17,27 @@ const CHECK_DEPS: CheckDeps = {
 	random: () => 0.5,
 };
 
+const WEBHOOK_OK: WebhookInfo = {
+	url: 'https://example.com/telegram/webhook',
+	pendingUpdateCount: 0,
+	lastErrorAt: null,
+	lastErrorMessage: null,
+};
+
+/** Mensagens da tarefa diária. */
+const DAILY_SENT = {
+	messages: [] as TelegramMessage[],
+	notify: (async (message) => {
+		DAILY_SENT.messages.push(message);
+	}) as Notifier,
+};
+
 /** O Checker roda aqui mesmo, com o buscador falso, em vez de no Durable Object. */
 const CHECKER: RouterDeps['checker'] = {
 	checkOne: (sourceId, now) => checkSource(env.DB, sourceId, now, CHECK_DEPS),
 	checkStoreOne: (storeId, now) => checkStore(env.DB, storeId, now, CHECK_DEPS),
 	runDue: (now) => runDueChecks(env.DB, now, CHECK_DEPS),
+	runDaily: (now, weekly) => runDailyReport(env.DB, now, { notify: DAILY_SENT.notify, webhookInfo: async () => WEBHOOK_OK }, { weekly }),
 	preview: async () => {
 		throw new Error('as rotas /dev não usam a prévia');
 	},
@@ -72,6 +89,18 @@ describe('rotas /dev/*', () => {
 		const report = await response.json<RunReport>();
 		expect(report.checked).toMatchObject([{ sourceId: source.id, outcome: 'ok' }]);
 		expect(report.errors).toEqual([]);
+	});
+
+	it('/dev/resumo manda o resumo semanal em qualquer dia', async () => {
+		await seed(env.DB);
+		DAILY_SENT.messages.length = 0;
+		const response = await handleRequest(request('/dev/resumo', { token: TOKEN }), devEnv(), DEPS);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ sent: 'weekly' });
+		expect(DAILY_SENT.messages).toHaveLength(1);
+		expect(DAILY_SENT.messages[0]).toMatchObject({ silent: true });
+		expect(DAILY_SENT.messages[0].html).toContain('<b>Resumo da semana</b>');
+		expect((await handleRequest(request('/dev/resumo', { method: 'GET', token: TOKEN }), devEnv(), DEPS)).status).toBe(405);
 	});
 
 	it('/dev/telegram manda as mensagens de exemplo, na ordem', async () => {

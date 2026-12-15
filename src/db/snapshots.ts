@@ -88,3 +88,25 @@ export async function listRecentSnapshots(db: D1Database, sourceId: number, limi
 		.all<SnapshotRow>();
 	return results.map(toSnapshot);
 }
+
+/**
+ * Como cada fonte estava em `since`: o último registro até esse instante ou,
+ * na fonte cadastrada depois dele, o primeiro. Fonte sem registro fica de fora.
+ */
+export async function getSnapshotsAt(db: D1Database, sourceIds: readonly number[], since: number): Promise<Map<number, Snapshot>> {
+	const found = new Map<number, Snapshot>();
+	if (sourceIds.length === 0) return found;
+	const results = await db.batch<SnapshotRow>(
+		sourceIds.flatMap((id) => [
+			db
+				.prepare('SELECT * FROM snapshots WHERE source_id = ? AND checked_at <= ? ORDER BY checked_at DESC, id DESC LIMIT 1')
+				.bind(id, since),
+			db.prepare('SELECT * FROM snapshots WHERE source_id = ? AND checked_at > ? ORDER BY checked_at, id LIMIT 1').bind(id, since),
+		]),
+	);
+	sourceIds.forEach((id, i) => {
+		const row = results[2 * i].results[0] ?? results[2 * i + 1].results[0];
+		if (row) found.set(id, toSnapshot(row));
+	});
+	return found;
+}

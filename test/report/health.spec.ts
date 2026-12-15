@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest';
+import { type WebhookStatus, assessHealth } from '../../src/report/health';
+import { NOW } from '../db/helpers';
+import { DAY, HOUR, MINUTE, product, source } from './helpers';
+
+const WEBHOOK_OK: WebhookStatus = {
+	info: { url: 'https://example.com/hook', pendingUpdateCount: 0, lastErrorAt: null, lastErrorMessage: null },
+};
+
+describe('assessHealth: fontes paradas', () => {
+	it('fonte em dia não é problema', () => {
+		expect(assessHealth({ products: [product()], sources: [source()], webhook: WEBHOOK_OK }, NOW)).toEqual([]);
+	});
+
+	it('fonte vencida há mais de 1 h: o agendador deixou de pegar', () => {
+		const late = source({ nextCheckAt: NOW - 61 * MINUTE, lastCheckedAt: NOW - 2 * HOUR });
+		expect(assessHealth({ products: [product()], sources: [late], webhook: WEBHOOK_OK }, NOW)).toEqual([
+			{ kind: 'stale', product: { id: 1, name: 'Calça' }, storeName: 'Loja A', lastCheckedAt: NOW - 2 * HOUR },
+		]);
+	});
+
+	it('fonte vencida há menos de 1 h ainda está na fila', () => {
+		const queued = source({ nextCheckAt: NOW - 59 * MINUTE });
+		expect(assessHealth({ products: [product()], sources: [queued], webhook: WEBHOOK_OK }, NOW)).toEqual([]);
+	});
+
+	it('sem checagem há mais de 12 h, mesmo com a próxima no futuro', () => {
+		const stuck = source({ lastCheckedAt: NOW - 13 * HOUR, nextCheckAt: NOW + 2 * DAY });
+		expect(assessHealth({ products: [product()], sources: [stuck], webhook: WEBHOOK_OK }, NOW)).toMatchObject([{ kind: 'stale' }]);
+	});
+
+	it('a maior espera de falha (6 h e a variação) não conta como parada', () => {
+		const backoff = source({ lastCheckedAt: NOW - 5 * HOUR, nextCheckAt: NOW + 2 * HOUR, failCount: 6, lastOutcome: 'blocked' });
+		expect(assessHealth({ products: [product()], sources: [backoff], webhook: WEBHOOK_OK }, NOW)).toEqual([]);
+	});
+
+	it('fonte nunca checada conta a partir do cadastro', () => {
+		const fresh = source({ lastCheckedAt: null, createdAt: NOW - 30 * MINUTE, nextCheckAt: NOW - 30 * MINUTE });
+		const forgotten = source({ id: 2, lastCheckedAt: null, createdAt: NOW - 2 * DAY, nextCheckAt: NOW - 2 * DAY });
+		expect(assessHealth({ products: [product()], sources: [fresh, forgotten], webhook: WEBHOOK_OK }, NOW)).toEqual([
+			{ kind: 'stale', product: { id: 1, name: 'Calça' }, storeName: 'Loja A', lastCheckedAt: null },
+		]);
+	});
+
+	it('ignora o que o agendador não deve checar: produto pausado, fonte pausada e loja fechada', () => {
+		const old = { nextCheckAt: NOW - 3 * DAY, lastCheckedAt: NOW - 3 * DAY };
+		const sources = [
+			source({ ...old, id: 1, productId: 1 }),
+			source({ ...old, id: 2, productId: 2, active: false }),
+			source({
+				...old,
+				id: 3,
+				productId: 2,
+				store: { id: 2, name: 'Loja B', domain: 'b.example', status: 'closed', statusSince: NOW - 3 * DAY },
+			}),
+		];
+		const products = [product({ id: 1, active: false }), product({ id: 2 })];
+		expect(assessHealth({ products, sources, webhook: WEBHOOK_OK }, NOW)).toEqual([]);
+	});
+});
+
+describe('assessHealth: webhook', () => {
+	const healthy = { products: [product()], sources: [source()] };
+
+	it('sem webhook configurado', () => {
+		const webhook: WebhookStatus = { info: { url: '', pendingUpdateCount: 0, lastErrorAt: null, lastErrorMessage: null } };
+		expect(assessHealth({ ...healthy, webhook }, NOW)).toEqual([{ kind: 'webhook_missing' }]);
+	});
+
+	it('erro de entrega nas últimas 24 h', () => {
+		const webhook: WebhookStatus = {
+			info: {
+				url: 'https://example.com/hook',
+				pendingUpdateCount: 3,
+				lastErrorAt: NOW - 2 * HOUR,
+				lastErrorMessage: 'Wrong response from the webhook: 500',
+			},
+		};
+		expect(assessHealth({ ...healthy, webhook }, NOW)).toEqual([
+			{ kind: 'webhook_error', message: 'Wrong response from the webhook: 500', at: NOW - 2 * HOUR, pendingUpdateCount: 3 },
+		]);
+	});
+
+	it('erro de entrega mais velho que 24 h já passou', () => {
+		const webhook: WebhookStatus = {
+			info: { url: 'https://example.com/hook', pendingUpdateCount: 0, lastErrorAt: NOW - 25 * HOUR, lastErrorMessage: 'timeout' },
+		};
+		expect(assessHealth({ ...healthy, webhook }, NOW)).toEqual([]);
+	});
+
+	it('não deu para consultar o webhook', () => {
+		expect(assessHealth({ ...healthy, webhook: { error: 'falha de rede ao falar com o Telegram' } }, NOW)).toEqual([
+			{ kind: 'webhook_unknown', error: 'falha de rede ao falar com o Telegram' },
+		]);
+	});
+});

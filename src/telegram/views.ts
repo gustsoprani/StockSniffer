@@ -32,7 +32,7 @@ export interface ProductView {
 	sources: SourceWithStore[];
 }
 
-const OUTCOME_LABELS: Record<Outcome, string> = {
+export const OUTCOME_LABELS: Record<Outcome, string> = {
 	ok: 'ok',
 	store_closed: 'loja fechada',
 	product_removed: 'produto fora do ar',

@@ -17,6 +17,9 @@ function setup(envOverrides: Partial<RouterEnv> = {}) {
 			checkStoreOne: async () => {
 				throw new Error('este teste não checa');
 			},
+			runDaily: async () => {
+				throw new Error('este teste não roda a tarefa diária');
+			},
 			runDue: async () => {
 				throw new Error('este teste não checa');
 			},
