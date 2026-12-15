@@ -13,6 +13,7 @@ import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 /** A fixture: tamanho 42 com 2 unidades, cartão R$ 297,41, Pix R$ 282,54 e "De" R$ 349,90. */
 function page(overrides: Partial<FetchedPage> = {}): PageFetcher {
@@ -220,5 +221,67 @@ describe('alerta de fonte com problema', () => {
 		const senha = page({ finalUrl: 'https://www.loja-exemplo.com.br/senha', html: '<title>Acesso restrito</title>' });
 		expect((await checkSource(env.DB, source.id, NOW, deps(senha, bot.notify))).alerts).toBeUndefined();
 		expect(bot.sent).toEqual([]);
+	});
+});
+
+describe('tamanho sumido', () => {
+	/** A fonte vigia um tamanho que a fixture não tem (ela vai do 36 ao 54). */
+	async function seedMissing() {
+		const seeded = await seed(env.DB);
+		await env.DB.prepare(`UPDATE sources SET size_label = 'XGG' WHERE id = ?`).bind(seeded.source.id).run();
+		return seeded;
+	}
+
+	it('conta desde a primeira checagem sem ele e avisa uma vez com 2 dias, com os tamanhos da página', async () => {
+		const { source } = await seedMissing();
+		const bot = telegram();
+		const first = await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		expect(first.missingSizes).toEqual(['XGG']);
+		await checkSource(env.DB, source.id, NOW + DAY, deps(page(), bot.notify));
+		expect(bot.sent).toEqual([]);
+		expect((await getSource(env.DB, source.id))?.sizeMissingSince).toBe(NOW);
+
+		const report = await checkSource(env.DB, source.id, NOW + 2 * DAY, deps(page(), bot.notify));
+		expect(report.alerts).toEqual({ types: ['size_missing'] });
+		expect(bot.sent).toHaveLength(1);
+		expect(bot.sent[0].html).toContain('O tamanho XGG sumiu da página em 30/11 às 09:00');
+		const labels = ['36', '38', '40', '42', '44', '46', '48', '50', '52', '54'];
+		expect(bot.sent[0].buttons?.slice(1).flat()).toEqual([
+			...labels.map((label) => ({ text: label, callbackData: `size:${source.id}:${label}` })),
+			{ text: 'Manter', callbackData: `keep:${source.id}` },
+		]);
+		expect((await getActiveAlert(env.DB, { subjectType: 'source', subjectId: source.id, type: 'size_missing' }))?.value).toBe('XGG');
+
+		await checkSource(env.DB, source.id, NOW + 5 * DAY, deps(page(), bot.notify));
+		expect(bot.sent).toHaveLength(1);
+	});
+
+	it('o tamanho volta à página: encerra o aviso em silêncio e zera a contagem', async () => {
+		const { source } = await seedMissing();
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		await checkSource(env.DB, source.id, NOW + 2 * DAY, deps(page(), bot.notify));
+		expect(bot.sent).toHaveLength(1);
+
+		const back = page({ html: parcial.replaceAll('"54"', '"XGG"') });
+		const report = await checkSource(env.DB, source.id, NOW + 3 * DAY, deps(back, bot.notify));
+		expect(report.missingSizes).toBeUndefined();
+		expect(await getSource(env.DB, source.id)).toMatchObject({ sizeMissingSince: null });
+		expect(await listActiveAlertTypes(env.DB, 'source', source.id)).toEqual(new Set());
+	});
+
+	it('se o Telegram falhar, a contagem continua da primeira vez que o tamanho sumiu', async () => {
+		const { source } = await seedMissing();
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		bot.setFail(true);
+		const failed = await checkSource(env.DB, source.id, NOW + 2 * DAY, deps(page(), bot.notify));
+		expect(failed.alerts).toMatchObject({ types: ['size_missing'], error: 'o Telegram não respondeu em 10000 ms' });
+		expect((await getSource(env.DB, source.id))?.sizeMissingSince).toBe(NOW);
+
+		bot.setFail(false);
+		await checkSource(env.DB, source.id, failed.nextCheckAt, deps(page(), bot.notify));
+		expect(bot.sent).toHaveLength(1);
+		expect(bot.sent[0].html).toContain('sumiu da página em 30/11 às 09:00');
 	});
 });

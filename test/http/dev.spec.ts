@@ -110,18 +110,19 @@ describe('rotas /dev/*', () => {
 		};
 		const response = await handleRequest(request('/dev/telegram', { token: TOKEN }), devEnv(), { ...DEPS, notify });
 		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ sent: 6 });
-		expect(sent).toHaveLength(6);
+		expect(await response.json()).toEqual({ sent: 7 });
+		expect(sent).toHaveLength(7);
 		expect(sent[0].html).toContain('Teste do StockSniffer');
 		expect(sent.map((m) => m.html.split('\n')[0])).toEqual([
 			'<b>Teste do StockSniffer</b>',
+			'<b>Calça de exemplo</b>',
 			'<b>Calça de exemplo</b>',
 			'<b>Calça de exemplo</b>',
 			'<b>Fonte com problema: Calça de exemplo</b>',
 			'<b>Loja fechou: Loja Exemplo</b>',
 			'<b>Loja reabriu: Loja Exemplo</b>',
 		]);
-		expect(sent.map((m) => m.photoUrl !== undefined)).toEqual([false, true, true, false, false, false]);
+		expect(sent.map((m) => m.photoUrl !== undefined)).toEqual([false, true, true, false, false, false, false]);
 		expect((await handleRequest(request('/dev/telegram', { method: 'GET', token: TOKEN }), devEnv(), DEPS)).status).toBe(405);
 	});
 

@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { escapeHtml, sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from '../../src/alerts/messages';
 import type { SourceState } from '../../src/db/types';
+import { NOW } from '../db/helpers';
+
+const DAY = 24 * 60 * 60 * 1000;
 
 const CTX = {
 	product: { id: 7, name: 'Calça <teste> & cia' },
 	store: { name: 'Loja Exemplo' },
-	source: { url: 'https://loja.example/p/calca', sizeLabel: '42' },
+	source: { id: 3, url: 'https://loja.example/p/calca', sizeLabel: '42' },
 };
 
 const STATE: SourceState = { priceCents: 26242, pixPriceCents: 24930, listPriceCents: 34990, available: true, stock: 1 };
@@ -142,5 +145,45 @@ describe('sourceAlertMessage com vários tamanhos', () => {
 		expect(html).toContain('Loja Exemplo · tamanhos GG, XG');
 		expect(html).toContain('Com estoque: XG');
 		expect(sourceAlertMessage(ctx, STATE, [{ type: 'restock', sizes: ['XG'] }]).html).toContain('Voltou ao estoque: XG');
+	});
+});
+
+describe('sourceAlertMessage: tamanho sumido', () => {
+	const soldOut: SourceState = { priceCents: 26242, pixPriceCents: 24930, listPriceCents: null, available: false, stock: null };
+
+	it('explica o que aconteceu e traz os tamanhos da página, quatro por linha, e o Manter', () => {
+		const message = sourceAlertMessage(CTX, soldOut, [
+			{ type: 'size_missing', labels: ['42'], since: NOW - 2 * DAY, onPage: ['P', 'M', 'G', 'GG', 'XG'] },
+		]);
+		expect(message.html.split('\n').slice(0, 2)).toEqual([
+			'<b>Calça &lt;teste&gt; &amp; cia</b>',
+			'O tamanho 42 sumiu da página em 28/11 às 09:00 e, desde então, conta como esgotado. Se a loja trocou o nome, toque no tamanho novo; para seguir com o 42, toque em Manter.',
+		]);
+		expect(message.buttons).toEqual([
+			...BUTTONS,
+			[
+				{ text: 'P', callbackData: 'size:3:P' },
+				{ text: 'M', callbackData: 'size:3:M' },
+				{ text: 'G', callbackData: 'size:3:G' },
+				{ text: 'GG', callbackData: 'size:3:GG' },
+			],
+			[{ text: 'XG', callbackData: 'size:3:XG' }],
+			[{ text: 'Manter', callbackData: 'keep:3' }],
+		]);
+	});
+
+	it('vários tamanhos sumidos, e página sem outro tamanho: só o Manter', () => {
+		const ctx = { ...CTX, source: { ...CTX.source, sizeLabel: '42|44' } };
+		const message = sourceAlertMessage(ctx, soldOut, [{ type: 'size_missing', labels: ['42', '44'], since: NOW - 3 * DAY, onPage: [] }]);
+		expect(message.html).toContain(
+			'Os tamanhos 42, 44 sumiram da página em 27/11 às 09:00 e, desde então, contam como esgotados. A página não mostra outro tamanho; para seguir com eles, toque em Manter.',
+		);
+		expect(message.buttons).toEqual([...BUTTONS, [{ text: 'Manter', callbackData: 'keep:3' }]]);
+	});
+
+	it('rótulo que não cabe nos 64 bytes do botão fica de fora', () => {
+		const long = 'TAMANHO ÚNICO COM UM NOME COMPRIDO DEMAIS PARA CABER NO BOTÃO';
+		const message = sourceAlertMessage(CTX, soldOut, [{ type: 'size_missing', labels: ['42'], since: NOW, onPage: ['P', long] }]);
+		expect(message.buttons?.slice(1)).toEqual([[{ text: 'P', callbackData: 'size:3:P' }], [{ text: 'Manter', callbackData: 'keep:3' }]]);
 	});
 });

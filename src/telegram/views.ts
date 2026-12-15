@@ -52,6 +52,7 @@ const ALERT_LABELS: Record<AlertType, string> = {
 	source_failing: 'fonte com problema',
 	store_closed: 'loja fechada',
 	store_reopened: 'loja reabriu',
+	size_missing: 'tamanho sumido da página',
 };
 
 export function text(plain: string): TelegramMessage {
