@@ -1,6 +1,7 @@
 /** Texto das respostas aos comandos, no HTML do Telegram. Funções puras. */
 import { escapeHtml } from '../alerts/messages';
 import type { CheckReport } from '../check/check-source';
+import { LIST_PAGE_SIZE } from '../config';
 import type { ClassifiedFailure } from '../check/classify';
 import type { AddDraft } from '../db/pending';
 import type { PriceHistory } from '../db/snapshots';
@@ -17,6 +18,8 @@ import {
 	addSizeButton,
 	addSkipButton,
 	cancelRemoveButton,
+	panelButton,
+	panelListButton,
 	pauseButton,
 	pickButton,
 	removeButton,
@@ -65,7 +68,7 @@ export function helpMessage(): TelegramMessage {
 	const html = [
 		'<b>Comandos</b>',
 		'/add: cadastra uma peça pelo link da loja (ou só cole o link)',
-		'/lista: produtos monitorados',
+		'/lista: painel dos produtos; toque num deles para ver o cartão',
 		'/status: detalhes de um produto, com foto',
 		'/historico: últimos registros de preço e estoque',
 		'/checar: checa agora',
@@ -79,22 +82,75 @@ export function helpMessage(): TelegramMessage {
 	return { html };
 }
 
-/** Um bloco de texto por produto, sem foto. Se não couber numa mensagem, continua em outras. */
-export function productListMessages(views: readonly ProductView[], now: number): TelegramMessage[] {
-	if (views.length === 0) return [text('Nenhum produto cadastrado.')];
-	const blocks = views.map((view) => productBlock(view, now));
-	const messages: string[] = [];
-	for (const block of blocks) {
-		const last = messages.length - 1;
-		if (last >= 0 && messages[last].length + 2 + block.length <= MESSAGE_MAX_LENGTH) messages[last] += `\n\n${block}`;
-		else messages.push(block);
-	}
-	return messages.map((html) => ({ html }));
+/** Quantas páginas o painel tem e qual delas mostrar: a pedida, ou a última, se a lista encolheu desde o toque. */
+export function listPage(total: number, page: number): { page: number; pages: number } {
+	const pages = Math.max(1, Math.ceil(total / LIST_PAGE_SIZE));
+	return { page: Math.min(Math.max(page, 0), pages - 1), pages };
 }
 
-/** O produto numa mensagem própria, com a foto da peça e os botões. */
-export function productCardMessage(view: ProductView, now: number): TelegramMessage {
-	return withPhoto(view, { html: productBlock(view, now), buttons: productButtons(view) });
+/**
+ * Uma página do painel do /lista: o estado de cada produto, um botão por
+ * produto e a navegação. Tudo o que se toca nele edita a mesma mensagem.
+ */
+export function listPageMessage(views: readonly ProductView[], requestedPage: number): TelegramMessage {
+	if (views.length === 0) return { html: 'Nenhum produto cadastrado.', buttons: [[panelListButton('Atualizar', 0)]] };
+	const { page, pages } = listPage(views.length, requestedPage);
+	const shown = views.slice(page * LIST_PAGE_SIZE, (page + 1) * LIST_PAGE_SIZE);
+	const count = views.length === 1 ? '1 produto' : `${views.length} produtos`;
+	const header = pages > 1 ? `<b>${count}</b> · página ${page + 1} de ${pages}` : `<b>${count}</b>`;
+	const blocks = shown.map(({ product, sources }) =>
+		[
+			`${productTitle(product)}${product.active ? '' : ' · pausado'}`,
+			...sources.map((s) => `${escapeHtml(s.store.name)}: ${sourceSummary(s)}`),
+		].join('\n'),
+	);
+	const nav = [
+		...(page > 0 ? [panelListButton('‹ Anterior', page - 1)] : []),
+		panelListButton('Atualizar', page),
+		...(page < pages - 1 ? [panelListButton('Próxima ›', page + 1)] : []),
+	];
+	return {
+		html: [header, ...blocks].join('\n\n'),
+		buttons: [...shown.map(({ product }) => [panelButton(`#${product.id} ${product.name}`, 'card', product.id, page)]), nav],
+	};
+}
+
+/**
+ * O cartão do produto no painel: o texto do /status, a foto como prévia de
+ * link (para a mensagem continuar editável) e as ações.
+ */
+export function panelCardMessage(
+	view: ProductView,
+	activeAlerts: ReadonlyMap<number, ReadonlySet<AlertType>>,
+	page: number,
+	now: number,
+): TelegramMessage {
+	const { product, sources } = view;
+	const id = product.id;
+	const buttons: InlineButton[][] = [
+		...rows(
+			sources.map((s): InlineButton => ({ text: sources.length === 1 ? 'Abrir na loja' : `Abrir na ${s.store.name}`, url: s.url })),
+			2,
+		),
+		[panelButton('Checar', 'check', id, page), panelButton('Histórico', 'history', id, page)],
+		[panelButton(product.active ? 'Pausar' : 'Retomar', 'toggle', id, page), panelButton('Remover', 'remove', id, page)],
+		[panelListButton('‹ Voltar', page)],
+	];
+	const previewUrl = photoOf(view);
+	return { html: statusHtml(view, activeAlerts, now), buttons, ...(previewUrl && { previewUrl }) };
+}
+
+/** O histórico no painel, com o Voltar para o cartão. */
+export function panelHistoryMessage(product: Product, histories: readonly SourceHistory[], page: number): TelegramMessage {
+	return { ...historyMessage(product, histories), buttons: [[panelButton('‹ Voltar', 'card', product.id, page)]] };
+}
+
+/** A confirmação da remoção no painel. Cancelar volta para o cartão. */
+export function panelRemoveMessage(product: Product, page: number): TelegramMessage {
+	return {
+		html: removeConfirmMessage(product).html,
+		buttons: [[panelButton('Remover', 'confirm_remove', product.id, page), panelButton('Cancelar', 'card', product.id, page)]],
+	};
 }
 
 export function productStatusMessage(
@@ -102,6 +158,11 @@ export function productStatusMessage(
 	activeAlerts: ReadonlyMap<number, ReadonlySet<AlertType>>,
 	now: number,
 ): TelegramMessage {
+	return withPhoto(view, { html: statusHtml(view, activeAlerts, now), buttons: productButtons(view) });
+}
+
+/** O texto do /status, que o cartão do painel também usa. */
+function statusHtml(view: ProductView, activeAlerts: ReadonlyMap<number, ReadonlySet<AlertType>>, now: number): string {
 	const { product, sources } = view;
 	const lines = [productTitle(product), productLine(product), `Cadastrado em ${formatDateTime(product.createdAt)}`];
 	for (const s of sources) {
@@ -123,8 +184,7 @@ export function productStatusMessage(
 		if (alerts && alerts.size > 0) lines.push(`Alertas ativos: ${[...alerts].map((t) => ALERT_LABELS[t]).join(', ')}`);
 	}
 	if (sources.length === 0) lines.push('', 'Nenhuma fonte cadastrada.');
-
-	return withPhoto(view, { html: lines.join('\n'), buttons: productButtons(view) });
+	return lines.join('\n');
 }
 
 /** "Qual produto?", com um botão por produto que roda o comando. */
@@ -288,8 +348,12 @@ function productButtons({ product, sources }: ProductView): InlineButton[][] {
 
 /** A foto da primeira fonte que tem uma. O Telegram baixa pela URL; se não conseguir, a mensagem sai só com o texto. */
 function withPhoto(view: ProductView, message: TelegramMessage): TelegramMessage {
-	const photoUrl = view.sources.find((s) => s.imageUrl !== null)?.imageUrl;
+	const photoUrl = photoOf(view);
 	return photoUrl ? { ...message, photoUrl } : message;
+}
+
+function photoOf(view: ProductView): string | undefined {
+	return view.sources.find((s) => s.imageUrl !== null)?.imageUrl ?? undefined;
 }
 
 function productTitle(product: Product): string {

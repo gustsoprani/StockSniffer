@@ -99,6 +99,14 @@ describe('parseCallbackData', () => {
 		expect(parseCallbackData('size:4:GG')).toEqual({ action: 'size', sourceId: 4, label: 'GG' });
 		expect(parseCallbackData('size:4:P / PRETA:OFF')).toEqual({ action: 'size', sourceId: 4, label: 'P / PRETA:OFF' });
 		expect(parseCallbackData('keep:4')).toEqual({ action: 'keep', sourceId: 4 });
+		expect(parseCallbackData('ls:0')).toEqual({ action: 'panel_list', page: 0 });
+		expect(parseCallbackData('ls:12')).toEqual({ action: 'panel_list', page: 12 });
+		expect(parseCallbackData('pv:3:1')).toEqual({ action: 'panel', view: 'card', productId: 3, page: 1 });
+		expect(parseCallbackData('pk:3:0')).toEqual({ action: 'panel', view: 'check', productId: 3, page: 0 });
+		expect(parseCallbackData('ph:3:0')).toEqual({ action: 'panel', view: 'history', productId: 3, page: 0 });
+		expect(parseCallbackData('pp:3:0')).toEqual({ action: 'panel', view: 'toggle', productId: 3, page: 0 });
+		expect(parseCallbackData('pr:3:0')).toEqual({ action: 'panel', view: 'remove', productId: 3, page: 0 });
+		expect(parseCallbackData('px:3:0')).toEqual({ action: 'panel', view: 'confirm_remove', productId: 3, page: 0 });
 	});
 
 	it.each([
@@ -123,6 +131,13 @@ describe('parseCallbackData', () => {
 		'size:x:G',
 		'keep:',
 		'keep:4:G',
+		'ls:',
+		'ls:x',
+		'ls:12345',
+		'pv:3',
+		'pv:3:',
+		'pz:3:0',
+		'pv:x:0',
 	])('%j não é de nenhum botão', (data) => {
 		expect(parseCallbackData(data)).toBeNull();
 	});

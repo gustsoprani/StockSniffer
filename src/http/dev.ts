@@ -28,7 +28,8 @@ export interface DevDeps {
 /**
  * POST /dev/check/:id checa a fonte na hora; POST /dev/store/:id checa a home
  * da loja e aplica o resultado; POST /dev/run roda uma execução do agendador,
- * como o Cron; POST /dev/telegram manda as mensagens de exemplo de cada alerta;
+ * como o Cron; POST /dev/telegram manda as mensagens de exemplo de cada alerta
+ * e do painel do /lista (`?photo=<url>` troca a foto do cartão);
  * POST /dev/resumo roda a tarefa diária com o resumo semanal, em qualquer dia.
  * Todas devolvem o resultado em JSON.
  * Com DEV_ROUTES diferente de "1", toda rota /dev/* responde 404; sem o header
@@ -50,7 +51,7 @@ export async function handleDev(request: Request, env: DevEnv, pathname: string,
 	}
 	if (pathname === '/dev/telegram') {
 		if (request.method !== 'POST') return methodNotAllowed();
-		return sendSamples(deps);
+		return sendSamples(deps, new URL(request.url).searchParams.get('photo'));
 	}
 
 	const match = /^\/dev\/(check|store)\/(\d+)$/.exec(pathname);
@@ -71,9 +72,12 @@ async function isAuthorized(request: Request, token: string | undefined): Promis
 	return safeEqual(request.headers.get('Authorization') ?? '', `Bearer ${token}`);
 }
 
-/** Uma de cada vez, para chegarem na ordem. Para na primeira que falhar. */
-async function sendSamples(deps: DevDeps): Promise<Response> {
-	const messages = sampleMessages(deps.now());
+/**
+ * Uma de cada vez, para chegarem na ordem. Para na primeira que falhar. Com
+ * `?photo=<url>`, o cartão do painel usa essa foto (só http ou https).
+ */
+async function sendSamples(deps: DevDeps, photo: string | null): Promise<Response> {
+	const messages = sampleMessages(deps.now(), photo && /^https?:\/\//.test(photo) ? photo : undefined);
 	for (const [index, message] of messages.entries()) {
 		try {
 			await deps.notify(message);

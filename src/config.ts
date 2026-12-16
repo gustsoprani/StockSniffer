@@ -186,12 +186,10 @@ export const TELEGRAM_UPDATE_TTL_MS = 2 * 24 * 60 * MINUTE;
 export const PENDING_ACTION_TTL_MS = 15 * MINUTE;
 
 /**
- * Até esta quantidade de produtos, o /lista manda um cartão com foto por
- * produto; acima, volta para o texto compacto. Cada cartão gasta até 2 buscas
- * externas (a foto e, se ela falhar, o texto), dentro do limite de 50 por
- * chamada, e o Telegram aceita cerca de 1 mensagem por segundo no mesmo chat.
+ * Produtos por página no painel do /lista (v2.9). Com o botão de cada um e a
+ * navegação, a mensagem cabe na tela do celular sem rolar muito.
  */
-export const LIST_CARDS_MAX = 10;
+export const LIST_PAGE_SIZE = 8;
 
 /** Variação aleatória de todos os intervalos (0,15 = ±15%), para as checagens não andarem em bloco. */
 export const INTERVAL_JITTER = 0.15;

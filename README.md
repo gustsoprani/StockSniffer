@@ -17,7 +17,8 @@ I built it for my own use, for a few Brazilian online shops. The bot messages an
 - A reading that doesn't match the previous one (no size in common, or the same sizes under new variant ids) sends no alert and saves nothing. On the third in a row, the new reading becomes the baseline and the bot says so, with the size buttons if my size is gone from the new grid. A big jump (the price falling by half or doubling, or the whole product selling out while my size was in stock) only counts after a second read 2 to 3 minutes later.
 - If Telegram doesn't take an alert, the check keeps the old state, so the next check sees the same change and tries again. That next check comes early: 2, 4, 8, 16 and 32 minutes later, never past the normal interval, and never before the wait Telegram asks for when it rate-limits the bot.
 - A daily self-check at 9:00 (Brasília time) only sends a message when something is wrong: a store link the scheduler stopped checking, an alert still not sent after five tries, or Telegram failing to deliver to the webhook. On Mondays it sends a silent weekly summary instead, with the week's price and stock changes, each store's last check and any problems. If the summary doesn't arrive, the bot has stopped.
-- Other commands: `/lista`, `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
+- `/lista` opens a single message that works as a panel: one page of products at a time, and tapping one turns the same message into its card, with check, history, pause and remove buttons.
+- Other commands: `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
 
 Planned: watching the same product in several stores, with an alert when one of them is the cheapest. The database already has the tables for it, but `/add` still creates a new product for every link.
 
@@ -77,7 +78,7 @@ A store that is not in any module's domain list is recognized from its page (`de
 | Store links   |                              | about 90 at one check every 30 minutes             |
 | D1 reads      | 5 million rows a day         | grows with price history; the first limit to watch |
 | D1 writes     | 100,000 rows a day           | low, because of the snapshot rule above            |
-| Worker bundle | 3 MB compressed              | about 169 KB, 45 KB compressed                     |
+| Worker bundle | 3 MB compressed              | about 175 KB, 46 KB compressed                     |
 
 ## Running locally
 

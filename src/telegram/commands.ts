@@ -2,29 +2,25 @@
  * Comandos e botões do bot. O update chega aqui já conferido pelo webhook
  * (secret e chat do dono), e as respostas vão para o mesmo chat.
  */
-import { LIST_CARDS_MAX, PENDING_ACTION_TTL_MS, RESERVATION_MS } from '../config';
-import { listActiveAlertTypes } from '../db/alerts';
+import { PENDING_ACTION_TTL_MS } from '../config';
 import { clearPendingAction, getPendingAction, setPendingAction } from '../db/pending';
 import { deleteProduct, getProduct, listProducts, setProductActive, setTargetPrice } from '../db/products';
-import { getPriceHistory, listRecentSnapshots } from '../db/snapshots';
-import { type SourceWithStore, listSourcesWithStore, postponeSources } from '../db/sources';
 import type { Product } from '../db/types';
 import { formatBrl, parsePriceInput } from '../lib/money';
 import { askForUrl, handleAddCallback, handleAddText, startAdd } from './add';
 import { type PickableCommand, parseCallbackData, pauseButton, resumeButton } from './callbacks';
 import type { InlineButton, TelegramMessage } from './client';
-import { type BotContext, type Reply, editButtons, editTextOrSend, errorMessage, sendAll, toList } from './context';
+import { type BotContext, type Reply, editButtons, editTextOrSend, sendAll, toList } from './context';
+import { handlePanelCallback } from './panel';
+import { checkProduct, loadHistories, loadProductViews, loadStatus } from './product-actions';
 import { handleSizeCallback } from './size-choice';
 import { type BotUpdate, type Command, parseCommand } from './update';
 import {
-	type ProductView,
-	type SourceCheck,
 	checkResultMessage,
 	helpMessage,
 	historyMessage,
+	listPageMessage,
 	pickProductMessage,
-	productCardMessage,
-	productListMessages,
 	productStatusMessage,
 	removeConfirmMessage,
 	text,
@@ -32,13 +28,10 @@ import {
 
 export type { BotContext };
 
-/** Registros por fonte no /historico. */
-const HISTORY_LIMIT = 10;
-
 /** Limite do texto do aviso que aparece depois de tocar num botão. */
 const CALLBACK_TEXT_MAX_LENGTH = 200;
 
-/** Botões na escolha de produto. O Telegram aceita uns 100 por mensagem; o catálogo do backlog resolveria com páginas. */
+/** Botões na escolha de produto. O Telegram aceita uns 100 por mensagem; acima disso, o painel do /lista tem páginas. */
 const PICKER_MAX = 50;
 
 export async function handleUpdate(update: BotUpdate, ctx: BotContext): Promise<void> {
@@ -108,71 +101,22 @@ async function pickProduct(command: PickableCommand, { db }: BotContext): Promis
 	return pickProductMessage(command, products.slice(0, PICKER_MAX), Math.max(0, products.length - PICKER_MAX));
 }
 
-/** Um cartão com foto por produto; com muitos produtos, texto compacto, para não encher o chat. */
-async function list(_args: string[], { db, now }: BotContext): Promise<Reply> {
-	const [products, sources] = await Promise.all([listProducts(db), listSourcesWithStore(db)]);
-	const byProduct = Map.groupBy(sources, (s) => s.productId);
-	const views: ProductView[] = products.map((product) => ({ product, sources: byProduct.get(product.id) ?? [] }));
-	if (views.length === 0) return text('Nenhum produto cadastrado.');
-	if (views.length <= LIST_CARDS_MAX) return views.map((view) => productCardMessage(view, now));
-	return [
-		...productListMessages(views, now),
-		text(`São ${views.length} produtos, então a lista vem só em texto. O /status mostra cada um com foto.`),
-	];
+/** O painel: a primeira página da lista, com um botão por produto. */
+async function list(_args: string[], { db }: BotContext): Promise<Reply> {
+	return listPageMessage(await loadProductViews(db), 0);
 }
 
 async function status(product: Product, _args: string[], { db, now }: BotContext): Promise<Reply> {
-	const sources = await listSourcesWithStore(db, product.id);
-	const alerts = await Promise.all(sources.map(async (s) => [s.id, await listActiveAlertTypes(db, 'source', s.id)] as const));
-	return productStatusMessage({ product, sources }, new Map(alerts), now);
+	const { view, alerts } = await loadStatus(db, product);
+	return productStatusMessage(view, alerts, now);
 }
 
 async function history(product: Product, _args: string[], { db }: BotContext): Promise<Reply> {
-	const sources = await listSourcesWithStore(db, product.id);
-	const histories = await Promise.all(
-		sources.map(async (source) => {
-			const [snapshots, lowest] = await Promise.all([listRecentSnapshots(db, source.id, HISTORY_LIMIT), getPriceHistory(db, source.id)]);
-			return { source, snapshots, lowest };
-		}),
-	);
-	return historyMessage(product, histories);
+	return historyMessage(product, await loadHistories(db, product));
 }
 
-/**
- * Checa as fontes ativas do produto agora, uma de cada vez. Os alertas saem
- * como numa checagem do Cron. Fonte de loja fechada fica de fora: a página
- * daria a de bloqueio, e quem cuida da loja fechada é a checagem da home. A de
- * loja que está bloqueando o robô também: visitar antes do fim da espera só
- * insiste no bloqueio.
- */
-async function check(product: Product, _args: string[], { db, checker, now }: BotContext): Promise<Reply> {
-	const sources = (await listSourcesWithStore(db, product.id)).filter((s) => s.active);
-	const open = sources.filter((s) => s.store.status === 'open' && !storeOnHold(s, now));
-	await postponeSources(
-		db,
-		open.map((s) => s.id),
-		now + RESERVATION_MS,
-	);
-	const checks: SourceCheck[] = [];
-	for (const source of sources) {
-		checks.push(await checkNow(source, checker, now));
-	}
-	return checkResultMessage(product, checks);
-}
-
-/** A loja bloqueou o robô e a espera ainda não acabou. */
-function storeOnHold(source: SourceWithStore, now: number): boolean {
-	return source.store.blockedUntil !== null && source.store.blockedUntil > now;
-}
-
-async function checkNow(source: SourceWithStore, checker: BotContext['checker'], now: number): Promise<SourceCheck> {
-	if (source.store.status === 'closed') return { source, skipped: 'store_closed' };
-	if (storeOnHold(source, now)) return { source, skipped: 'store_blocked' };
-	try {
-		return { source, report: await checker.checkOne(source.id, now) };
-	} catch (e) {
-		return { source, error: errorMessage(e) };
-	}
+async function check(product: Product, _args: string[], ctx: BotContext): Promise<Reply> {
+	return checkResultMessage(product, await checkProduct(product, ctx));
 }
 
 /** Sem o valor, pergunta e espera a próxima mensagem (`handleText`). */
@@ -247,6 +191,7 @@ async function handleCallback(update: Extract<BotUpdate, { kind: 'callback' }>, 
 	if (!action) return answer('Esse botão não faz nada.');
 	if (action.action === 'add') return handleAddCallback(update, action, ctx, answer);
 	if (action.action === 'size' || action.action === 'keep') return handleSizeCallback(update, action, ctx, answer);
+	if (action.action === 'panel' || action.action === 'panel_list') return handlePanelCallback(update, action, ctx, answer);
 
 	if (action.action === 'command') {
 		// Responde ao toque antes: o /checar leva uns segundos, e o botão ficaria girando.

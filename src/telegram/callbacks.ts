@@ -20,7 +20,27 @@ export type CallbackAction =
 	/** Aviso de tamanho sumido: vigiar este tamanho da página no lugar do sumido. */
 	| { action: 'size'; sourceId: number; label: string }
 	/** Aviso de tamanho sumido: deixar como está. */
-	| { action: 'keep'; sourceId: number };
+	| { action: 'keep'; sourceId: number }
+	/** Painel do /lista: uma página da lista. */
+	| { action: 'panel_list'; page: number }
+	/** Painel do /lista: algo com um produto. `page` é a página da lista para onde o Voltar leva. */
+	| { action: 'panel'; view: PanelView; productId: number; page: number };
+
+/**
+ * O que o toque no painel faz com o produto: abre o cartão, checa, mostra o
+ * histórico, pausa ou retoma, pede para remover ou remove.
+ */
+export type PanelView = 'card' | 'check' | 'history' | 'toggle' | 'remove' | 'confirm_remove';
+
+/** Prefixo curto de cada `PanelView` no `callback_data`. */
+const PANEL_PREFIXES: Record<PanelView, string> = {
+	card: 'pv',
+	check: 'pk',
+	history: 'ph',
+	toggle: 'pp',
+	remove: 'pr',
+	confirm_remove: 'px',
+};
 
 /** Limite do Telegram para o `callback_data`, em bytes. */
 const CALLBACK_DATA_MAX_BYTES = 64;
@@ -80,6 +100,16 @@ export function keepSizeButton(sourceId: number): InlineButton {
 	return { text: 'Manter', callbackData: `keep:${sourceId}` };
 }
 
+/** Página do painel do /lista (a primeira é a 0). */
+export function panelListButton(text: string, page: number): InlineButton {
+	return { text, callbackData: `ls:${page}` };
+}
+
+/** Ação do painel com um produto, levando a página da lista para o Voltar. */
+export function panelButton(text: string, view: PanelView, productId: number, page: number): InlineButton {
+	return { text: text.slice(0, BUTTON_TEXT_MAX_LENGTH), callbackData: `${PANEL_PREFIXES[view]}:${productId}:${page}` };
+}
+
 /** null para um valor que nenhum botão do bot gera. */
 export function parseCallbackData(data: string): CallbackAction | null {
 	if (data === 'cancel') return { action: 'cancel' };
@@ -91,6 +121,11 @@ export function parseCallbackData(data: string): CallbackAction | null {
 	if (size) return { action: 'size', sourceId: Number(size[1]), label: size[2] };
 	const keep = /^keep:(\d+)$/.exec(data);
 	if (keep) return { action: 'keep', sourceId: Number(keep[1]) };
+	const list = /^ls:(\d{1,4})$/.exec(data);
+	if (list) return { action: 'panel_list', page: Number(list[1]) };
+	const panel = /^(p[vkhprx]):(\d+):(\d{1,4})$/.exec(data);
+	const view = panel && (Object.keys(PANEL_PREFIXES) as PanelView[]).find((v) => PANEL_PREFIXES[v] === panel[1]);
+	if (panel && view) return { action: 'panel', view, productId: Number(panel[2]), page: Number(panel[3]) };
 	const add = /^add:([0-9a-f]{8}):(\d{1,3}|done|skip|cancel)$/.exec(data);
 	if (add) {
 		const choice = add[2] === 'done' || add[2] === 'skip' || add[2] === 'cancel' ? add[2] : Number(add[2]);

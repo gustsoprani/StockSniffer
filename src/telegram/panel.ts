@@ -1,0 +1,61 @@
+/**
+ * O painel do /lista: uma mensagem só, com uma página de produtos e o cartão
+ * de cada um. Todo toque edita a própria mensagem e relê o banco, então uma
+ * mensagem antiga (ou fixada no chat) mostra o estado de agora.
+ */
+import { deleteProduct, getProduct, setProductActive } from '../db/products';
+import type { CallbackAction } from './callbacks';
+import { type BotContext, editTextOrSend } from './context';
+import { checkProduct, loadHistories, loadProductViews, loadStatus } from './product-actions';
+import type { BotUpdate } from './update';
+import { listPageMessage, panelCardMessage, panelHistoryMessage, panelRemoveMessage } from './views';
+
+type Answer = (message?: string) => Promise<void>;
+type CallbackUpdate = Extract<BotUpdate, { kind: 'callback' }>;
+type PanelAction = Extract<CallbackAction, { action: 'panel' | 'panel_list' }>;
+
+export async function handlePanelCallback(update: CallbackUpdate, action: PanelAction, ctx: BotContext, answer: Answer): Promise<void> {
+	const { db, bot, now } = ctx;
+	const show = async (page: number) => editTextOrSend(bot, update.messageId, listPageMessage(await loadProductViews(db), page));
+	if (action.action === 'panel_list') {
+		await show(action.page);
+		return answer();
+	}
+
+	const { page } = action;
+	const product = await getProduct(db, action.productId);
+	if (!product) {
+		await show(page);
+		return answer('Esse produto não existe mais.');
+	}
+	const card = async () => {
+		const { view, alerts } = await loadStatus(db, product);
+		await editTextOrSend(bot, update.messageId, panelCardMessage(view, alerts, page, now));
+	};
+
+	switch (action.view) {
+		case 'card':
+			await card();
+			return answer();
+		case 'check':
+			// Responde ao toque antes: a checagem leva uns segundos, e o botão ficaria girando.
+			await answer('Checando...');
+			await checkProduct(product, ctx);
+			return card();
+		case 'history':
+			await editTextOrSend(bot, update.messageId, panelHistoryMessage(product, await loadHistories(db, product), page));
+			return answer();
+		case 'toggle':
+			await setProductActive(db, product.id, !product.active, now);
+			product.active = !product.active;
+			await card();
+			return answer(`${product.active ? 'Retomado' : 'Pausado'}: ${product.name}`);
+		case 'remove':
+			await editTextOrSend(bot, update.messageId, panelRemoveMessage(product, page));
+			return answer();
+		case 'confirm_remove':
+			await deleteProduct(db, product.id);
+			await show(page);
+			return answer(`Removido: #${product.id} ${product.name}`);
+	}
+}

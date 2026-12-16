@@ -124,6 +124,15 @@ describe('telegramNotifier: texto', () => {
 	});
 });
 
+describe('telegramNotifier: prévia de link', () => {
+	it('com previewUrl, a foto vem como prévia e a mensagem continua de texto', async () => {
+		const { fetcher, calls } = fakeFetch({ sendMessage: ok });
+		await telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({ html: 'Cartão', previewUrl: PHOTO });
+		expect(calls.map((c) => c.method)).toEqual(['sendMessage']);
+		expect(calls[0].body.link_preview_options).toEqual({ url: PHOTO, prefer_large_media: true, show_above_text: true });
+	});
+});
+
 describe('telegramNotifier: foto', () => {
 	it('com photoUrl, manda sendPhoto com o texto como legenda e os mesmos botões', async () => {
 		const { fetcher, calls } = fakeFetch({ sendPhoto: ok });
@@ -248,6 +257,23 @@ describe('telegramBot', () => {
 				reply_markup: { inline_keyboard: [[{ text: 'Pausar', callback_data: 'pause:3' }]] },
 			},
 		]);
+	});
+
+	it('editText com previewUrl mostra a foto como prévia de link, grande e acima do texto', async () => {
+		const { fetcher, calls } = fakeFetch({ editMessageText: ok });
+		await telegramBot({ token: TOKEN, chatId: '42', fetcher }).editText(77, { html: 'Cartão', previewUrl: PHOTO });
+		expect(calls[0].body.link_preview_options).toEqual({ url: PHOTO, prefer_large_media: true, show_above_text: true });
+	});
+
+	it('editText para o mesmo conteúdo não é erro; outro 400 continua sendo', async () => {
+		const same = fakeFetch({
+			editMessageText: refused(400, 'Bad Request: message is not modified: specified new message content is the same'),
+		});
+		await expect(telegramBot({ token: TOKEN, chatId: '42', fetcher: same.fetcher }).editText(77, { html: 'oi' })).resolves.toBeUndefined();
+		const gone = fakeFetch({ editMessageText: refused(400, "Bad Request: message can't be edited") });
+		await expect(telegramBot({ token: TOKEN, chatId: '42', fetcher: gone.fetcher }).editText(77, { html: 'oi' })).rejects.toThrow(
+			TelegramError,
+		);
 	});
 
 	it('erro do Telegram vira TelegramError com o status', async () => {
