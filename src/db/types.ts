@@ -25,7 +25,6 @@ export type Outcome = (typeof OUTCOMES)[number];
 export const ALERT_TYPES = [
 	'target_price',
 	'price_drop',
-	'promo',
 	'restock',
 	'low_stock',
 	'cheapest_source',
@@ -113,7 +112,20 @@ export interface Source {
 	suspectCount: number;
 	/** Quando uma leitura com salto de preço ou de estoque ficou esperando a segunda; nulo sem nenhuma. */
 	jumpSeenAt: number | null;
+	/** Preço no Pix da última mensagem de preço e estoque; nulo antes da primeira checagem depois da v2.8. */
+	anchorPixCents: number | null;
+	/** Preço no cartão da última mensagem de preço e estoque. A queda de preço compara com os dois. */
+	anchorCardCents: number | null;
 	createdAt: number;
+}
+
+/**
+ * Âncora da queda de preço: os preços da última mensagem de preço e estoque.
+ * A queda compara com ela, sempre Pix com Pix e cartão com cartão.
+ */
+export interface PriceAnchor {
+	pixCents: number | null;
+	cardCents: number | null;
 }
 
 /** O que uma checagem ok diz da fonte: preços e a situação do meu tamanho. */

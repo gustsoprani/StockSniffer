@@ -8,7 +8,7 @@ import { type AlertChanges, clearAlert, listActiveAlertTypes, openAlert } from '
 import { getProduct } from '../db/products';
 import { getPriceHistory } from '../db/snapshots';
 import { countWatchedSources } from '../db/sources';
-import type { AlertType, LastError, Product, Source, SourceState, Store } from '../db/types';
+import type { AlertType, LastError, PriceAnchor, Product, Source, SourceState, Store } from '../db/types';
 import { type Notifier, TelegramError, type TelegramMessage } from '../telegram/client';
 import {
 	type SourceFailureOutcome,
@@ -56,6 +56,8 @@ export function previousState(source: Source): SourceState | null {
 export interface SourceAlertResult {
 	/** Mudanças na tabela `alerts`. Quem chama grava junto com a checagem, e só se a mensagem saiu. */
 	changes: AlertChanges;
+	/** Âncora da queda de preço a gravar com a checagem, também só se a mensagem saiu. */
+	anchor: PriceAnchor;
 	/** Ausente quando não havia nada a mandar. */
 	report?: AlertReport;
 }
@@ -95,6 +97,7 @@ export async function sendSourceAlerts(
 		current: state,
 		targetPriceCents: product.targetPriceCents,
 		history,
+		anchor: { pixCents: source.anchorPixCents, cardCents: source.anchorCardCents },
 		active,
 		previousAvailableSizes: page.previousAvailableSizes,
 		sizes: page.sizes,
@@ -102,10 +105,11 @@ export async function sendSourceAlerts(
 		newBaseline: page.newBaseline,
 	});
 	const changes = { open: plan.open, clear: plan.clear };
-	if (plan.notify.length === 0) return { changes };
+	if (plan.notify.length === 0) return { changes, anchor: plan.anchor };
 	const message = sourceAlertMessage({ product, store, source }, state, plan.notify, page.imageUrl);
 	return {
 		changes,
+		anchor: plan.anchor,
 		report: await deliver(
 			notify,
 			message,
