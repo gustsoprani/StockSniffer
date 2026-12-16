@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { checkSource } from '../../src/check/check-source';
-import { LIST_CARDS_MAX, PENDING_ACTION_TTL_MS, RESERVATION_MS } from '../../src/config';
+import { LIST_PAGE_SIZE, PENDING_ACTION_TTL_MS, RESERVATION_MS } from '../../src/config';
 import { openAlert } from '../../src/db/alerts';
 import { createProduct, getProduct, setProductActive } from '../../src/db/products';
 import { createSource, getSource } from '../../src/db/sources';
@@ -94,18 +94,18 @@ describe('ajuda e mensagens sem comando', () => {
 	});
 });
 
-describe('/lista', () => {
+describe('/lista: painel', () => {
 	it('sem produtos', async () => {
 		const { run, sent } = setup();
 		await run('/lista');
-		expect(sent.map((m) => m.html)).toEqual(['Nenhum produto cadastrado.']);
+		expect(sent).toEqual([{ html: 'Nenhum produto cadastrado.', buttons: [[{ text: 'Atualizar', callbackData: 'ls:0' }]] }]);
 	});
 
-	it('um cartão por produto, com a foto da última checagem e os botões', async () => {
+	it('uma mensagem só, com o estado de cada produto, um botão por produto e o Atualizar', async () => {
 		const { product, source } = await seed(env.DB);
 		await checkAtNow(source.id);
 		const other = await createProduct(env.DB, { name: 'Camiseta <nova>', desiredSize: 'M', targetPriceCents: 9990 }, NOW);
-		const otherSource = await createSource(
+		await createSource(
 			env.DB,
 			{ productId: other.id, storeId: source.storeId, url: 'https://loja-exemplo.com.br/camiseta', sizeLabel: 'M' },
 			NOW,
@@ -116,38 +116,24 @@ describe('/lista', () => {
 		expect(sent).toEqual([
 			{
 				html: [
+					'<b>2 produtos</b>',
+					'',
 					`<b>#${product.id} Calça de teste</b>`,
-					'Tamanho 42 · sem preço-alvo',
 					'Loja Exemplo: 2 unidades · Pix R$ 282,54 · cartão R$ 297,41',
-					'Próxima checagem: 30/11 às 09:10',
-				].join('\n'),
-				buttons: [
-					[
-						{ text: 'Abrir na loja', url: source.url },
-						{ text: 'Pausar', callbackData: `pause:${product.id}` },
-					],
-				],
-				photoUrl: PHOTO,
-			},
-			{
-				// Nunca checada: sem foto, sai só o texto.
-				html: [
+					'',
 					`<b>#${other.id} Camiseta &lt;nova&gt;</b>`,
-					'Tamanho M · alvo R$ 99,90',
 					'Loja Exemplo: ainda não checada',
-					'Próxima checagem: na fila agora',
 				].join('\n'),
 				buttons: [
-					[
-						{ text: 'Abrir na loja', url: otherSource.url },
-						{ text: 'Pausar', callbackData: `pause:${other.id}` },
-					],
+					[{ text: `#${product.id} Calça de teste`, callbackData: `pv:${product.id}:0` }],
+					[{ text: `#${other.id} Camiseta <nova>`, callbackData: `pv:${other.id}:0` }],
+					[{ text: 'Atualizar', callbackData: 'ls:0' }],
 				],
 			},
 		]);
 	});
 
-	it('loja fechada e produto pausado ficam sem próxima checagem, e o botão vira Retomar', async () => {
+	it('produto pausado e loja fechada', async () => {
 		const { product, source } = await seed(env.DB);
 		await checkAtNow(source.id);
 		await closeStore(source.storeId, NOW - HOUR);
@@ -155,14 +141,10 @@ describe('/lista', () => {
 
 		const { run, sent } = setup();
 		await run('/lista');
-		expect(sent[0].html).toBe(
-			[
-				`<b>#${product.id} Calça de teste</b>`,
-				'Tamanho 42 · sem preço-alvo · pausado',
-				'Loja Exemplo: loja fechada desde 30/11 às 08:00',
-			].join('\n'),
-		);
-		expect(sent[0].buttons?.[0][1]).toEqual({ text: 'Retomar', callbackData: `resume:${product.id}` });
+		expect(sent[0].html.split('\n').slice(2)).toEqual([
+			`<b>#${product.id} Calça de teste</b> · pausado`,
+			'Loja Exemplo: loja fechada desde 30/11 às 08:00',
+		]);
 	});
 
 	it('loja bloqueando o robô: o fim da espera aparece no lugar da última checagem', async () => {
@@ -172,10 +154,9 @@ describe('/lista', () => {
 
 		const { run, sent } = setup();
 		await run('/lista');
-		expect(sent[0].html.split('\n').slice(-2)).toEqual([
+		expect(sent[0].html.split('\n').at(-1)).toBe(
 			'Loja Exemplo: 2 unidades · Pix R$ 282,54 · cartão R$ 297,41 · loja bloqueando o robô até 30/11 às 09:40',
-			'Próxima checagem: 30/11 às 09:40',
-		]);
+		);
 
 		await run(`/status ${product.id}`);
 		const lines = sent[1].html.split('\n');
@@ -184,7 +165,7 @@ describe('/lista', () => {
 		expect(lines).toContain('Próxima checagem: 30/11 às 09:40');
 	});
 
-	it('última checagem com problema aparece junto do último estado conhecido, e a foto continua', async () => {
+	it('última checagem com problema aparece junto do último estado conhecido', async () => {
 		const { source } = await seed(env.DB);
 		await checkAtNow(source.id);
 		await checkSource(env.DB, source.id, NOW + HOUR, { fetcher: fixtureFetcher(BROKEN), random: () => 0.5 });
@@ -194,26 +175,133 @@ describe('/lista', () => {
 		expect(sent[0].html).toContain(
 			'Loja Exemplo: 2 unidades · Pix R$ 282,54 · cartão R$ 297,41 · última checagem: o módulo não conseguiu ler a página',
 		);
-		expect(sent[0].photoUrl).toBe(PHOTO);
 	});
 
-	it(`acima de ${LIST_CARDS_MAX} produtos, texto compacto em várias mensagens`, async () => {
+	it(`${LIST_PAGE_SIZE} produtos por página; os botões trocam a página na mesma mensagem`, async () => {
 		const { store } = await seed(env.DB);
-		for (let i = 0; i < 60; i++) {
+		for (let i = 0; i < 19; i++) {
 			const p = await createProduct(env.DB, { name: `Produto ${i} `.padEnd(120, 'x'), desiredSize: 'G' }, NOW);
 			await createSource(env.DB, { productId: p.id, storeId: store.id, url: `https://loja-exemplo.com.br/p/${i}`, sizeLabel: 'G' }, NOW);
 		}
 
-		const { run, sent } = setup();
-		await run('/lista');
-		expect(sent.length).toBeGreaterThan(2);
-		for (const message of sent) {
-			expect(message.html.length).toBeLessThanOrEqual(4096);
-			expect(message.photoUrl).toBeUndefined();
-		}
-		const titles = sent.flatMap((m) => m.html.split('\n').filter((line) => line.startsWith('<b>#')));
-		expect(titles).toHaveLength(61);
-		expect(sent.at(-1)?.html).toBe('São 61 produtos, então a lista vem só em texto. O /status mostra cada um com foto.');
+		const s = setup();
+		await s.run('/lista');
+		expect(s.sent).toHaveLength(1);
+		expect(s.sent[0].html.split('\n')[0]).toBe('<b>20 produtos</b> · página 1 de 3');
+		expect(s.sent[0].buttons).toHaveLength(LIST_PAGE_SIZE + 1);
+		expect(s.sent[0].buttons?.at(-1)).toEqual([
+			{ text: 'Atualizar', callbackData: 'ls:0' },
+			{ text: 'Próxima ›', callbackData: 'ls:1' },
+		]);
+
+		await s.click('ls:1');
+		const second = s.texts[0];
+		expect(second.messageId).toBe(50);
+		expect(second.message.html.split('\n')[0]).toBe('<b>20 produtos</b> · página 2 de 3');
+		expect(second.message.buttons?.[0][0]).toMatchObject({ callbackData: expect.stringMatching(/^pv:\d+:1$/) });
+		expect(second.message.buttons?.at(-1)).toEqual([
+			{ text: '‹ Anterior', callbackData: 'ls:0' },
+			{ text: 'Atualizar', callbackData: 'ls:1' },
+			{ text: 'Próxima ›', callbackData: 'ls:2' },
+		]);
+
+		// Página que não existe mais (a lista encolheu): mostra a última.
+		await s.click('ls:9');
+		expect(s.texts[1].message.html.split('\n')[0]).toBe('<b>20 produtos</b> · página 3 de 3');
+		expect(s.texts[1].message.buttons).toHaveLength(4 + 1);
+		for (const { message } of s.texts) expect(message.html.length).toBeLessThanOrEqual(4096);
+		expect(s.sent).toHaveLength(1);
+		expect(s.answers).toHaveLength(2);
+	});
+
+	it('o produto abre o cartão do /status no lugar, com a foto como prévia e as ações', async () => {
+		const { product, source } = await seed(env.DB);
+		await checkAtNow(source.id);
+		const s = setup();
+		await s.run(`/status ${product.id}`);
+
+		await s.click(`pv:${product.id}:1`);
+		expect(s.texts).toEqual([
+			{
+				messageId: 50,
+				message: {
+					html: s.sent[0].html,
+					previewUrl: PHOTO,
+					buttons: [
+						[{ text: 'Abrir na loja', url: source.url }],
+						[
+							{ text: 'Checar', callbackData: `pk:${product.id}:1` },
+							{ text: 'Histórico', callbackData: `ph:${product.id}:1` },
+						],
+						[
+							{ text: 'Pausar', callbackData: `pp:${product.id}:1` },
+							{ text: 'Remover', callbackData: `pr:${product.id}:1` },
+						],
+						[{ text: '‹ Voltar', callbackData: 'ls:1' }],
+					],
+				},
+			},
+		]);
+		expect(s.answers).toEqual([{ callbackId: 'clique-1', text: undefined }]);
+	});
+
+	it('Pausar e Retomar no cartão', async () => {
+		const { product } = await seed(env.DB);
+		const s = setup();
+		await s.click(`pp:${product.id}:0`);
+		expect((await getProduct(env.DB, product.id))?.active).toBe(false);
+		expect(s.texts[0].message.buttons?.[2][0]).toEqual({ text: 'Retomar', callbackData: `pp:${product.id}:0` });
+		expect(s.texts[0].message.html).toContain('Tamanho 42 · sem preço-alvo · pausado');
+		expect(s.answers[0].text).toBe('Pausado: Calça de teste');
+
+		await s.click(`pp:${product.id}:0`);
+		expect((await getProduct(env.DB, product.id))?.active).toBe(true);
+		expect(s.answers[1].text).toBe('Retomado: Calça de teste');
+	});
+
+	it('Checar roda a checagem e mostra o cartão atualizado', async () => {
+		const { product, source } = await seed(env.DB);
+		const s = setup();
+		await s.click(`pk:${product.id}:0`);
+		expect(s.checked).toEqual([source.id]);
+		expect(s.answers[0].text).toBe('Checando...');
+		expect(s.texts[0].message.html).toContain('Última checagem: 30/11 às 09:00 (ok)');
+	});
+
+	it('Histórico troca pelo histórico, com o Voltar para o cartão', async () => {
+		const { product, source } = await seed(env.DB);
+		await checkAtNow(source.id);
+		const s = setup();
+		await s.click(`ph:${product.id}:2`);
+		expect(s.texts[0].message.html.split('\n')[0]).toBe(`<b>Histórico: #${product.id} Calça de teste</b>`);
+		expect(s.texts[0].message.buttons).toEqual([[{ text: '‹ Voltar', callbackData: `pv:${product.id}:2` }]]);
+	});
+
+	it('Remover pede confirmação no lugar; confirmado, apaga e volta para a lista', async () => {
+		const { product } = await seed(env.DB);
+		const s = setup();
+		await s.click(`pr:${product.id}:0`);
+		expect(s.texts[0].message.html).toContain(`<b>Remover #${product.id} Calça de teste?</b>`);
+		expect(s.texts[0].message.buttons).toEqual([
+			[
+				{ text: 'Remover', callbackData: `px:${product.id}:0` },
+				{ text: 'Cancelar', callbackData: `pv:${product.id}:0` },
+			],
+		]);
+		expect(await getProduct(env.DB, product.id)).not.toBeNull();
+
+		await s.click(`px:${product.id}:0`);
+		expect(await getProduct(env.DB, product.id)).toBeNull();
+		expect(s.texts[1].message.html).toBe('Nenhum produto cadastrado.');
+		expect(s.answers[1].text).toBe(`Removido: #${product.id} Calça de teste`);
+	});
+
+	it('produto que não existe mais: avisa e mostra a lista', async () => {
+		await seed(env.DB);
+		const s = setup();
+		await s.click('pv:999:0');
+		expect(s.answers[0].text).toBe('Esse produto não existe mais.');
+		expect(s.texts[0].message.html.split('\n')[0]).toBe('<b>1 produto</b>');
 	});
 });
 

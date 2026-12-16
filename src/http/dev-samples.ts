@@ -10,7 +10,10 @@ import {
 	storeReopenedMessage,
 } from '../alerts/messages';
 import { suspectReading } from '../check/reading-checks';
+import type { SourceWithStore } from '../db/sources';
+import type { Product } from '../db/types';
 import type { TelegramMessage } from '../telegram/client';
+import { type ProductView, listPageMessage, panelCardMessage } from '../telegram/views';
 
 const HOUR = 60 * 60 * 1000;
 
@@ -25,7 +28,45 @@ function gridChange(before: string[], after: string[]): string {
 	return suspectReading(sizes(before), sizes(after)) ?? '';
 }
 
-export function sampleMessages(now: number): TelegramMessage[] {
+/** Produto e fonte fictícios para as amostras do painel. Id 0: os botões respondem que o produto não existe. */
+function sampleView(now: number, id: number, name: string, photo: string | null, active = true): ProductView {
+	const product: Product = { id, name, desiredSize: '42', targetPriceCents: null, active, createdAt: now - 7 * 24 * HOUR };
+	const source: SourceWithStore = {
+		id,
+		productId: id,
+		storeId: 0,
+		url: 'https://example.com/produto/calca',
+		sizeLabel: '42',
+		active: true,
+		nextCheckAt: now + 20 * 60 * 1000,
+		lastCheckedAt: now - 10 * 60 * 1000,
+		failCount: 0,
+		lastOutcome: 'ok',
+		lastError: null,
+		priceCents: 26242,
+		pixPriceCents: 24930,
+		listPriceCents: 34990,
+		available: true,
+		stock: 2,
+		imageUrl: photo,
+		notifyAttempts: 0,
+		sizeMissingSince: null,
+		suspectCount: 0,
+		jumpSeenAt: null,
+		anchorPixCents: 24930,
+		anchorCardCents: 26242,
+		createdAt: now - 7 * 24 * HOUR,
+		store: { id: 0, name: 'Loja Exemplo', domain: 'example.com', status: 'open', statusSince: now, blockStreak: 0, blockedUntil: null },
+	};
+	return { product, sources: [source] };
+}
+
+/**
+ * Com `photo`, o cartão do painel usa essa foto no lugar da de exemplo: dá
+ * para ver, antes do deploy, como o Telegram mostra a prévia de uma foto de
+ * loja de verdade.
+ */
+export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): TelegramMessage[] {
 	const store = { name: 'Loja Exemplo', domain: 'example.com' };
 	const ctx = {
 		// Nenhum produto nem fonte tem id 0: os botões das amostras respondem que eles não existem.
@@ -83,5 +124,8 @@ export function sampleMessages(now: number): TelegramMessage[] {
 		storeBlockedMessage(store, { streak: 6, until: now + 6 * HOUR, error: { message: 'HTTP 429' }, waiting: 2 }),
 		storeClosedMessage(store, { closedUrl: 'https://example.com/password', since: now - 2 * HOUR }),
 		storeReopenedMessage(store, 3 * HOUR + 20 * 60 * 1000),
+		// O painel do /lista: a página da lista e o cartão, com a foto como prévia de link.
+		listPageMessage([sampleView(now, 0, 'Calça de exemplo', photo), sampleView(now, 0, 'Camisa de exemplo', null, false)], 0),
+		panelCardMessage(sampleView(now, 0, 'Calça de exemplo', photo), new Map(), 0, now),
 	];
 }
