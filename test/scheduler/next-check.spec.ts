@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { SourceState } from '../../src/db/types';
-import { baseInterval, jumpRecheckAt, nextCheckAt, notifyRetryAt, retryAfterMs, withJitter } from '../../src/scheduler/next-check';
+import {
+	baseInterval,
+	jumpRecheckAt,
+	nextCheckAt,
+	notifyRetryAt,
+	retryAfterMs,
+	storeBlockedUntil,
+	withJitter,
+} from '../../src/scheduler/next-check';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -139,5 +147,25 @@ describe('jumpRecheckAt', () => {
 		expect(jumpRecheckAt(now, () => 0.5)).toBe(now + 2.5 * MINUTE);
 		expect(jumpRecheckAt(now, () => 0) - now).toBeGreaterThanOrEqual(2 * MINUTE);
 		expect(jumpRecheckAt(now, () => 0.999999) - now).toBeLessThanOrEqual(3 * MINUTE);
+	});
+});
+
+describe('storeBlockedUntil', () => {
+	const NOW = Date.UTC(2026, 11, 15, 12, 0);
+	const noJitter = () => 0.5;
+
+	it('a espera da loja dobra com a contagem de bloqueios, de 30 min até 6 h', () => {
+		const waits = [1, 2, 3, 4, 5, 9].map((streak) => storeBlockedUntil(streak, NOW, noJitter) - NOW);
+		expect(waits).toEqual([30 * MINUTE, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR, 6 * HOUR]);
+	});
+
+	it('no módulo de 1 h, a primeira espera já é de 1 h', () => {
+		expect(storeBlockedUntil(1, NOW, noJitter, HOUR) - NOW).toBe(HOUR);
+	});
+
+	it('o Retry-After vale quando pede mais que a espera, até o teto de 6 h', () => {
+		expect(storeBlockedUntil(1, NOW, noJitter, undefined, 2 * HOUR) - NOW).toBe(2 * HOUR);
+		expect(storeBlockedUntil(3, NOW, noJitter, undefined, 10 * MINUTE) - NOW).toBe(2 * HOUR);
+		expect(storeBlockedUntil(1, NOW, noJitter, undefined, 48 * HOUR) - NOW).toBe(6 * HOUR);
 	});
 });

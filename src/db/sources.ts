@@ -89,7 +89,7 @@ export async function listSourcesByProduct(db: D1Database, productId: number): P
 }
 
 /** O que as respostas do bot mostram da loja de cada fonte. */
-export type SourceStore = Pick<Store, 'id' | 'name' | 'domain' | 'status' | 'statusSince'>;
+export type SourceStore = Pick<Store, 'id' | 'name' | 'domain' | 'status' | 'statusSince' | 'blockStreak' | 'blockedUntil'>;
 
 export interface SourceWithStore extends Source {
 	store: SourceStore;
@@ -99,13 +99,23 @@ export interface SourceWithStore extends Source {
 export async function listSourcesWithStore(db: D1Database, productId?: number): Promise<SourceWithStore[]> {
 	const { results } = await db
 		.prepare(
-			`SELECT s.*, st.name AS store_name, st.domain AS store_domain, st.status AS store_status, st.status_since AS store_status_since
+			`SELECT s.*, st.name AS store_name, st.domain AS store_domain, st.status AS store_status, st.status_since AS store_status_since,
+			   st.block_streak AS store_block_streak, st.blocked_until AS store_blocked_until
 			 FROM sources s JOIN stores st ON st.id = s.store_id
 			 WHERE ?1 IS NULL OR s.product_id = ?1
 			 ORDER BY s.product_id, s.id`,
 		)
 		.bind(productId ?? null)
-		.all<SourceRow & { store_name: string; store_domain: string; store_status: Store['status']; store_status_since: number }>();
+		.all<
+			SourceRow & {
+				store_name: string;
+				store_domain: string;
+				store_status: Store['status'];
+				store_status_since: number;
+				store_block_streak: number;
+				store_blocked_until: number | null;
+			}
+		>();
 	return results.map((row) => ({
 		...toSource(row),
 		store: {
@@ -114,6 +124,8 @@ export async function listSourcesWithStore(db: D1Database, productId?: number): 
 			domain: row.store_domain,
 			status: row.store_status,
 			statusSince: row.store_status_since,
+			blockStreak: row.store_block_streak,
+			blockedUntil: row.store_blocked_until,
 		},
 	}));
 }
@@ -271,8 +283,9 @@ export interface DueSource {
 
 /**
  * Fontes vencidas, da mais atrasada para a menos: ativas, de produto ativo e
- * de loja aberta. No empate, a de tamanho esgotado vem antes; isso ordena a
- * rodada de reabertura, em que todas as fontes da loja vencem no mesmo instante.
+ * de loja aberta que não esteja bloqueando o robô. No empate, a de tamanho
+ * esgotado vem antes; isso ordena a rodada de reabertura, em que todas as
+ * fontes da loja vencem no mesmo instante.
  */
 export async function listDueSources(db: D1Database, now: number, limit: number): Promise<DueSource[]> {
 	const { results } = await db
@@ -283,12 +296,25 @@ export async function listDueSources(db: D1Database, now: number, limit: number)
 			 JOIN products p ON p.id = s.product_id
 			 JOIN stores st ON st.id = s.store_id
 			 WHERE s.active = 1 AND s.next_check_at <= ?1 AND p.active = 1 AND st.status = 'open'
+			   AND (st.blocked_until IS NULL OR st.blocked_until <= ?1)
 			 ORDER BY s.next_check_at, CASE WHEN s.available = 0 THEN 0 ELSE 1 END, s.id
 			 LIMIT ?2`,
 		)
 		.bind(now, limit)
 		.all<{ id: number; store_id: number; next_check_at: number; reopening: number }>();
 	return results.map((row) => ({ id: row.id, storeId: row.store_id, nextCheckAt: row.next_check_at, reopening: row.reopening === 1 }));
+}
+
+/** Fontes ativas, de produto ativo, da loja: as que esperam quando ela bloqueia o robô. */
+export async function countWatchedSources(db: D1Database, storeId: number): Promise<number> {
+	const row = await db
+		.prepare(
+			`SELECT COUNT(*) AS n FROM sources s JOIN products p ON p.id = s.product_id
+			 WHERE s.store_id = ? AND s.active = 1 AND p.active = 1`,
+		)
+		.bind(storeId)
+		.first<{ n: number }>();
+	return row?.n ?? 0;
 }
 
 /** Fontes ativas da loja cuja última checagem deu `store_closed`. */

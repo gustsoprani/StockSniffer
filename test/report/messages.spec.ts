@@ -72,7 +72,15 @@ describe('weeklySummaryMessage', () => {
 	});
 
 	it('loja fechada e fontes com falha aparecem na linha da loja', () => {
-		const closed = { id: 2, name: 'Loja B', domain: 'b.example', status: 'closed' as const, statusSince: NOW - 2 * DAY };
+		const closed = {
+			id: 2,
+			name: 'Loja B',
+			domain: 'b.example',
+			status: 'closed' as const,
+			statusSince: NOW - 2 * DAY,
+			blockStreak: 0,
+			blockedUntil: null,
+		};
 		const sources = [
 			source({ id: 1, failCount: 2, lastOutcome: 'blocked' }),
 			source({ id: 2, failCount: 1, lastOutcome: 'network_error' }),
@@ -81,6 +89,21 @@ describe('weeklySummaryMessage', () => {
 		const { html } = weeklySummaryMessage({ products: [product()], sources, weekStart: new Map(), problems: [], since: SINCE }, NOW);
 		expect(html).toContain('Loja A: 2 links, última checagem 30/11 às 08:50, 2 com falha (robô bloqueado, erro de rede)');
 		expect(html).toContain('Loja B: 1 link, fechada desde 28/11 às 09:00, última checagem 30/11 às 08:50');
+	});
+
+	it('loja bloqueando o robô mostra até quando', () => {
+		const blocked = {
+			id: 1,
+			name: 'Loja A',
+			domain: 'a.example',
+			status: 'open' as const,
+			statusSince: NOW,
+			blockStreak: 3,
+			blockedUntil: NOW + 2 * HOUR,
+		};
+		const sources = [source({ lastOutcome: 'blocked', store: blocked })];
+		const { html } = weeklySummaryMessage({ products: [product()], sources, weekStart: new Map(), problems: [], since: SINCE }, NOW);
+		expect(html).toContain('Loja A: 1 link, bloqueando o robô até 30/11 às 11:00, última checagem 30/11 às 08:50');
 	});
 
 	it('com problemas, lista eles no fim', () => {
@@ -96,7 +119,11 @@ describe('weeklySummaryMessage', () => {
 	});
 
 	it('escapa o nome do produto e da loja', () => {
-		const sources = [source({ store: { id: 1, name: 'A & B', domain: 'ab.example', status: 'open', statusSince: NOW } })];
+		const sources = [
+			source({
+				store: { id: 1, name: 'A & B', domain: 'ab.example', status: 'open', statusSince: NOW, blockStreak: 0, blockedUntil: null },
+			}),
+		];
 		const { html } = weeklySummaryMessage({ products: [product()], sources, weekStart: new Map(), problems: [], since: SINCE }, NOW);
 		expect(html).toContain('A &amp; B: 1 link');
 	});

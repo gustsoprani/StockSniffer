@@ -103,7 +103,8 @@ export const LOW_STOCK_ALERT_THRESHOLD = 2;
 export const SOURCE_FAILING_ALERT_AT = 3;
 
 /**
- * Falhas seguidas por bloqueio de robô antes do mesmo alerta. O bloqueio
+ * Tentativas seguidas bloqueadas na mesma loja, em qualquer fonte dela, até o
+ * alerta de loja bloqueando o robô (um por loja, desde a v2.7). O bloqueio
  * costuma ir e voltar ao longo do dia; com a espera crescente, 6 seguidas dão
  * umas 14 h sem conseguir checar, e aí vale avisar.
  */

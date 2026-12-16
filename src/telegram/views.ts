@@ -55,6 +55,7 @@ const ALERT_LABELS: Record<AlertType, string> = {
 	store_reopened: 'loja reabriu',
 	size_missing: 'tamanho sumido da página',
 	new_baseline: 'leitura nova como base',
+	store_blocked: 'loja bloqueando o robô',
 };
 
 export function text(plain: string): TelegramMessage {
@@ -107,6 +108,7 @@ export function productStatusMessage(
 	for (const s of sources) {
 		lines.push('', `<b>${escapeHtml(s.store.name)}</b> · ${escapeHtml(sizeLabelText(s.sizeLabel))}${s.active ? '' : ' · fonte pausada'}`);
 		if (s.store.status === 'closed') lines.push(`Loja fechada desde ${formatDateTime(s.store.statusSince)}`);
+		if (s.store.blockedUntil !== null) lines.push(storeBlockedLine(s.store.blockedUntil, s.store.blockStreak));
 		if (s.priceCents !== null) {
 			if (s.pixPriceCents !== null) lines.push(`Pix: ${formatBrl(s.pixPriceCents)}`);
 			lines.push(`Cartão: ${formatBrl(s.priceCents)}`);
@@ -162,14 +164,18 @@ export function historyMessage(product: Product, histories: readonly SourceHisto
 /** Resultado de uma fonte no /checar. */
 export type SourceCheck =
 	| { source: SourceWithStore; report: CheckReport }
-	| { source: SourceWithStore; skipped: 'store_closed' }
+	| { source: SourceWithStore; skipped: 'store_closed' | 'store_blocked' }
 	| { source: SourceWithStore; error: string };
 
 export function checkResultMessage(product: Product, checks: readonly SourceCheck[]): TelegramMessage {
 	const lines = [`<b>Checagem: #${product.id} ${escapeHtml(product.name)}</b>`];
 	for (const check of checks) {
 		const store = escapeHtml(check.source.store.name);
-		if ('skipped' in check) {
+		if ('skipped' in check && check.skipped === 'store_blocked') {
+			lines.push(
+				`${store}: bloqueando o robô até ${formatDateTime(check.source.store.blockedUntil ?? 0)}. Antes disso, nenhuma visita à loja.`,
+			);
+		} else if ('skipped' in check) {
 			lines.push(`${store}: loja fechada desde ${formatDateTime(check.source.store.statusSince)}. A home é checada a cada 15 min.`);
 		} else if ('error' in check) {
 			lines.push(`${store}: a checagem falhou (${escapeHtml(check.error)}).`);
@@ -301,8 +307,13 @@ function sourceSummary(s: SourceWithStore): string {
 	if (s.priceCents !== null) {
 		parts.push(sizeText(s.available ?? false, s.stock), pricesText({ priceCents: s.priceCents, pixPriceCents: s.pixPriceCents }));
 	}
+	const { blockedUntil } = s.store;
 	if (s.lastOutcome === null) parts.push('ainda não checada');
-	else if (s.lastOutcome !== 'ok') parts.push(`última checagem: ${OUTCOME_LABELS[s.lastOutcome]}`);
+	// Com a loja em espera, o bloqueio aparece uma vez só, com o fim da espera.
+	else if (s.lastOutcome !== 'ok' && !(s.lastOutcome === 'blocked' && blockedUntil !== null)) {
+		parts.push(`última checagem: ${OUTCOME_LABELS[s.lastOutcome]}`);
+	}
+	if (blockedUntil !== null) parts.push(`loja bloqueando o robô até ${formatDateTime(blockedUntil)}`);
 	if (!s.active) parts.push('fonte pausada');
 	return parts.join(' · ');
 }
@@ -316,6 +327,11 @@ function reportSummary(report: CheckReport): string {
 	}
 	const detail = report.error ? ` (${report.error.message})` : '';
 	return `${OUTCOME_LABELS[report.outcome]}${detail}. ${next}`;
+}
+
+function storeBlockedLine(until: number, streak: number): string {
+	const attempts = streak === 1 ? '1 tentativa bloqueada' : `${streak} tentativas seguidas bloqueadas`;
+	return `Loja bloqueando o robô até ${formatDateTime(until)} (${attempts})`;
 }
 
 function lastCheckLine(s: SourceWithStore): string {

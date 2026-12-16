@@ -7,7 +7,7 @@ import { listActiveAlertTypes } from '../../src/db/alerts';
 import { getPendingAction, setPendingAction } from '../../src/db/pending';
 import { createProduct, createTrackedProduct, listProducts } from '../../src/db/products';
 import { createSource, getSourceByUrl } from '../../src/db/sources';
-import { createStore, getStoreByDomain } from '../../src/db/stores';
+import { blockStore, createStore, getStoreByDomain } from '../../src/db/stores';
 import type { PageFetcher } from '../../src/fetcher';
 import { getAdapter } from '../../src/stores/registry';
 import { productName } from '../../src/telegram/add';
@@ -268,6 +268,15 @@ describe('/add: prévia', () => {
 		const s = setup();
 		await s.run(`/add ${URL_PRODUTO}`);
 		expect(s.sent.map((m) => m.html)).toEqual(['A loja Loja Uoou está fechada desde 30/11 às 08:00. Tente de novo quando ela reabrir.']);
+		expect(s.previewed).toEqual([]);
+	});
+
+	it('loja bloqueando o robô: espera o fim do bloqueio antes de visitar', async () => {
+		const store = await seedUoouStore();
+		await blockStore(env.DB, store.id, { streak: 3, until: NOW + 90 * MINUTE });
+		const s = setup();
+		await s.run(`/add ${URL_PRODUTO}`);
+		expect(s.sent.map((m) => m.html)).toEqual(['A loja Loja Uoou está bloqueando o robô até 30/11 às 10:30. Tente de novo depois disso.']);
 		expect(s.previewed).toEqual([]);
 	});
 

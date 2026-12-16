@@ -2,8 +2,8 @@
  * Saúde do robô: o que a tarefa diária confere. Função pura; quem chama lê o
  * banco e o webhook e decide o que fazer com os problemas.
  *
- * Não repete o que já tem alerta próprio: fonte falhando (na 3ª ou 6ª falha
- * seguida) e loja fechada. Pega o que hoje passaria em silêncio: fonte que o
+ * Não repete o que já tem alerta próprio: fonte falhando (na 3ª falha
+ * seguida), loja fechada e loja bloqueando o robô. Pega o que hoje passaria em silêncio: fonte que o
  * agendador deixou de checar, alerta que o Telegram recusa toda vez e webhook do
  * Telegram com erro.
  */
@@ -45,8 +45,9 @@ export function assessHealth({ products, sources, webhook }: HealthInput, now: n
 	const activeProducts = new Map(products.filter((p) => p.active).map((p) => [p.id, p]));
 	for (const s of sources) {
 		const product = activeProducts.get(s.productId);
-		// Só fonte que o agendador deveria estar checando: ativa, de produto ativo e de loja aberta.
-		if (!product || !s.active || s.store.status !== 'open') continue;
+		// Só fonte que o agendador deveria estar checando: ativa, de produto ativo e de loja aberta que não está
+		// bloqueando o robô. Enquanto a contagem de bloqueio não zera, as fontes da loja esperam de propósito.
+		if (!product || !s.active || s.store.status !== 'open' || s.store.blockStreak > 0) continue;
 		const lastCheck = s.lastCheckedAt ?? s.createdAt;
 		if (s.nextCheckAt < now - HEALTH_OVERDUE_MS || lastCheck < now - HEALTH_STALE_MS) {
 			problems.push({

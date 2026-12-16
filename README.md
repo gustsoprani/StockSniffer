@@ -11,8 +11,8 @@ I built it for my own use, for a few Brazilian online shops. The bot messages an
 ## What it does
 
 - `/add <link>` in Telegram, or just pasting the link, shows a preview of the product (photo, prices, sizes) and asks which sizes to watch. One store link can watch several sizes.
-- Each store link is checked about every 30 minutes. Low stock shortens the interval to 10 minutes. A sold-out size is checked every 2 hours by default (every 30 minutes on Uoou and Nuvemshop). Shopify stores are checked every hour, because some of them answer frequent checks with an anti-bot page. Failures back off up to 6 hours. After a block, the next try never comes sooner than the store's normal interval, and a 429 with `Retry-After` waits at least as long as the store asks.
-- Alerts: target price reached, price drop of at least 3% since the last check, a new sale price, size back in stock, low stock, a store link failing three times in a row (six when the store is blocking the bot, since those blocks come and go during the day), and a store closing or reopening.
+- Each store link is checked about every 30 minutes. Low stock shortens the interval to 10 minutes. A sold-out size is checked every 2 hours by default (every 30 minutes on Uoou and Nuvemshop). Shopify stores are checked every hour, because some of them answer frequent checks with an anti-bot page. Failures back off up to 6 hours. A block puts the whole store on hold, and none of its links is checked until the wait ends. The wait starts at the store's normal interval and doubles with each block in a row, and a 429 with `Retry-After` waits at least as long as the store asks.
+- Alerts: target price reached, price drop of at least 3% since the last check, a new sale price, size back in stock, low stock, a store link failing three times in a row, a store blocking the bot six times in a row (one alert per store, since those blocks come and go during the day), and a store closing or reopening.
 - If my size stays off the page for two days, usually because the store renamed it, the bot sends one alert with the sizes the page shows now. Tapping one switches the link to that size; "Keep" leaves it as it is.
 - A reading that doesn't match the previous one (no size in common, or the same sizes under new variant ids) sends no alert and saves nothing. On the third in a row, the new reading becomes the baseline and the bot says so, with the size buttons if my size is gone from the new grid. A big jump (the price falling by half or doubling, or the whole product selling out while my size was in stock) only counts after a second read 2 to 3 minutes later.
 - If Telegram doesn't take an alert, the check keeps the old state, so the next check sees the same change and tries again. That next check comes early: 2, 4, 8, 16 and 32 minutes later, never past the normal interval, and never before the wait Telegram asks for when it rate-limits the bot.
@@ -77,7 +77,7 @@ A store that is not in any module's domain list is recognized from its page (`de
 | Store links   |                              | about 90 at one check every 30 minutes             |
 | D1 reads      | 5 million rows a day         | grows with price history; the first limit to watch |
 | D1 writes     | 100,000 rows a day           | low, because of the snapshot rule above            |
-| Worker bundle | 3 MB compressed              | about 161 KB, 43 KB compressed                     |
+| Worker bundle | 3 MB compressed              | about 167 KB, 44 KB compressed                     |
 
 ## Running locally
 

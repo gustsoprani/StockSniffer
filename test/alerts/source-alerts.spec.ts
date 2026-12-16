@@ -4,7 +4,8 @@ import { checkSource } from '../../src/check/check-source';
 import type { CheckDeps } from '../../src/check/deps';
 import { getActiveAlert, listActiveAlertTypes } from '../../src/db/alerts';
 import { getLatestSnapshot } from '../../src/db/snapshots';
-import { getSource } from '../../src/db/sources';
+import { createSource, getSource, listDueSources } from '../../src/db/sources';
+import { getStore } from '../../src/db/stores';
 import { FetchError, type PageFetcher } from '../../src/fetcher';
 import type { FetchedPage } from '../../src/stores/types';
 import { type Notifier, TelegramError, type TelegramMessage } from '../../src/telegram/client';
@@ -200,18 +201,6 @@ describe('alerta de fonte com problema', () => {
 		bot.setFail(false);
 		expect((await checkSource(env.DB, source.id, NOW + HOUR, fora)).alerts).toEqual({ types: ['source_failing'] });
 		expect(bot.sent[0].html).toContain('4 falhas seguidas.');
-	});
-
-	it('bloqueio de robô só avisa na sexta falha seguida', async () => {
-		const { source } = await seed(env.DB);
-		const bot = telegram();
-		const bloqueado = deps(page({ status: 429, html: '' }), bot.notify);
-
-		for (let i = 0; i < 5; i++) {
-			expect((await checkSource(env.DB, source.id, NOW + i * HOUR, bloqueado)).alerts).toBeUndefined();
-		}
-		expect((await checkSource(env.DB, source.id, NOW + 5 * HOUR, bloqueado)).alerts).toEqual({ types: ['source_failing'] });
-		expect(bot.sent[0].html).toContain('6 falhas seguidas. A loja bloqueou o robô');
 	});
 
 	it('suspeita de loja fechada não conta', async () => {
@@ -443,5 +432,83 @@ describe('salto de valor', () => {
 		bot.setFail(false);
 		const third = await checkSource(env.DB, source.id, second.nextCheckAt, deps(pixAt('R$ 99,90'), bot.notify));
 		expect(third).toMatchObject({ jump: { type: 'price_drop', confirmed: true }, alerts: { types: ['price_drop'] } });
+	});
+});
+
+describe('bloqueio por loja', () => {
+	const blocked = page({ status: 429, html: '' });
+
+	/** A loja da fixture com duas fontes. */
+	async function seedTwo() {
+		const seeded = await seed(env.DB);
+		const other = await createSource(
+			env.DB,
+			{ productId: seeded.product.id, storeId: seeded.store.id, url: 'https://www.loja-exemplo.com.br/produto/outra', sizeLabel: '42' },
+			NOW,
+		);
+		return { ...seeded, other };
+	}
+
+	it('um bloqueio põe a loja inteira em espera, e a fonte não soma falha', async () => {
+		const { store, source, other } = await seedTwo();
+		const report = await checkSource(env.DB, source.id, NOW, deps(blocked, telegram().notify));
+
+		// 30 min: a espera começa no intervalo normal do módulo.
+		const until = NOW + 30 * MINUTE;
+		expect(report).toMatchObject({ outcome: 'blocked', nextCheckAt: until, storeBlock: { streak: 1, until } });
+		expect(await getSource(env.DB, source.id)).toMatchObject({ lastOutcome: 'blocked', failCount: 0, nextCheckAt: until });
+		expect(await getStore(env.DB, store.id)).toMatchObject({ blockStreak: 1, blockedUntil: until });
+		// A outra fonte da loja já venceu, mas espera junto.
+		expect(await listDueSources(env.DB, NOW + MINUTE, 10)).toEqual([]);
+		expect((await listDueSources(env.DB, until, 10)).map((s) => s.id).sort()).toEqual([source.id, other.id].sort());
+	});
+
+	it('qualquer resposta que não seja bloqueio zera a espera; erro de rede não mexe', async () => {
+		const { store, source, other } = await seedTwo();
+		await checkSource(env.DB, source.id, NOW, deps(blocked, telegram().notify));
+		const offline: PageFetcher = async () => {
+			throw new FetchError('timeout', 'sem resposta em 15000 ms');
+		};
+
+		const semRede = await checkSource(env.DB, other.id, NOW + HOUR, deps(offline, telegram().notify));
+		expect(semRede.storeReleased).toBeUndefined();
+		expect((await getStore(env.DB, store.id))?.blockStreak).toBe(1);
+
+		const removido = await checkSource(env.DB, other.id, NOW + 2 * HOUR, deps(page({ status: 404, html: '' }), telegram().notify));
+		expect(removido).toMatchObject({ outcome: 'product_removed', storeReleased: true });
+		expect(await getStore(env.DB, store.id)).toMatchObject({ blockStreak: 0, blockedUntil: null });
+	});
+
+	it('na 6ª tentativa bloqueada seguida, em qualquer fonte, sai um alerta só, da loja', async () => {
+		const { store, source, other } = await seedTwo();
+		const bot = telegram();
+		let at = NOW;
+		for (let i = 0; i < 5; i++) {
+			const report = await checkSource(env.DB, i % 2 === 0 ? source.id : other.id, at, deps(blocked, bot.notify));
+			expect(report.alerts).toBeUndefined();
+			at = report.nextCheckAt;
+		}
+		const sixth = await checkSource(env.DB, other.id, at, deps(blocked, bot.notify));
+		expect(sixth.alerts).toEqual({ types: ['store_blocked'] });
+		// Esperas de 30 min, 1 h, 2 h, 4 h e 6 h, e mais 6 h depois da sexta: 30/11 9h + 19h30 = 01/12 4h30.
+		expect(sixth.storeBlock).toEqual({ streak: 6, until: NOW + 19.5 * HOUR });
+		expect(bot.sent).toHaveLength(1);
+		expect(bot.sent[0].html).toBe(
+			[
+				'<b>Loja bloqueando o robô: Loja Exemplo</b>',
+				'6 tentativas seguidas bloqueadas (HTTP 429). O robô tenta de novo em 01/12 às 04:30; até lá, os 2 links dessa loja ficam sem checagem.',
+			].join('\n'),
+		);
+		expect(await listActiveAlertTypes(env.DB, 'store', store.id)).toEqual(new Set(['store_blocked']));
+		expect(await listActiveAlertTypes(env.DB, 'source', source.id)).toEqual(new Set());
+
+		await checkSource(env.DB, source.id, sixth.nextCheckAt, deps(blocked, bot.notify));
+		expect(bot.sent).toHaveLength(1);
+
+		// A loja volta a responder: o alerta encerra em silêncio.
+		const ok = await checkSource(env.DB, source.id, sixth.nextCheckAt + 7 * HOUR, deps(page(), bot.notify));
+		expect(ok.storeReleased).toBe(true);
+		expect(await listActiveAlertTypes(env.DB, 'store', store.id)).toEqual(new Set());
+		expect(bot.sent).toHaveLength(1);
 	});
 });
