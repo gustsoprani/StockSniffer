@@ -17,7 +17,8 @@ Fiz para uso próprio, para algumas lojas online brasileiras. As mensagens do bo
 - Uma leitura que não bate com a anterior (nenhum tamanho em comum, ou os mesmos tamanhos com outros ids de variante) não gera alerta nem grava nada. Na terceira seguida, a leitura nova vira a base e o bot avisa, com os botões de tamanho se o meu tamanho saiu da grade nova. Um salto grande (o preço caindo pela metade ou dobrando, ou a peça inteira esgotando com o meu tamanho disponível) só vale depois de uma segunda leitura, 2 a 3 minutos depois.
 - Se o Telegram não aceita um alerta, a checagem mantém o estado antigo, e a próxima vê a mesma mudança e tenta de novo. Essa próxima vem mais cedo: 2, 4, 8, 16 e 32 minutos depois, nunca depois do intervalo normal e nunca antes da espera que o Telegram pede quando limita o envio do bot.
 - Uma conferência diária às 9h (horário de Brasília) só manda mensagem quando algo está errado: um link que o agendador parou de checar, um alerta que não saiu depois de cinco tentativas, ou o Telegram sem conseguir entregar ao webhook. Na segunda, ela manda no lugar um resumo semanal sem som, com as mudanças de preço e estoque da semana, a última checagem de cada loja e os problemas, se houver. Se o resumo não chegar, o robô parou.
-- Outros comandos: `/lista`, `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
+- O `/lista` abre uma mensagem só, que funciona como painel: uma página de produtos por vez, e o toque num deles transforma a mesma mensagem no cartão da peça, com os botões de checar, histórico, pausar e remover.
+- Outros comandos: `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
 
 Planejado: monitorar o mesmo produto em várias lojas, com alerta quando uma delas for a mais barata. O banco já tem as tabelas para isso, mas o `/add` ainda cria um produto novo para cada link.
 
@@ -77,7 +78,7 @@ Uma loja que não está na lista de domínios de nenhum módulo é reconhecida p
 | Links de loja    |                              | cerca de 90 com uma checagem a cada 30 minutos                  |
 | Leituras no D1   | 5 milhões de linhas por dia  | crescem com o histórico de preços; é o primeiro limite a vigiar |
 | Gravações no D1  | 100 mil linhas por dia       | baixas, por causa da regra do snapshot                          |
-| Pacote do Worker | 3 MB comprimido              | cerca de 169 KB, 45 KB comprimido                               |
+| Pacote do Worker | 3 MB comprimido              | cerca de 175 KB, 46 KB comprimido                               |
 
 ## Como rodar localmente
 

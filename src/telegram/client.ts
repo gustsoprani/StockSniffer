@@ -16,6 +16,12 @@ export interface TelegramMessage {
 	 * conseguir, ou se o texto não couber numa legenda, a mensagem sai só com o texto.
 	 */
 	photoUrl?: string;
+	/**
+	 * Foto como prévia de link, grande e acima do texto. Diferente da `photoUrl`,
+	 * a mensagem continua sendo de texto, e por isso dá para editar no lugar (o
+	 * painel do /lista). Se o Telegram não montar a prévia, fica só o texto.
+	 */
+	previewUrl?: string;
 	/** Chega sem som nem vibração (`disable_notification`). */
 	silent?: boolean;
 }
@@ -77,11 +83,21 @@ export function telegramNotifier(config: TelegramConfig): Notifier {
 			chat_id: chatId,
 			text: message.html,
 			parse_mode: 'HTML',
-			link_preview_options: { is_disabled: true },
+			link_preview_options: linkPreview(message),
 			...markup,
 			...silent,
 		});
 	};
+}
+
+/** Sem `previewUrl`, nenhuma prévia: os links do texto (a URL da loja no aviso de página desconhecida) não viram cartão. */
+function linkPreview({ previewUrl }: Pick<TelegramMessage, 'previewUrl'>) {
+	return previewUrl ? { url: previewUrl, prefer_large_media: true, show_above_text: true } : { is_disabled: true };
+}
+
+/** A edição pedida não muda nada (o Atualizar do painel sem novidade). O Telegram responde 400, mas não é erro. */
+function isNotModified(e: unknown): boolean {
+	return e instanceof TelegramError && e.status === 400 && e.message.includes('message is not modified');
 }
 
 /** O que o Telegram diz do webhook (`getWebhookInfo`). */
@@ -119,7 +135,10 @@ export interface TelegramBot {
 	answerCallback(callbackQueryId: string, text?: string): Promise<void>;
 	/** Troca os botões de uma mensagem já enviada. Lista vazia tira todos. */
 	editButtons(messageId: number, buttons: InlineButton[][]): Promise<void>;
-	/** Troca o texto de uma mensagem já enviada (só de texto, não de foto). Sem `buttons`, ela fica sem botões. */
+	/**
+	 * Troca o texto de uma mensagem já enviada (só de texto, não de foto). Sem
+	 * `buttons`, ela fica sem botões. Editar para o mesmo conteúdo não é erro.
+	 */
 	editText(messageId: number, message: Omit<TelegramMessage, 'photoUrl'>): Promise<void>;
 }
 
@@ -136,8 +155,10 @@ export function telegramBot(config: TelegramConfig): TelegramBot {
 				message_id: messageId,
 				text: message.html,
 				parse_mode: 'HTML',
-				link_preview_options: { is_disabled: true },
+				link_preview_options: linkPreview(message),
 				reply_markup: inlineKeyboard(message.buttons ?? []),
+			}).catch((e: unknown) => {
+				if (!isNotModified(e)) throw e;
 			}),
 	};
 }

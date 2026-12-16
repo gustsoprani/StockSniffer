@@ -110,8 +110,8 @@ describe('rotas /dev/*', () => {
 		};
 		const response = await handleRequest(request('/dev/telegram', { token: TOKEN }), devEnv(), { ...DEPS, notify });
 		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ sent: 9 });
-		expect(sent).toHaveLength(9);
+		expect(await response.json()).toEqual({ sent: 11 });
+		expect(sent).toHaveLength(11);
 		expect(sent[0].html).toContain('Teste do StockSniffer');
 		expect(sent.map((m) => m.html.split('\n')[0])).toEqual([
 			'<b>Teste do StockSniffer</b>',
@@ -123,11 +123,29 @@ describe('rotas /dev/*', () => {
 			'<b>Loja bloqueando o robô: Loja Exemplo</b>',
 			'<b>Loja fechou: Loja Exemplo</b>',
 			'<b>Loja reabriu: Loja Exemplo</b>',
+			'<b>2 produtos</b>',
+			'<b>#0 Calça de exemplo</b>',
 		]);
-		expect(sent.map((m) => m.photoUrl !== undefined)).toEqual([false, true, true, false, false, false, false, false, false]);
+		expect(sent.map((m) => m.photoUrl !== undefined)).toEqual([false, true, true, false, false, false, false, false, false, false, false]);
 		expect(sent[4].html).toContain('nenhum tamanho em comum (antes: 40, 42, 44; agora: P, M, G)');
 		expect(sent[4].buttons?.at(-1)).toEqual([{ text: 'Manter', callbackData: 'keep:0' }]);
+		// O cartão do painel: a foto como prévia de link, para a mensagem poder ser editada no lugar.
+		expect(sent[10]).toMatchObject({ previewUrl: 'https://placehold.co/600x800.jpg' });
+		expect(sent[10]).not.toHaveProperty('photoUrl');
 		expect((await handleRequest(request('/dev/telegram', { method: 'GET', token: TOKEN }), devEnv(), DEPS)).status).toBe(405);
+	});
+
+	it('/dev/telegram?photo= troca a foto do cartão do painel, para testar uma foto de loja antes do deploy', async () => {
+		const sent: TelegramMessage[] = [];
+		const notify: Notifier = async (message) => {
+			sent.push(message);
+		};
+		const photo = 'https://cdn.loja.example/foto.jpg';
+		await handleRequest(request(`/dev/telegram?photo=${encodeURIComponent(photo)}`, { token: TOKEN }), devEnv(), { ...DEPS, notify });
+		expect(sent.at(-1)?.previewUrl).toBe(photo);
+		sent.length = 0;
+		await handleRequest(request('/dev/telegram?photo=javascript:alert(1)', { token: TOKEN }), devEnv(), { ...DEPS, notify });
+		expect(sent.at(-1)?.previewUrl).toBe('https://placehold.co/600x800.jpg');
 	});
 
 	it('/dev/telegram para na primeira falha e devolve o erro', async () => {
