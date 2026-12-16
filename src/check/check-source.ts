@@ -1,12 +1,19 @@
-import { type AlertReport, previousState, sendSourceAlerts, sendSourceFailingAlert, sendStoreClosedAlert } from '../alerts/send';
-import { applyAlertChanges } from '../db/alerts';
+import {
+	type AlertReport,
+	previousState,
+	sendSourceAlerts,
+	sendSourceFailingAlert,
+	sendStoreBlockedAlert,
+	sendStoreClosedAlert,
+} from '../alerts/send';
+import { applyAlertChanges, clearAlert } from '../db/alerts';
 import { insertSnapshot, getLatestSnapshot } from '../db/snapshots';
 import { getSource, saveCheckFailure, saveCheckOkKeepingState, saveCheckSuccess } from '../db/sources';
-import { closeStore, getStore, requestClosureCheck } from '../db/stores';
+import { blockStore, clearStoreBlock, closeStore, getStore, requestClosureCheck } from '../db/stores';
 import type { LastError, Outcome, Snapshot, Source, SourceState, Store } from '../db/types';
-import { FAILURE_BACKOFF_MAX_MS, SUSPECT_ACCEPT_AT } from '../config';
+import { SUSPECT_ACCEPT_AT } from '../config';
 import { sameSizeLabel, splitSizeLabel } from '../lib/size-label';
-import { jumpRecheckAt, nextCheckAt, nextStoreCheckAt, notifyRetryAt, retryAfterMs } from '../scheduler/next-check';
+import { jumpRecheckAt, nextCheckAt, nextStoreCheckAt, notifyRetryAt, retryAfterMs, storeBlockedUntil } from '../scheduler/next-check';
 import { getAdapter } from '../stores/registry';
 import type { ProductSnapshot, StoreAdapter } from '../stores/types';
 import { type ClassifiedFailure, classify } from './classify';
@@ -40,6 +47,10 @@ export interface CheckReport {
 	jump?: { type: ValueJump; confirmed: boolean };
 	/** A leitura virou a base depois de SUSPECT_ACCEPT_AT leituras seguidas que não batiam com a anterior. */
 	newBaseline?: boolean;
+	/** A loja bloqueou o robô: tentativas seguidas, já contando esta, e até quando ela fica em espera. */
+	storeBlock?: { streak: number; until: number };
+	/** A loja respondeu sem bloquear e saiu da espera. */
+	storeReleased?: boolean;
 }
 
 /**
@@ -81,18 +92,29 @@ async function runCheck(db: D1Database, sourceId: number, now: number, deps: Che
 
 	const target = adapter.dataUrl?.(source.url) ?? source.url;
 	const result = classify(await fetchResult(deps.fetcher, target), target, adapter);
-	if (result.outcome !== 'ok') return saveFailure(db, ctx, result);
+	if (result.outcome === 'blocked') return saveBlocked(db, ctx, result);
+	// Qualquer outra resposta mostra que a loja voltou a atender o robô. O erro de rede não diz nada sobre isso.
+	const released = result.outcome !== 'network_error' && (await releaseStoreBlock(db, store, now));
+	const report =
+		result.outcome === 'ok'
+			? await checkReading(db, ctx, result.snapshot)
+			: await saveFailure(db, ctx, { ...result, outcome: result.outcome });
+	return released ? { ...report, storeReleased: true } : report;
+}
 
-	const latest = await getLatestSnapshot(db, sourceId);
-	const suspect = latest ? suspectReading(latest.sizes, result.snapshot.sizes) : null;
-	if (suspect === null) return saveReading(db, ctx, result.snapshot, latest);
+/** Leitura ok: passa pelas conferências da v2.6 antes de valer. */
+async function checkReading(db: D1Database, ctx: CheckContext, snapshot: ProductSnapshot): Promise<CheckReport> {
+	const { source } = ctx;
+	const latest = await getLatestSnapshot(db, source.id);
+	const suspect = latest ? suspectReading(latest.sizes, snapshot.sizes) : null;
+	if (suspect === null) return saveReading(db, ctx, snapshot, latest);
 	// Leitura que não bate com a anterior: sem alerta e sem estado novo, até ela se repetir SUSPECT_ACCEPT_AT vezes.
 	const suspectCount = source.suspectCount + 1;
 	if (suspectCount < SUSPECT_ACCEPT_AT) {
-		const error = { message: suspect, title: result.snapshot.title };
+		const error = { message: suspect, title: snapshot.title };
 		return saveFailure(db, ctx, { outcome: 'suspect', error }, suspectCount);
 	}
-	return saveReading(db, ctx, result.snapshot, latest, { reason: suspect, suspectCount });
+	return saveReading(db, ctx, snapshot, latest, { reason: suspect, suspectCount });
 }
 
 /** A leitura que virou a base depois de leituras suspeitas seguidas: o motivo e quantas foram. */
@@ -178,8 +200,41 @@ async function saveReading(
 	return { ...report, ...jump, snapshotRecorded: record, ...(alerts?.report && { alerts: alerts.report }) };
 }
 
-/** Uma falha da página, ou a leitura suspeita, que só se descobre depois do parse. */
-type Failure = Omit<ClassifiedFailure, 'outcome'> & { outcome: Exclude<Outcome, 'ok'> };
+/**
+ * A loja bloqueou o robô. O bloqueio é da loja, não da página: ela inteira fica
+ * em espera, e a fonte grava o resultado sem somar falha e volta quando a espera acabar.
+ */
+async function saveBlocked(
+	db: D1Database,
+	{ source, store, adapter, deps, now }: CheckContext,
+	failure: ClassifiedFailure,
+): Promise<CheckReport> {
+	const streak = store.blockStreak + 1;
+	const until = storeBlockedUntil(streak, now, deps.random, adapter.checkIntervalMs, retryAfterMs(failure.retryAfter, now));
+	await blockStore(db, store.id, { streak, until });
+	await saveCheckFailure(db, source.id, { outcome: 'blocked', error: failure.error, failCount: source.failCount, nextCheckAt: until }, now);
+	const report: CheckReport = {
+		sourceId: source.id,
+		outcome: 'blocked',
+		error: failure.error,
+		snapshotRecorded: false,
+		nextCheckAt: until,
+		storeBlock: { streak, until },
+	};
+	const alerts = deps.notify && (await sendStoreBlockedAlert(db, store, { streak, until, error: failure.error }, deps.notify, now));
+	return alerts ? { ...report, alerts } : report;
+}
+
+/** Tira a loja da espera, se ela estava bloqueando, e encerra o alerta de bloqueio. Sem bloqueio, nem grava. */
+async function releaseStoreBlock(db: D1Database, store: Store, now: number): Promise<boolean> {
+	if (store.blockStreak === 0 && store.blockedUntil === null) return false;
+	const released = await clearStoreBlock(db, store.id);
+	if (released) await clearAlert(db, { subjectType: 'store', subjectId: store.id, type: 'store_blocked' }, now);
+	return released;
+}
+
+/** Uma falha da página, ou a leitura suspeita, que só se descobre depois do parse. O bloqueio tem caminho próprio. */
+type Failure = Omit<ClassifiedFailure, 'outcome'> & { outcome: Exclude<Outcome, 'ok' | 'blocked'> };
 
 async function saveFailure(
 	db: D1Database,
@@ -191,10 +246,7 @@ async function saveFailure(
 	const sourceId = source.id;
 	const storeClosed = failure.outcome === 'store_closed';
 	const failCount = storeClosed ? source.failCount : source.failCount + 1;
-	// Se a loja disse quanto esperar, espera pelo menos isso (sem passar do teto da espera crescente).
-	const askedWait = retryAfterMs(failure.retryAfter, now);
-	const backoffAt = nextCheckAt({ outcome: failure.outcome, failCount }, now, random, adapter.soldOutIntervalMs, adapter.checkIntervalMs);
-	const next = askedWait === null ? backoffAt : Math.max(backoffAt, now + Math.min(askedWait, FAILURE_BACKOFF_MAX_MS));
+	const next = nextCheckAt({ outcome: failure.outcome, failCount }, now, random, adapter.soldOutIntervalMs, adapter.checkIntervalMs);
 	const saved = { outcome: failure.outcome, error: failure.error, failCount, nextCheckAt: next };
 	await saveCheckFailure(db, sourceId, suspectCount === undefined ? saved : { ...saved, suspectCount }, now);
 	const report: CheckReport = { sourceId, outcome: failure.outcome, error: failure.error, snapshotRecorded: false, nextCheckAt: next };

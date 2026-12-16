@@ -59,6 +59,10 @@ export async function startAdd(message: string, ctx: BotContext): Promise<Reply>
 		// A página daria a de bloqueio. Quem acompanha a loja fechada é a checagem da home.
 		return text(`A loja ${store.name} está fechada desde ${formatDateTime(store.statusSince)}. Tente de novo quando ela reabrir.`);
 	}
+	if (store && store.blockedUntil !== null && store.blockedUntil > now) {
+		// Visitar antes do fim da espera só insiste no bloqueio.
+		return text(`A loja ${store.name} está bloqueando o robô até ${formatDateTime(store.blockedUntil)}. Tente de novo depois disso.`);
+	}
 
 	// Loja já cadastrada usa o módulo gravado nela; domínio desconhecido deixa a página dizer a plataforma.
 	const adapterId = store?.adapterId ?? findAdapterForUrl(url)?.id;

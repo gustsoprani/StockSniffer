@@ -34,6 +34,7 @@ export const ALERT_TYPES = [
 	'store_reopened',
 	'size_missing',
 	'new_baseline',
+	'store_blocked',
 ] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
 
@@ -63,6 +64,10 @@ export interface Store {
 	homeCheckedAt: number | null;
 	nextCheckAt: number | null;
 	lastCheckedAt: number | null;
+	/** Tentativas seguidas bloqueadas, em qualquer fonte da loja. Zera na primeira resposta que não seja bloqueio. */
+	blockStreak: number;
+	/** Até quando nenhuma fonte da loja é checada; nulo sem bloqueio. */
+	blockedUntil: number | null;
 	createdAt: number;
 }
 

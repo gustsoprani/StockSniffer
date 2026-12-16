@@ -35,7 +35,15 @@ export function source(overrides: Partial<SourceWithStore> = {}): SourceWithStor
 		suspectCount: 0,
 		jumpSeenAt: null,
 		createdAt: NOW - 30 * DAY,
-		store: { id: 1, name: 'Loja A', domain: 'loja.example', status: 'open', statusSince: NOW - 30 * DAY },
+		store: {
+			id: 1,
+			name: 'Loja A',
+			domain: 'loja.example',
+			status: 'open',
+			statusSince: NOW - 30 * DAY,
+			blockStreak: 0,
+			blockedUntil: null,
+		},
 		...overrides,
 	};
 }

@@ -7,9 +7,17 @@ import { BLOCKED_FAILING_ALERT_AT, SOURCE_FAILING_ALERT_AT } from '../config';
 import { type AlertChanges, clearAlert, listActiveAlertTypes, openAlert } from '../db/alerts';
 import { getProduct } from '../db/products';
 import { getPriceHistory } from '../db/snapshots';
-import type { AlertType, LastError, Outcome, Product, Source, SourceState, Store } from '../db/types';
+import { countWatchedSources } from '../db/sources';
+import type { AlertType, LastError, Product, Source, SourceState, Store } from '../db/types';
 import { type Notifier, TelegramError, type TelegramMessage } from '../telegram/client';
-import { sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from './messages';
+import {
+	type SourceFailureOutcome,
+	sourceAlertMessage,
+	sourceFailingMessage,
+	storeBlockedMessage,
+	storeClosedMessage,
+	storeReopenedMessage,
+} from './messages';
 import { type MissingSizes, planSourceAlerts } from './rules';
 
 /** O que uma checagem mandou, ou tentou mandar, para o Telegram. */
@@ -107,23 +115,42 @@ export async function sendSourceAlerts(
 }
 
 /**
- * Fonte que chegou a SOURCE_FAILING_ALERT_AT falhas seguidas (BLOCKED_FAILING_ALERT_AT,
- * se a falha atual é bloqueio de robô), sem alerta ativo. O alerta encerra quando ela volta a dar ok.
+ * Fonte que chegou a SOURCE_FAILING_ALERT_AT falhas seguidas, sem alerta ativo.
+ * O alerta encerra quando ela volta a dar ok.
  */
 export async function sendSourceFailingAlert(
 	db: D1Database,
 	source: Source,
 	store: Store,
-	failure: { outcome: Exclude<Outcome, 'ok' | 'store_closed'>; error: LastError; failCount: number },
+	failure: { outcome: SourceFailureOutcome; error: LastError; failCount: number },
 	notify: Notifier,
 	now: number,
 ): Promise<AlertReport | undefined> {
-	const alertAt = failure.outcome === 'blocked' ? BLOCKED_FAILING_ALERT_AT : SOURCE_FAILING_ALERT_AT;
-	if (failure.failCount < alertAt) return undefined;
+	if (failure.failCount < SOURCE_FAILING_ALERT_AT) return undefined;
 	if ((await listActiveAlertTypes(db, 'source', source.id)).has('source_failing')) return undefined;
 	const product = await requireProduct(db, source);
 	const report = await deliver(notify, sourceFailingMessage({ product, store, source }, failure), ['source_failing']);
 	if (!report.error) await openAlert(db, { subjectType: 'source', subjectId: source.id, type: 'source_failing' }, failure.outcome, now);
+	return report;
+}
+
+/**
+ * Loja que bloqueou o robô em BLOCKED_FAILING_ALERT_AT tentativas seguidas, sem
+ * alerta ativo. Se a mensagem não sair, a próxima tentativa bloqueada manda de
+ * novo. O alerta encerra quando a loja responde sem bloquear.
+ */
+export async function sendStoreBlockedAlert(
+	db: D1Database,
+	store: Pick<Store, 'id' | 'name' | 'domain'>,
+	block: { streak: number; until: number; error: LastError },
+	notify: Notifier,
+	now: number,
+): Promise<AlertReport | undefined> {
+	if (block.streak < BLOCKED_FAILING_ALERT_AT) return undefined;
+	if ((await listActiveAlertTypes(db, 'store', store.id)).has('store_blocked')) return undefined;
+	const waiting = await countWatchedSources(db, store.id);
+	const report = await deliver(notify, storeBlockedMessage(store, { ...block, waiting }), ['store_blocked']);
+	if (!report.error) await openAlert(db, { subjectType: 'store', subjectId: store.id, type: 'store_blocked' }, block.error.message, now);
 	return report;
 }
 

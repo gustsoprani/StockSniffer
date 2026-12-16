@@ -51,11 +51,35 @@ describe('assessHealth: fontes paradas', () => {
 				...old,
 				id: 3,
 				productId: 2,
-				store: { id: 2, name: 'Loja B', domain: 'b.example', status: 'closed', statusSince: NOW - 3 * DAY },
+				store: {
+					id: 2,
+					name: 'Loja B',
+					domain: 'b.example',
+					status: 'closed',
+					statusSince: NOW - 3 * DAY,
+					blockStreak: 0,
+					blockedUntil: null,
+				},
 			}),
 		];
 		const products = [product({ id: 1, active: false }), product({ id: 2 })];
 		expect(assessHealth({ products, sources, webhook: WEBHOOK_OK }, NOW)).toEqual([]);
+	});
+});
+
+describe('assessHealth: loja bloqueando o robô', () => {
+	it('fonte de loja em espera não conta como parada: a espera de 6 h com variação passa da hora', () => {
+		const blocked = {
+			id: 1,
+			name: 'Loja A',
+			domain: 'a.example',
+			status: 'open' as const,
+			statusSince: NOW,
+			blockStreak: 8,
+			blockedUntil: NOW + HOUR,
+		};
+		const late = source({ nextCheckAt: NOW - 2 * HOUR, lastCheckedAt: NOW - 13 * HOUR, store: blocked });
+		expect(assessHealth({ products: [product()], sources: [late], webhook: WEBHOOK_OK }, NOW)).toEqual([]);
 	});
 });
 

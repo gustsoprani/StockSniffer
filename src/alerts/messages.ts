@@ -109,7 +109,10 @@ export function sourceAlertMessage(
 	return { html, buttons, ...(photoUrl && { photoUrl }) };
 }
 
-function failureDetail(outcome: Exclude<Outcome, 'ok' | 'store_closed'>, error: LastError): string {
+/** Falha que conta na fonte. Loja fechada e robô bloqueado são da loja e têm alerta próprio. */
+export type SourceFailureOutcome = Exclude<Outcome, 'ok' | 'store_closed' | 'blocked'>;
+
+function failureDetail(outcome: SourceFailureOutcome, error: LastError): string {
 	switch (outcome) {
 		case 'module_broken':
 			return `O módulo da loja não conseguiu ler a página (${error.message}).`;
@@ -117,8 +120,6 @@ function failureDetail(outcome: Exclude<Outcome, 'ok' | 'store_closed'>, error: 
 			const title = error.title ? `título "${error.title}"` : 'sem título';
 			return `A página não parece de produto: HTTP ${error.status ?? '?'}, ${title}, URL final ${error.finalUrl ?? '?'}.`;
 		}
-		case 'blocked':
-			return `A loja bloqueou o robô (${error.message}).`;
 		case 'product_removed':
 			return `O produto saiu do ar (${error.message}). A fonte continua sendo checada, porque a página pode voltar na reposição.`;
 		case 'network_error':
@@ -134,7 +135,7 @@ function failureDetail(outcome: Exclude<Outcome, 'ok' | 'store_closed'>, error: 
 /** Fonte com falhas seguidas. O texto depende do último resultado. */
 export function sourceFailingMessage(
 	ctx: SourceContext,
-	failure: { outcome: Exclude<Outcome, 'ok' | 'store_closed'>; error: LastError; failCount: number },
+	failure: { outcome: SourceFailureOutcome; error: LastError; failCount: number },
 ): TelegramMessage {
 	const html = [
 		`<b>Fonte com problema: ${escapeHtml(ctx.product.name)}</b>`,
@@ -149,6 +150,21 @@ export function storeClosedMessage(store: Pick<Store, 'name' | 'domain'>, closur
 		`<b>Loja fechou: ${escapeHtml(store.name)}</b>`,
 		`Fechada desde ${formatDateTime(closure.since)}.`,
 		`Página de bloqueio: ${escapeHtml(closure.closedUrl)}`,
+	].join('\n');
+	return { html, buttons: [[{ text: 'Abrir na loja', url: `https://${store.domain}/` }]] };
+}
+
+/** A loja bloqueou o robô em BLOCKED_FAILING_ALERT_AT tentativas seguidas. `waiting`: as fontes dela que ficam sem checagem. */
+export function storeBlockedMessage(
+	store: Pick<Store, 'name' | 'domain'>,
+	block: { streak: number; until: number; error: LastError; waiting: number },
+): TelegramMessage {
+	const waiting = block.waiting === 1 ? 'o link dessa loja fica' : `os ${block.waiting} links dessa loja ficam`;
+	const html = [
+		`<b>Loja bloqueando o robô: ${escapeHtml(store.name)}</b>`,
+		escapeHtml(
+			`${block.streak} tentativas seguidas bloqueadas (${block.error.message}). O robô tenta de novo em ${formatDateTime(block.until)}; até lá, ${waiting} sem checagem.`,
+		),
 	].join('\n');
 	return { html, buttons: [[{ text: 'Abrir na loja', url: `https://${store.domain}/` }]] };
 }

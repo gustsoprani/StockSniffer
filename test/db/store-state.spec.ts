@@ -2,7 +2,16 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { createProduct, setProductActive } from '../../src/db/products';
 import { createSource, getSource, listClosedSuspects, markSuspectsUnknown } from '../../src/db/sources';
-import { closeStore, createStore, getStore, listDueStores, reopenStore, reserveStores } from '../../src/db/stores';
+import {
+	blockStore,
+	clearStoreBlock,
+	closeStore,
+	createStore,
+	getStore,
+	listDueStores,
+	reopenStore,
+	reserveStores,
+} from '../../src/db/stores';
 import { NOW, seed } from './helpers';
 
 const MINUTE = 60 * 1000;
@@ -42,6 +51,13 @@ describe('listDueStores e reserveStores', () => {
 		await setProductActive(env.DB, results[0].product_id, false, NOW);
 
 		expect(await listDueStores(env.DB, NOW, 10)).toEqual([ativa]);
+	});
+
+	it('loja bloqueando o robô espera o fim do bloqueio', async () => {
+		const bloqueada = await storeDueAt('a.com.br', NOW - MINUTE);
+		await blockStore(env.DB, bloqueada, { streak: 1, until: NOW + 30 * MINUTE });
+		expect(await listDueStores(env.DB, NOW, 10)).toEqual([]);
+		expect(await listDueStores(env.DB, NOW + 30 * MINUTE, 10)).toEqual([bloqueada]);
 	});
 
 	it('a reserva adia a home e uma segunda execução não pega a mesma loja', async () => {
@@ -90,5 +106,19 @@ describe('listClosedSuspects e markSuspectsUnknown', () => {
 		const { store, source } = await seed(env.DB);
 		await env.DB.prepare("UPDATE sources SET last_outcome = 'store_closed', active = 0 WHERE id = ?").bind(source.id).run();
 		expect(await listClosedSuspects(env.DB, store.id)).toEqual([]);
+	});
+});
+
+describe('blockStore e clearStoreBlock', () => {
+	it('grava a contagem e o fim da espera; a liberação zera e só grava se havia bloqueio', async () => {
+		const { store } = await seed(env.DB);
+		expect(store).toMatchObject({ blockStreak: 0, blockedUntil: null });
+		expect(await clearStoreBlock(env.DB, store.id)).toBe(false);
+
+		await blockStore(env.DB, store.id, { streak: 2, until: NOW + 60 * MINUTE });
+		expect(await getStore(env.DB, store.id)).toMatchObject({ blockStreak: 2, blockedUntil: NOW + 60 * MINUTE });
+
+		expect(await clearStoreBlock(env.DB, store.id)).toBe(true);
+		expect(await getStore(env.DB, store.id)).toMatchObject({ blockStreak: 0, blockedUntil: null });
 	});
 });

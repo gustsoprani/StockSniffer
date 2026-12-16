@@ -2,7 +2,13 @@
  * Mensagens de exemplo da rota POST /dev/telegram: uma de cada tipo de alerta,
  * com dados fictícios, montadas pelas mesmas funções dos alertas de verdade.
  */
-import { sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from '../alerts/messages';
+import {
+	sourceAlertMessage,
+	sourceFailingMessage,
+	storeBlockedMessage,
+	storeClosedMessage,
+	storeReopenedMessage,
+} from '../alerts/messages';
 import { suspectReading } from '../check/reading-checks';
 import type { TelegramMessage } from '../telegram/client';
 
@@ -68,6 +74,7 @@ export function sampleMessages(now: number): TelegramMessage[] {
 			},
 			failCount: 3,
 		}),
+		storeBlockedMessage(store, { streak: 6, until: now + 6 * HOUR, error: { message: 'HTTP 429' }, waiting: 2 }),
 		storeClosedMessage(store, { closedUrl: 'https://example.com/password', since: now - 2 * HOUR }),
 		storeReopenedMessage(store, 3 * HOUR + 20 * 60 * 1000),
 	];
