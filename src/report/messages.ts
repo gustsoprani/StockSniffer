@@ -82,6 +82,7 @@ function storeLines(watched: readonly SourceWithStore[]): string[] {
 		const { store } = group[0];
 		const parts = [plural(group.length, 'link', 'links')];
 		if (store.status === 'closed') parts.push(`fechada desde ${formatDateTime(store.statusSince)}`);
+		if (store.blockedUntil !== null) parts.push(`bloqueando o robô até ${formatDateTime(store.blockedUntil)}`);
 		const checks = group.map((s) => s.lastCheckedAt).filter((at): at is number => at !== null);
 		parts.push(checks.length > 0 ? `última checagem ${formatDateTime(Math.max(...checks))}` : 'ainda não checada');
 		const failing = group.filter((s) => s.failCount > 0 && s.lastOutcome !== null && s.lastOutcome !== 'ok');

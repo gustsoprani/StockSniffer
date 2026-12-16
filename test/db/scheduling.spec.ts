@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { createProduct } from '../../src/db/products';
 import { createSource, getSource, listDueSources, reserveSources } from '../../src/db/sources';
-import { createStore } from '../../src/db/stores';
+import { blockStore, createStore } from '../../src/db/stores';
 import { NOW, seed } from './helpers';
 
 const MINUTE = 60 * 1000;
@@ -44,6 +44,13 @@ describe('listDueSources', () => {
 
 		const valida = await addSource(product.id, store.id, 'valida', NOW);
 		expect((await listDueSources(env.DB, NOW, 10)).map((s) => s.id)).toEqual([valida.id]);
+	});
+
+	it('loja bloqueando o robô fica de fora até o fim da espera', async () => {
+		const { store, source } = await seed(env.DB);
+		await blockStore(env.DB, store.id, { streak: 1, until: NOW + 30 * MINUTE });
+		expect(await listDueSources(env.DB, NOW, 10)).toEqual([]);
+		expect((await listDueSources(env.DB, NOW + 30 * MINUTE, 10)).map((s) => s.id)).toEqual([source.id]);
 	});
 
 	it('no empate, a fonte com o tamanho esgotado vem antes', async () => {

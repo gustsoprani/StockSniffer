@@ -5,6 +5,7 @@ import { LIST_CARDS_MAX, PENDING_ACTION_TTL_MS, RESERVATION_MS } from '../../src
 import { openAlert } from '../../src/db/alerts';
 import { createProduct, getProduct, setProductActive } from '../../src/db/products';
 import { createSource, getSource } from '../../src/db/sources';
+import { blockStore } from '../../src/db/stores';
 import type { PageFetcher } from '../../src/fetcher';
 import { type BotContext, handleUpdate } from '../../src/telegram/commands';
 import type { InlineButton } from '../../src/telegram/client';
@@ -57,6 +58,8 @@ async function checkAtNow(sourceId: number, html = parcial) {
 }
 
 const BROKEN = parcial.replace('id="product-variants"', 'id="outro"');
+
+const BLOCKED: PageFetcher = async (url) => ({ requestedUrl: url, finalUrl: url, status: 429, headers: new Headers(), html: '' });
 
 async function closeStore(storeId: number, since: number) {
 	await env.DB.prepare(`UPDATE stores SET status = 'closed', status_since = ?, closed_url = 'https://x/senha' WHERE id = ?`)
@@ -160,6 +163,25 @@ describe('/lista', () => {
 			].join('\n'),
 		);
 		expect(sent[0].buttons?.[0][1]).toEqual({ text: 'Retomar', callbackData: `resume:${product.id}` });
+	});
+
+	it('loja bloqueando o robô: o fim da espera aparece no lugar da última checagem', async () => {
+		const { product, source } = await seed(env.DB);
+		await checkAtNow(source.id);
+		await checkSource(env.DB, source.id, NOW + 10 * MINUTE, { fetcher: BLOCKED, random: () => 0.5 });
+
+		const { run, sent } = setup();
+		await run('/lista');
+		expect(sent[0].html.split('\n').slice(-2)).toEqual([
+			'Loja Exemplo: 2 unidades · Pix R$ 282,54 · cartão R$ 297,41 · loja bloqueando o robô até 30/11 às 09:40',
+			'Próxima checagem: 30/11 às 09:40',
+		]);
+
+		await run(`/status ${product.id}`);
+		const lines = sent[1].html.split('\n');
+		expect(lines).toContain('Loja bloqueando o robô até 30/11 às 09:40 (1 tentativa bloqueada)');
+		expect(lines).toContain('Última checagem: 30/11 às 09:10 (robô bloqueado)');
+		expect(lines).toContain('Próxima checagem: 30/11 às 09:40');
 	});
 
 	it('última checagem com problema aparece junto do último estado conhecido, e a foto continua', async () => {
@@ -417,6 +439,22 @@ describe('/checar', () => {
 			'Loja Exemplo: loja fechada desde 30/11 às 08:00. A home é checada a cada 15 min.',
 			'Loja Exemplo: loja fechada desde 30/11 às 08:00. A home é checada a cada 15 min.',
 		]);
+	});
+
+	it('loja bloqueando o robô fica de fora até o fim da espera', async () => {
+		const { product, store } = await seed(env.DB);
+		await blockStore(env.DB, store.id, { streak: 2, until: NOW + HOUR });
+		const s = setup();
+		await s.run(`/checar ${product.id}`);
+		expect(s.checked).toEqual([]);
+		expect(s.sent[0].html.split('\n').slice(1)).toEqual([
+			'Loja Exemplo: bloqueando o robô até 30/11 às 10:00. Antes disso, nenhuma visita à loja.',
+		]);
+
+		// No fim da espera, o /checar visita a loja de novo.
+		await blockStore(env.DB, store.id, { streak: 2, until: NOW });
+		await s.run(`/checar ${product.id}`);
+		expect(s.checked).toHaveLength(1);
 	});
 
 	it('produto sem fonte ativa', async () => {

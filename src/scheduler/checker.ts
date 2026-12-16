@@ -102,6 +102,8 @@ function checkLog(check: CheckReport, now: number) {
 		missingSizes,
 		jump,
 		newBaseline,
+		storeBlock,
+		storeReleased,
 		headers,
 	} = check;
 	const nextCheckInMin = minutesUntil(nextCheckAt, now);
@@ -118,6 +120,8 @@ function checkLog(check: CheckReport, now: number) {
 		missingSizes,
 		jump,
 		newBaseline,
+		storeBlock: storeBlock && { streak: storeBlock.streak, untilInMin: minutesUntil(storeBlock.until, now) },
+		storeReleased,
 		headers,
 	};
 }

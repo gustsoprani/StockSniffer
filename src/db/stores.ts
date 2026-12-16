@@ -15,6 +15,8 @@ interface StoreRow {
 	home_checked_at: number | null;
 	next_check_at: number | null;
 	last_checked_at: number | null;
+	block_streak: number;
+	blocked_until: number | null;
 	created_at: number;
 }
 
@@ -33,6 +35,8 @@ function toStore(row: StoreRow): Store {
 		homeCheckedAt: row.home_checked_at,
 		nextCheckAt: row.next_check_at,
 		lastCheckedAt: row.last_checked_at,
+		blockStreak: row.block_streak,
+		blockedUntil: row.blocked_until,
 		createdAt: row.created_at,
 	};
 }
@@ -80,13 +84,15 @@ export async function requestClosureCheck(db: D1Database, storeId: number, now: 
 /**
  * Lojas com checagem da home vencida (confirmação pendente ou loja fechada), da
  * mais atrasada para a menos. Só loja com pelo menos uma fonte ativa de produto
- * ativo: a home de uma loja que ninguém mais acompanha não é checada.
+ * ativo: a home de uma loja que ninguém mais acompanha não é checada. A loja
+ * que está bloqueando o robô espera o fim do bloqueio.
  */
 export async function listDueStores(db: D1Database, now: number, limit: number): Promise<number[]> {
 	const { results } = await db
 		.prepare(
 			`SELECT st.id FROM stores st
 			 WHERE st.next_check_at <= ?1
+			   AND (st.blocked_until IS NULL OR st.blocked_until <= ?1)
 			   AND EXISTS (
 			     SELECT 1 FROM sources s JOIN products p ON p.id = s.product_id
 			     WHERE s.store_id = st.id AND s.active = 1 AND p.active = 1
@@ -160,6 +166,23 @@ export async function confirmStoreOpen(db: D1Database, storeId: number, home: Ho
 /** Loja que continua fechada, ou home que não deu para avaliar: só marca a próxima checagem da home. */
 export async function rescheduleStoreCheck(db: D1Database, storeId: number, nextCheckAt: number, now: number): Promise<void> {
 	await db.prepare('UPDATE stores SET next_check_at = ?, last_checked_at = ? WHERE id = ?').bind(nextCheckAt, now, storeId).run();
+}
+
+/**
+ * A loja bloqueou o robô: grava a tentativa seguida (`streak`, já contando
+ * esta) e até quando nenhuma fonte dela é checada.
+ */
+export async function blockStore(db: D1Database, storeId: number, block: { streak: number; until: number }): Promise<void> {
+	await db.prepare('UPDATE stores SET block_streak = ?, blocked_until = ? WHERE id = ?').bind(block.streak, block.until, storeId).run();
+}
+
+/** A loja respondeu sem bloquear: acaba a espera e zera a contagem. Devolve false se não havia bloqueio. */
+export async function clearStoreBlock(db: D1Database, storeId: number): Promise<boolean> {
+	const result = await db
+		.prepare('UPDATE stores SET block_streak = 0, blocked_until = NULL WHERE id = ? AND (block_streak > 0 OR blocked_until IS NOT NULL)')
+		.bind(storeId)
+		.run();
+	return result.meta.changes > 0;
 }
 
 /** Busca pelo domínio; aceita hostname ou URL, com ou sem "www.". */

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { escapeHtml, sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from '../../src/alerts/messages';
+import {
+	escapeHtml,
+	sourceAlertMessage,
+	sourceFailingMessage,
+	storeBlockedMessage,
+	storeClosedMessage,
+	storeReopenedMessage,
+} from '../../src/alerts/messages';
 import type { SourceState } from '../../src/db/types';
 import { NOW } from '../db/helpers';
 
@@ -104,7 +111,6 @@ describe('sourceFailingMessage', () => {
 
 	it.each([
 		['module_broken', 'O módulo da loja não conseguiu ler a página (preço: ausente).'],
-		['blocked', 'A loja bloqueou o robô (HTTP 403).'],
 		['product_removed', 'O produto saiu do ar (HTTP 404). A fonte continua sendo checada'],
 		['network_error', 'Erro de rede (sem resposta em 15000 ms).'],
 		[
@@ -114,7 +120,6 @@ describe('sourceFailingMessage', () => {
 	] as const)('%s', (outcome, text) => {
 		const messages = {
 			module_broken: 'preço: ausente',
-			blocked: 'HTTP 403',
 			product_removed: 'HTTP 404',
 			network_error: 'sem resposta em 15000 ms',
 			suspect: 'nenhum tamanho em comum (antes: 40; agora: P)',
@@ -133,6 +138,20 @@ describe('mensagens de loja', () => {
 			['<b>Loja fechou: Loja Exemplo</b>', 'Fechada desde 08/12 às 18:39.', 'Página de bloqueio: https://loja.example/password'].join('\n'),
 		);
 		expect(message.buttons).toEqual([[{ text: 'Abrir na loja', url: 'https://loja.example/' }]]);
+	});
+
+	it('loja bloqueando o robô: quantas tentativas, até quando e quantos links esperam', () => {
+		const until = Date.UTC(2026, 11, 9, 3, 15);
+		const message = storeBlockedMessage(store, { streak: 6, until, error: { message: 'HTTP 429' }, waiting: 3 });
+		expect(message.html).toBe(
+			[
+				'<b>Loja bloqueando o robô: Loja Exemplo</b>',
+				'6 tentativas seguidas bloqueadas (HTTP 429). O robô tenta de novo em 09/12 às 00:15; até lá, os 3 links dessa loja ficam sem checagem.',
+			].join('\n'),
+		);
+		expect(message.buttons).toEqual([[{ text: 'Abrir na loja', url: 'https://loja.example/' }]]);
+		const single = storeBlockedMessage(store, { streak: 7, until, error: { message: 'HTTP 403' }, waiting: 1 });
+		expect(single.html).toContain('até lá, o link dessa loja fica sem checagem.');
 	});
 
 	it('loja reabriu: quanto tempo ficou fechada', () => {
