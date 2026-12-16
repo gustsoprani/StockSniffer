@@ -46,7 +46,6 @@ export const OUTCOME_LABELS: Record<Outcome, string> = {
 const ALERT_LABELS: Record<AlertType, string> = {
 	target_price: 'preço-alvo',
 	price_drop: 'queda de preço',
-	promo: 'promoção',
 	restock: 'reposição',
 	low_stock: 'estoque baixo',
 	cheapest_source: 'fonte mais barata',
@@ -113,6 +112,8 @@ export function productStatusMessage(
 			if (s.pixPriceCents !== null) lines.push(`Pix: ${formatBrl(s.pixPriceCents)}`);
 			lines.push(`Cartão: ${formatBrl(s.priceCents)}`);
 			if (s.listPriceCents !== null) lines.push(`De: ${formatBrl(s.listPriceCents)}`);
+			const anchor = lastNotifiedPrice(s);
+			if (anchor) lines.push(`Último preço avisado: ${anchor}`);
 			lines.push(`Meu tamanho: ${sizeText(s.available ?? false, s.stock)}`);
 		}
 		lines.push(lastCheckLine(s));
@@ -327,6 +328,12 @@ function reportSummary(report: CheckReport): string {
 	}
 	const detail = report.error ? ` (${report.error.message})` : '';
 	return `${OUTCOME_LABELS[report.outcome]}${detail}. ${next}`;
+}
+
+/** A âncora da queda de preço, do mesmo tipo do preço de referência. Nula antes da primeira checagem depois da v2.8. */
+function lastNotifiedPrice(s: SourceWithStore): string | null {
+	if (s.pixPriceCents !== null) return s.anchorPixCents === null ? null : `${formatBrl(s.anchorPixCents)} no Pix`;
+	return s.anchorCardCents === null ? null : `${formatBrl(s.anchorCardCents)} no cartão`;
 }
 
 function storeBlockedLine(until: number, streak: number): string {

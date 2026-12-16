@@ -195,7 +195,13 @@ async function saveReading(
 	// A leitura nova sempre vira snapshot: é com a grade dele que as próximas leituras se comparam.
 	const record = baseline !== undefined || shouldRecordSnapshot(latest, state, now, previousAvailable);
 	if (record) await insertSnapshot(db, { sourceId, checkedAt: now, ...state, sizes: snapshot.sizes });
-	await saveCheckSuccess(db, sourceId, { state, nextCheckAt: next, imageUrl: snapshot.imageUrl, sizeMissingSince }, now);
+	// Sem quem avisar (rota /dev), a âncora fica como estava.
+	await saveCheckSuccess(
+		db,
+		sourceId,
+		{ state, nextCheckAt: next, imageUrl: snapshot.imageUrl, sizeMissingSince, anchor: alerts?.anchor },
+		now,
+	);
 	if (alerts) await applyAlertChanges(db, { subjectType: 'source', subjectId: sourceId }, alerts.changes, now);
 	return { ...report, ...jump, snapshotRecorded: record, ...(alerts?.report && { alerts: alerts.report }) };
 }

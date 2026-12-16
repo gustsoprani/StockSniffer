@@ -33,12 +33,11 @@ function triggerLine(trigger: SourceTrigger): string {
 			const percent = Math.round(((trigger.fromCents - trigger.toCents) / trigger.fromCents) * 100);
 			const what = trigger.kind === 'pix' ? 'O preço no Pix' : 'O preço';
 			const lowest = trigger.lowestEver ? ', o menor desde o início do monitoramento' : '';
-			return `${what} caiu ${percent}%: de ${formatBrl(trigger.fromCents)} para ${formatBrl(trigger.toCents)}${lowest}`;
+			const drop = `${what} caiu ${percent}% desde o último aviso: de ${formatBrl(trigger.fromCents)} para ${formatBrl(trigger.toCents)}${lowest}`;
+			if (!trigger.promo) return drop;
+			const { listPriceCents, priceCents } = trigger.promo;
+			return `${drop}\nEm promoção: de ${formatBrl(listPriceCents)} por ${formatBrl(priceCents)} no cartão`;
 		}
-		case 'promo':
-			return trigger.previousListPriceCents === null
-				? 'Entrou em promoção'
-				: `A promoção mudou: o preço "De" era ${formatBrl(trigger.previousListPriceCents)}`;
 		case 'size_missing':
 			return sizeMissingLine(trigger);
 		case 'new_baseline':

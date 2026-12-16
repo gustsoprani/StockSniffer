@@ -58,16 +58,22 @@ describe('sourceAlertMessage', () => {
 		expect(message.photoUrl).toBe('https://cdn.example/calca.jpg');
 	});
 
-	it('preço, promoção e queda, com o destaque do menor preço', () => {
+	it('preço-alvo e queda com promoção, com o destaque do menor preço', () => {
 		const { html } = sourceAlertMessage(CTX, { ...STATE, stock: 5 }, [
 			{ type: 'target_price', targetCents: 25000, price: { kind: 'pix', cents: 24930 } },
-			{ type: 'price_drop', kind: 'pix', fromCents: 28254, toCents: 24930, lowestEver: true },
-			{ type: 'promo', listPriceCents: 34990, previousListPriceCents: 39990 },
+			{
+				type: 'price_drop',
+				kind: 'pix',
+				fromCents: 28254,
+				toCents: 24930,
+				lowestEver: true,
+				promo: { listPriceCents: 34990, priceCents: 26242 },
+			},
 		]);
 		expect(html.split('\n').slice(1, 4)).toEqual([
 			'Chegou no preço-alvo de R$ 250,00',
-			'O preço no Pix caiu 12%: de R$ 282,54 para R$ 249,30, o menor desde o início do monitoramento',
-			'A promoção mudou: o preço &quot;De&quot; era R$ 399,90',
+			'O preço no Pix caiu 12% desde o último aviso: de R$ 282,54 para R$ 249,30, o menor desde o início do monitoramento',
+			'Em promoção: de R$ 349,90 por R$ 262,42 no cartão',
 		]);
 		expect(html).toContain('Estoque: 5 unidades');
 	});
@@ -76,15 +82,11 @@ describe('sourceAlertMessage', () => {
 		const { html } = sourceAlertMessage(
 			CTX,
 			{ priceCents: 27000, pixPriceCents: null, listPriceCents: null, available: true, stock: null },
-			[
-				{ type: 'price_drop', kind: 'card', fromCents: 30000, toCents: 27000, lowestEver: false },
-				{ type: 'promo', listPriceCents: 34990, previousListPriceCents: null },
-			],
+			[{ type: 'price_drop', kind: 'card', fromCents: 30000, toCents: 27000, lowestEver: false }],
 		);
 		expect(html.split('\n')).toEqual([
 			'<b>Calça &lt;teste&gt; &amp; cia</b>',
-			'O preço caiu 10%: de R$ 300,00 para R$ 270,00',
-			'Entrou em promoção',
+			'O preço caiu 10% desde o último aviso: de R$ 300,00 para R$ 270,00',
 			'',
 			'Loja Exemplo · tamanho 42',
 			'Cartão: R$ 270,00',

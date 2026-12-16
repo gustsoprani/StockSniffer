@@ -34,6 +34,8 @@ export function source(overrides: Partial<SourceWithStore> = {}): SourceWithStor
 		sizeMissingSince: null,
 		suspectCount: 0,
 		jumpSeenAt: null,
+		anchorPixCents: null,
+		anchorCardCents: null,
 		createdAt: NOW - 30 * DAY,
 		store: {
 			id: 1,

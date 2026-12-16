@@ -131,7 +131,7 @@ describe('snapshots', () => {
 });
 
 describe('getPriceHistory', () => {
-	it('menor Pix, menor cartão e o último "De" visto, mesmo que a checagem mais recente não tenha', async () => {
+	it('menor Pix e menor cartão, mesmo que a checagem mais recente não tenha Pix', async () => {
 		const { source } = await seed(env.DB);
 		const snap = (minutes: number, priceCents: number, pixPriceCents: number | null, listPriceCents: number | null) =>
 			insertSnapshot(env.DB, {
@@ -149,11 +149,11 @@ describe('getPriceHistory', () => {
 		// Esgotou inteiro: sem Pix e sem "De".
 		await snap(20, 29000, null, null);
 
-		expect(await getPriceHistory(env.DB, source.id)).toEqual({ lowestPixCents: 25650, lowestCardCents: 27000, lastListPriceCents: 34990 });
+		expect(await getPriceHistory(env.DB, source.id)).toEqual({ lowestPixCents: 25650, lowestCardCents: 27000 });
 	});
 
 	it('sem histórico, tudo null', async () => {
 		const { source } = await seed(env.DB);
-		expect(await getPriceHistory(env.DB, source.id)).toEqual({ lowestPixCents: null, lowestCardCents: null, lastListPriceCents: null });
+		expect(await getPriceHistory(env.DB, source.id)).toEqual({ lowestPixCents: null, lowestCardCents: null });
 	});
 });
