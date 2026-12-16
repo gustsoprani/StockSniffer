@@ -5,13 +5,17 @@
  * Há dois jeitos de não repetir alerta:
  * - de condição (preço-alvo, estoque baixo): ficam ativos na tabela `alerts`
  *   enquanto a condição vale, e só saem de novo depois que ela deixa de valer;
- * - de mudança (reposição, queda de preço, promoção): comparam com a checagem
- *   anterior ou com o histórico, então só valem uma vez por natureza.
+ * - de mudança (reposição, queda de preço): comparam com a checagem anterior
+ *   ou com a âncora, então só valem uma vez por natureza.
+ *
+ * A queda de preço compara com a âncora (`PriceAnchor`): os preços da última
+ * mensagem que saiu. Assim a queda que vem aos poucos soma, e a subida sem
+ * mensagem não muda a conta.
  */
 import { LOW_STOCK_ALERT_THRESHOLD, PRICE_DROP_MIN_PERCENT, SIZE_MISSING_ALERT_MS } from '../config';
 import type { AlertChanges } from '../db/alerts';
 import type { PriceHistory } from '../db/snapshots';
-import type { AlertType, SourceState } from '../db/types';
+import type { AlertType, PriceAnchor, SourceState } from '../db/types';
 import { joinSizeLabels } from '../lib/size-label';
 
 export interface ReferencePrice {
@@ -29,8 +33,15 @@ export type SourceTrigger =
 	| { type: 'restock'; sizes?: string[] }
 	| { type: 'low_stock'; stock: number }
 	| { type: 'target_price'; targetCents: number; price: ReferencePrice }
-	| { type: 'price_drop'; kind: ReferencePrice['kind']; fromCents: number; toCents: number; lowestEver: boolean }
-	| { type: 'promo'; listPriceCents: number; previousListPriceCents: number | null }
+	/** `fromCents`: a âncora. `promo`: o "De" e o preço do cartão, quando o "De" é maior. */
+	| {
+			type: 'price_drop';
+			kind: ReferencePrice['kind'];
+			fromCents: number;
+			toCents: number;
+			lowestEver: boolean;
+			promo?: { listPriceCents: number; priceCents: number };
+	  }
 	/** `labels`: os meus tamanhos que sumiram; `onPage`: os que a página mostra agora, para os botões. */
 	| { type: 'size_missing'; labels: string[]; since: number; onPage: string[] }
 	/** A leitura que não batia com a anterior virou a base. `reason`: o que não bateu. */
@@ -52,6 +63,8 @@ export interface SourceAlertInput {
 	targetPriceCents: number | null;
 	/** Histórico de snapshots, sem a checagem atual. */
 	history: PriceHistory;
+	/** Âncora gravada na fonte. Sem o campo (ou com um lado nulo), vale o preço da checagem anterior. */
+	anchor?: PriceAnchor;
 	/** Alertas desta fonte ativos no banco. */
 	active: ReadonlySet<AlertType>;
 	/** Fonte com vários tamanhos: os que estavam disponíveis na checagem anterior (do último snapshot). */
@@ -70,6 +83,30 @@ export interface SourceAlertInput {
 export interface SourceAlertPlan extends AlertChanges {
 	/** O que vai na mensagem, na ordem das linhas. Vazio: nada a mandar. */
 	notify: SourceTrigger[];
+	/** Âncora a gravar, contando que a mensagem saiu. Se ela não sair, nada é gravado. */
+	anchor: PriceAnchor;
+}
+
+/**
+ * A âncora que vale nesta checagem: a gravada ou, sem ela, o preço da checagem
+ * anterior (fontes de antes da v2.8 e Pix que apareceu agora). Sem checagem
+ * anterior, nula: não há com o que comparar.
+ */
+function effectiveAnchor(stored: PriceAnchor | undefined, previous: SourceState | null): PriceAnchor {
+	return {
+		pixCents: stored?.pixCents ?? previous?.pixPriceCents ?? null,
+		cardCents: stored?.cardCents ?? previous?.priceCents ?? null,
+	};
+}
+
+/**
+ * A âncora depois da checagem. Mensagem que saiu leva os preços que mostrou;
+ * sem mensagem, fica a que valia, e o lado ainda vazio começa no preço atual.
+ * O Pix que sumiu (numa loja Uoou, com a peça toda esgotada) não apaga a âncora dele.
+ */
+function nextPriceAnchor(anchor: PriceAnchor, current: SourceState, notified: boolean): PriceAnchor {
+	if (notified) return { pixCents: current.pixPriceCents ?? anchor.pixCents, cardCents: current.priceCents };
+	return { pixCents: anchor.pixCents ?? current.pixPriceCents, cardCents: anchor.cardCents ?? current.priceCents };
 }
 
 /** O que muda a decisão de comprar vem primeiro. A leitura nova vem antes de tudo, porque explica o resto. */
@@ -79,8 +116,7 @@ const TRIGGER_ORDER: Record<SourceTrigger['type'], number> = {
 	low_stock: 2,
 	target_price: 3,
 	price_drop: 4,
-	promo: 5,
-	size_missing: 6,
+	size_missing: 5,
 };
 
 export function planSourceAlerts({
@@ -88,17 +124,19 @@ export function planSourceAlerts({
 	current,
 	targetPriceCents,
 	history,
+	anchor: storedAnchor,
 	active,
 	previousAvailableSizes,
 	sizes,
 	now,
 	newBaseline,
 }: SourceAlertInput): SourceAlertPlan {
-	const plan: SourceAlertPlan = { notify: [], open: [], clear: [] };
+	const plan: Omit<SourceAlertPlan, 'anchor'> = { notify: [], open: [], clear: [] };
 	if (newBaseline !== undefined) plan.notify.push({ type: 'new_baseline', reason: newBaseline });
 	// Na primeira checagem só se grava a linha de base. A exceção é o preço-alvo.
 	const firstCheck = previous === null;
 	const price = referencePrice(current);
+	const anchor = effectiveAnchor(storedAnchor, previous);
 
 	const onTarget = current.available && targetPriceCents !== null && price.cents <= targetPriceCents;
 	if (onTarget && !active.has('target_price')) {
@@ -126,23 +164,22 @@ export function planSourceAlerts({
 		} else if (previousAvailableSizes && returned.length > 0) {
 			plan.notify.push({ type: 'restock', sizes: returned });
 		} else {
-			const before = referencePrice(previous);
 			// Pix com Pix, cartão com cartão: numa loja Uoou o Pix some quando o produto esgota inteiro.
 			// Conta em inteiros: com 0,97 em ponto flutuante, 28500 * 0,97 dá 27644,999...
-			if (before.kind === price.kind && (before.cents - price.cents) * 100 >= before.cents * PRICE_DROP_MIN_PERCENT) {
+			const from = price.kind === 'pix' ? anchor.pixCents : anchor.cardCents;
+			if (from !== null && (from - price.cents) * 100 >= from * PRICE_DROP_MIN_PERCENT) {
 				const lowest = price.kind === 'pix' ? history.lowestPixCents : history.lowestCardCents;
+				const list = current.listPriceCents;
 				plan.notify.push({
 					type: 'price_drop',
 					kind: price.kind,
-					fromCents: before.cents,
+					fromCents: from,
 					toCents: price.cents,
 					lowestEver: lowest !== null && price.cents < lowest,
+					// O "De" sozinho não avisa: ele só aparece junto de uma queda.
+					...(list !== null && list > current.priceCents && { promo: { listPriceCents: list, priceCents: current.priceCents } }),
 				});
 			}
-		}
-		const listPrice = current.listPriceCents;
-		if (listPrice !== null && listPrice !== history.lastListPriceCents) {
-			plan.notify.push({ type: 'promo', listPriceCents: listPrice, previousListPriceCents: history.lastListPriceCents });
 		}
 	}
 
@@ -163,5 +200,5 @@ export function planSourceAlerts({
 	// A fonte voltou a dar ok: encerra o alerta de problema, sem mensagem.
 	if (active.has('source_failing')) plan.clear.push('source_failing');
 	plan.notify.sort((a, b) => TRIGGER_ORDER[a.type] - TRIGGER_ORDER[b.type]);
-	return plan;
+	return { ...plan, anchor: nextPriceAnchor(anchor, current, plan.notify.length > 0) };
 }

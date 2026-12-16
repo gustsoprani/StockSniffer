@@ -35,7 +35,7 @@ export function planFirstCheck(input: {
 		previous: null,
 		current: state,
 		targetPriceCents: input.targetPriceCents,
-		history: { lowestPixCents: null, lowestCardCents: null, lastListPriceCents: null },
+		history: { lowestPixCents: null, lowestCardCents: null },
 		active: new Set(),
 	});
 	return {

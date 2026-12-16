@@ -58,7 +58,9 @@ describe('alertas de preço e estoque', () => {
 
 		expect(report.alerts).toEqual({ types: ['price_drop'] });
 		expect(bot.sent).toHaveLength(1);
-		expect(bot.sent[0].html).toContain('O preço no Pix caiu 12%: de R$ 190,00 para R$ 167,20, o menor desde o início do monitoramento');
+		expect(bot.sent[0].html).toContain(
+			'O preço no Pix caiu 12% desde o último aviso: de R$ 190,00 para R$ 167,20, o menor desde o início do monitoramento',
+		);
 		expect(bot.sent[0].buttons).toEqual([
 			[
 				{ text: 'Abrir na loja', url: source.url },
@@ -89,6 +91,8 @@ describe('alertas de preço e estoque', () => {
 		});
 		expect(await getSource(env.DB, source.id)).toMatchObject({
 			pixPriceCents: 19000,
+			// A âncora também fica: a próxima checagem compara com o mesmo preço.
+			anchorPixCents: 19000,
 			lastCheckedAt: NOW + HOUR,
 			lastOutcome: 'ok',
 			notifyAttempts: 1,
@@ -100,7 +104,44 @@ describe('alertas de preço e estoque', () => {
 		const report = await checkSource(env.DB, source.id, NOW + HOUR + 2 * MINUTE, deps(pixAt('R$ 167,20'), bot.notify));
 		expect(report.alerts).toEqual({ types: ['price_drop'] });
 		expect(report.notifyAttempts).toBeUndefined();
-		expect(await getSource(env.DB, source.id)).toMatchObject({ pixPriceCents: 16720, notifyAttempts: 0 });
+		expect(await getSource(env.DB, source.id)).toMatchObject({ pixPriceCents: 16720, anchorPixCents: 16720, notifyAttempts: 0 });
+	});
+
+	it('a queda aos poucos soma até 3% do último aviso; a subida sem mensagem não conta', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		expect(await getSource(env.DB, source.id)).toMatchObject({ anchorPixCents: 19000, anchorCardCents: 20000 });
+
+		// 190,00 para 187,00 e 184,70: 1,6% e 1,2% de um passo para o outro, 2,8% da âncora.
+		await checkSource(env.DB, source.id, NOW + HOUR, deps(pixAt('R$ 187,00'), bot.notify));
+		await checkSource(env.DB, source.id, NOW + 2 * HOUR, deps(pixAt('R$ 184,70'), bot.notify));
+		expect(bot.sent).toEqual([]);
+		// 183,60: 3,4% abaixo da âncora.
+		await checkSource(env.DB, source.id, NOW + 3 * HOUR, deps(pixAt('R$ 183,60'), bot.notify));
+		expect(bot.sent[0].html).toContain('O preço no Pix caiu 3% desde o último aviso: de R$ 190,00 para R$ 183,60');
+		expect(bot.sent[0].html).toContain('Em promoção: de R$ 235,30 por R$ 200,00 no cartão');
+		expect(await getSource(env.DB, source.id)).toMatchObject({ anchorPixCents: 18360 });
+
+		// Sobe e volta: nada, a âncora segue no último aviso.
+		await checkSource(env.DB, source.id, NOW + 4 * HOUR, deps(pixAt('R$ 195,00'), bot.notify));
+		await checkSource(env.DB, source.id, NOW + 5 * HOUR, deps(pixAt('R$ 183,60'), bot.notify));
+		expect(bot.sent).toHaveLength(1);
+		expect(await getSource(env.DB, source.id)).toMatchObject({ anchorPixCents: 18360 });
+	});
+
+	it('só o "De" mudar não avisa', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		const report = await checkSource(
+			env.DB,
+			source.id,
+			NOW + HOUR,
+			deps(page({ html: parcial.replaceAll('R$ 235,30', 'R$ 270,00') }), bot.notify),
+		);
+		expect(report.alerts).toBeUndefined();
+		expect(bot.sent).toEqual([]);
 	});
 
 	it('com o Telegram fora, a espera dobra até a checagem normal', async () => {
@@ -387,7 +428,7 @@ describe('salto de valor', () => {
 			alerts: { types: ['price_drop'] },
 			snapshotRecorded: true,
 		});
-		expect(bot.sent[0].html).toContain('O preço no Pix caiu 65%: de R$ 190,00 para R$ 66,90');
+		expect(bot.sent[0].html).toContain('O preço no Pix caiu 65% desde o último aviso: de R$ 190,00 para R$ 66,90');
 		expect(await getSource(env.DB, source.id)).toMatchObject({ pixPriceCents: 6690, jumpSeenAt: null });
 	});
 

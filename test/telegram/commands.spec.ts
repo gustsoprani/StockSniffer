@@ -234,6 +234,7 @@ describe('/status', () => {
 				'Pix: R$ 190,00',
 				'Cartão: R$ 200,00',
 				'De: R$ 235,30',
+				'Último preço avisado: R$ 190,00 no Pix',
 				'Meu tamanho: 2 unidades',
 				'Última checagem: 30/11 às 09:00 (ok)',
 				'Próxima checagem: 30/11 às 09:10',

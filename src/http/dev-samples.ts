@@ -51,9 +51,15 @@ export function sampleMessages(now: number): TelegramMessage[] {
 			ctx,
 			{ priceCents: 21000, pixPriceCents: 19950, listPriceCents: 26000, available: true, stock: 5 },
 			[
-				{ type: 'price_drop', kind: 'pix', fromCents: 22680, toCents: 19950, lowestEver: true },
+				{
+					type: 'price_drop',
+					kind: 'pix',
+					fromCents: 22680,
+					toCents: 19950,
+					lowestEver: true,
+					promo: { listPriceCents: 26000, priceCents: 21000 },
+				},
 				{ type: 'target_price', targetCents: 20000, price: { kind: 'pix', cents: 19950 } },
-				{ type: 'promo', listPriceCents: 26000, previousListPriceCents: null },
 			],
 			BROKEN_PHOTO,
 		),

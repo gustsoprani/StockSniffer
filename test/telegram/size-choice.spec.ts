@@ -35,7 +35,8 @@ async function seedMissing() {
 	const seeded = await seed(env.DB);
 	const { source } = seeded;
 	const state = { priceCents: 20000, pixPriceCents: 19000, listPriceCents: null, available: false, stock: null };
-	await saveCheckSuccess(env.DB, source.id, { state, nextCheckAt: NOW + DAY, sizeMissingSince: NOW - 2 * DAY }, NOW - DAY);
+	const anchor = { pixCents: 19000, cardCents: 20000 };
+	await saveCheckSuccess(env.DB, source.id, { state, nextCheckAt: NOW + DAY, sizeMissingSince: NOW - 2 * DAY, anchor }, NOW - DAY);
 	const key = { subjectType: 'source' as const, subjectId: source.id };
 	await openAlert(env.DB, { ...key, type: 'size_missing' }, '42', NOW - DAY);
 	await openAlert(env.DB, { ...key, type: 'low_stock' }, '1', NOW - 3 * DAY);
@@ -66,6 +67,9 @@ describe('aviso de tamanho sumido: botões', () => {
 			pixPriceCents: null,
 			available: null,
 			sizeMissingSince: null,
+			// A âncora do tamanho antigo também sai: a primeira checagem do novo começa a dele.
+			anchorPixCents: null,
+			anchorCardCents: null,
 			nextCheckAt: NOW,
 		});
 		expect((await getProduct(env.DB, product.id))?.desiredSize).toBe('G');

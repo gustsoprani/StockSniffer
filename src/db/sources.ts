@@ -1,4 +1,4 @@
-import { type LastError, type Outcome, type Source, type SourceState, type Store, parseOutcome } from './types';
+import { type LastError, type Outcome, type PriceAnchor, type Source, type SourceState, type Store, parseOutcome } from './types';
 
 interface SourceRow {
 	id: number;
@@ -22,6 +22,8 @@ interface SourceRow {
 	size_missing_since: number | null;
 	suspect_count: number;
 	jump_seen_at: number | null;
+	anchor_pix_cents: number | null;
+	anchor_card_cents: number | null;
 	created_at: number;
 }
 
@@ -48,6 +50,8 @@ function toSource(row: SourceRow): Source {
 		sizeMissingSince: row.size_missing_since,
 		suspectCount: row.suspect_count,
 		jumpSeenAt: row.jump_seen_at,
+		anchorPixCents: row.anchor_pix_cents,
+		anchorCardCents: row.anchor_card_cents,
 		createdAt: row.created_at,
 	};
 }
@@ -148,21 +152,23 @@ export async function postponeSources(db: D1Database, ids: readonly number[], un
  * Grava uma checagem ok: estado atual da fonte, fail_count, tentativas de
  * alerta e leituras suspeitas zerados, sem erro e sem salto esperando
  * confirmação, desde quando falta tamanho na página e a próxima checagem. Sem
- * `imageUrl` nesta checagem, a foto anterior fica.
+ * `imageUrl` nesta checagem, a foto anterior fica. Com `anchor`, grava a âncora
+ * da queda de preço; o Pix nulo nela mantém o que estava.
  */
 export async function saveCheckSuccess(
 	db: D1Database,
 	sourceId: number,
-	check: { state: SourceState; nextCheckAt: number; imageUrl?: string; sizeMissingSince: number | null },
+	check: { state: SourceState; nextCheckAt: number; imageUrl?: string; sizeMissingSince: number | null; anchor?: PriceAnchor },
 	now: number,
 ): Promise<void> {
-	const { state } = check;
+	const { state, anchor } = check;
 	await db
 		.prepare(
 			`UPDATE sources SET
 			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, notify_attempts = 0, next_check_at = ?,
 			   price_cents = ?, pix_price_cents = ?, list_price_cents = ?, available = ?, stock = ?,
-			   image_url = COALESCE(?, image_url), size_missing_since = ?, suspect_count = 0, jump_seen_at = NULL
+			   image_url = COALESCE(?, image_url), size_missing_since = ?, suspect_count = 0, jump_seen_at = NULL,
+			   anchor_pix_cents = COALESCE(?, anchor_pix_cents), anchor_card_cents = COALESCE(?, anchor_card_cents)
 			 WHERE id = ?`,
 		)
 		.bind(
@@ -175,6 +181,8 @@ export async function saveCheckSuccess(
 			state.stock,
 			check.imageUrl ?? null,
 			check.sizeMissingSince,
+			anchor?.pixCents ?? null,
+			anchor?.cardCents ?? null,
 			sourceId,
 		)
 		.run();
@@ -225,7 +233,8 @@ export async function changeSourceSize(
 			.prepare(
 				`UPDATE sources SET
 				   size_label = ?, price_cents = NULL, pix_price_cents = NULL, list_price_cents = NULL, available = NULL, stock = NULL,
-				   size_missing_since = NULL, notify_attempts = 0, next_check_at = ?
+				   size_missing_since = NULL, notify_attempts = 0, next_check_at = ?,
+				   anchor_pix_cents = NULL, anchor_card_cents = NULL
 				 WHERE id = ?`,
 			)
 			.bind(sizeLabel, now, source.id),
