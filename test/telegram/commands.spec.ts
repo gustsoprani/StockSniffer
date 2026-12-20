@@ -5,7 +5,7 @@ import { LIST_PAGE_SIZE, PENDING_ACTION_TTL_MS, RESERVATION_MS } from '../../src
 import { openAlert } from '../../src/db/alerts';
 import { createProduct, getProduct, setProductActive } from '../../src/db/products';
 import { createSource, getSource } from '../../src/db/sources';
-import { blockStore } from '../../src/db/stores';
+import { blockStore, getStore } from '../../src/db/stores';
 import type { PageFetcher } from '../../src/fetcher';
 import { type BotContext, handleUpdate } from '../../src/telegram/commands';
 import type { InlineButton } from '../../src/telegram/client';
@@ -24,8 +24,8 @@ function fixtureFetcher(html = parcial): PageFetcher {
 	return async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html });
 }
 
-/** Bot falso e Checker que roda a checagem aqui mesmo, com a fixture no lugar da loja. */
-function setup() {
+/** Bot falso e Checker que roda a checagem aqui mesmo, com a fixture (ou `fetcher`) no lugar da loja. */
+function setup(fetcher: PageFetcher = fixtureFetcher()) {
 	const telegram = fakeBot();
 	const checked: number[] = [];
 	const ctx: BotContext = {
@@ -34,7 +34,7 @@ function setup() {
 		checker: {
 			checkOne: (sourceId, now) => {
 				checked.push(sourceId);
-				return checkSource(env.DB, sourceId, now, { fetcher: fixtureFetcher(), random: () => 0.5, notify: telegram.bot.send });
+				return checkSource(env.DB, sourceId, now, { fetcher, random: () => 0.5, notify: telegram.bot.send });
 			},
 			preview: async () => {
 				throw new Error('os testes do /add ficam em add.spec.ts');
@@ -281,7 +281,33 @@ describe('/lista: painel', () => {
 		await s.click(`pk:${product.id}:0`);
 		expect(s.checked).toEqual([source.id]);
 		expect(s.answers[0].text).toBe('Checando...');
-		expect(s.texts[0].message.html).toContain('Última checagem: 30/11 às 09:00 (ok)');
+		const lines = s.texts[0].message.html.split('\n');
+		// O resultado vem no topo, antes do cartão.
+		expect(lines.slice(0, 3)).toEqual([
+			'<b>Checado agora</b> (30/11 às 09:00)',
+			'Loja Exemplo: 2 unidades · Pix R$ 282,54 · cartão R$ 297,41. Próxima checagem: 30/11 às 09:10.',
+			'',
+		]);
+		expect(lines[3]).toBe(`<b>#${product.id} Calça de teste</b>`);
+		expect(lines).toContain('Última checagem: 30/11 às 09:00 (ok)');
+	});
+
+	it('Checar com a loja bloqueando: visita mesmo assim e diz o que aconteceu', async () => {
+		const { product, store } = await seed(env.DB);
+		await blockStore(env.DB, store.id, { streak: 2, until: NOW + HOUR });
+		const s = setup(BLOCKED);
+		await s.click(`pk:${product.id}:0`);
+		expect(s.checked).toHaveLength(1);
+		const lines = s.texts[0].message.html.split('\n');
+		expect(lines[1]).toBe('Loja Exemplo: robô bloqueado (HTTP 429). Próxima checagem: 30/11 às 11:00.');
+		expect(lines).toContain('Loja bloqueando o robô até 30/11 às 11:00 (3 tentativas seguidas bloqueadas)');
+	});
+
+	it('o cartão aberto sem Checar não mostra resultado', async () => {
+		const { product } = await seed(env.DB);
+		const s = setup();
+		await s.click(`pv:${product.id}:0`);
+		expect(s.texts[0].message.html).not.toContain('Checado agora');
 	});
 
 	it('Histórico troca pelo histórico, com o Voltar para o cartão', async () => {
@@ -546,20 +572,32 @@ describe('/checar', () => {
 		]);
 	});
 
-	it('loja bloqueando o robô fica de fora até o fim da espera', async () => {
-		const { product, store } = await seed(env.DB);
+	it('loja bloqueando o robô: o /checar visita mesmo assim, e a resposta tira a loja da espera', async () => {
+		const { product, store, source } = await seed(env.DB);
 		await blockStore(env.DB, store.id, { streak: 2, until: NOW + HOUR });
 		const s = setup();
 		await s.run(`/checar ${product.id}`);
-		expect(s.checked).toEqual([]);
-		expect(s.sent[0].html.split('\n').slice(1)).toEqual([
-			'Loja Exemplo: bloqueando o robô até 30/11 às 10:00. Antes disso, nenhuma visita à loja.',
-		]);
+		expect(s.checked).toEqual([source.id]);
+		expect(s.sent[0].html.split('\n')[1]).toBe(
+			'Loja Exemplo: 2 unidades · Pix R$ 282,54 · cartão R$ 297,41. Próxima checagem: 30/11 às 09:10.',
+		);
+		expect(await getStore(env.DB, store.id)).toMatchObject({ blockStreak: 0, blockedUntil: null, lastReadAt: NOW });
+	});
 
-		// No fim da espera, o /checar visita a loja de novo.
-		await blockStore(env.DB, store.id, { streak: 2, until: NOW });
+	it('se a loja bloquear no toque, as outras fontes dela ficam de fora', async () => {
+		const { product, store, source } = await seed(env.DB);
+		await createSource(
+			env.DB,
+			{ productId: product.id, storeId: store.id, url: 'https://www.loja-exemplo.com.br/produto/outra', sizeLabel: 'M' },
+			NOW,
+		);
+		const s = setup(BLOCKED);
 		await s.run(`/checar ${product.id}`);
-		expect(s.checked).toHaveLength(1);
+		expect(s.checked).toEqual([source.id]);
+		expect(s.sent[0].html.split('\n').slice(1)).toEqual([
+			'Loja Exemplo: robô bloqueado (HTTP 429). Próxima checagem: 30/11 às 09:30.',
+			'Loja Exemplo: não visitada, a loja acabou de bloquear o robô. Próxima tentativa em 30/11 às 09:30.',
+		]);
 	});
 
 	it('produto sem fonte ativa', async () => {

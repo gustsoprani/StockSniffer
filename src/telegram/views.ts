@@ -119,11 +119,16 @@ export function listPageMessage(views: readonly ProductView[], requestedPage: nu
  * O cartão do produto no painel: o texto do /status, a foto como prévia de
  * link (para a mensagem continuar editável) e as ações.
  */
+/**
+ * O cartão do produto no painel. Com `checks` (depois do Checar), o resultado
+ * da checagem vem no topo, para o toque ter resposta mesmo quando nada muda.
+ */
 export function panelCardMessage(
 	view: ProductView,
 	activeAlerts: ReadonlyMap<number, ReadonlySet<AlertType>>,
 	page: number,
 	now: number,
+	checks?: readonly SourceCheck[],
 ): TelegramMessage {
 	const { product, sources } = view;
 	const id = product.id;
@@ -137,7 +142,9 @@ export function panelCardMessage(
 		[panelListButton('‹ Voltar', page)],
 	];
 	const previewUrl = photoOf(view);
-	return { html: statusHtml(view, activeAlerts, now), buttons, ...(previewUrl && { previewUrl }) };
+	const result = checks ? [`<b>Checado agora</b> (${formatDateTime(now)})`, ...checkResultLines(checks), ''] : [];
+	const html = [...result, statusHtml(view, activeAlerts, now)].join('\n');
+	return { html, buttons, ...(previewUrl && { previewUrl }) };
 }
 
 /** O histórico no painel, com o Voltar para o cartão. */
@@ -222,20 +229,25 @@ export function historyMessage(product: Product, histories: readonly SourceHisto
 	return { html: lines.join('\n') };
 }
 
-/** Resultado de uma fonte no /checar. */
+/** Resultado de uma fonte no /checar e no Checar do painel. */
 export type SourceCheck =
 	| { source: SourceWithStore; report: CheckReport }
-	| { source: SourceWithStore; skipped: 'store_closed' | 'store_blocked' }
+	| { source: SourceWithStore; skipped: 'store_closed' }
+	/** Outra fonte da mesma loja acabou de ser bloqueada neste toque; `until` é o fim da espera. */
+	| { source: SourceWithStore; skipped: 'store_blocked'; until: number }
 	| { source: SourceWithStore; error: string };
 
 export function checkResultMessage(product: Product, checks: readonly SourceCheck[]): TelegramMessage {
-	const lines = [`<b>Checagem: #${product.id} ${escapeHtml(product.name)}</b>`];
+	return { html: [`<b>Checagem: #${product.id} ${escapeHtml(product.name)}</b>`, ...checkResultLines(checks)].join('\n') };
+}
+
+/** Uma linha por fonte (mais o erro do alerta, se houver), igual no /checar e no cartão do painel. */
+function checkResultLines(checks: readonly SourceCheck[]): string[] {
+	const lines: string[] = [];
 	for (const check of checks) {
 		const store = escapeHtml(check.source.store.name);
 		if ('skipped' in check && check.skipped === 'store_blocked') {
-			lines.push(
-				`${store}: bloqueando o robô até ${formatDateTime(check.source.store.blockedUntil ?? 0)}. Antes disso, nenhuma visita à loja.`,
-			);
+			lines.push(`${store}: não visitada, a loja acabou de bloquear o robô. Próxima tentativa em ${formatDateTime(check.until)}.`);
 		} else if ('skipped' in check) {
 			lines.push(`${store}: loja fechada desde ${formatDateTime(check.source.store.statusSince)}. A home é checada a cada 15 min.`);
 		} else if ('error' in check) {
@@ -246,7 +258,7 @@ export function checkResultMessage(product: Product, checks: readonly SourceChec
 		}
 	}
 	if (checks.length === 0) lines.push('Nenhuma fonte ativa para checar.');
-	return { html: lines.join('\n') };
+	return lines;
 }
 
 export function removeConfirmMessage(product: Product): TelegramMessage {
