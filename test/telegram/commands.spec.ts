@@ -160,9 +160,25 @@ describe('/lista: painel', () => {
 
 		await run(`/status ${product.id}`);
 		const lines = sent[1].html.split('\n');
-		expect(lines).toContain('Loja bloqueando o robô até 30/11 às 09:40 (1 tentativa bloqueada)');
+		expect(lines).toContain('Loja bloqueando o robô até 30/11 às 09:40 (1 tentativa bloqueada; última leitura em 30/11 às 09:00)');
 		expect(lines).toContain('Última checagem: 30/11 às 09:10 (robô bloqueado)');
 		expect(lines).toContain('Próxima checagem: 30/11 às 09:40');
+	});
+
+	it('loja em espera: a outra fonte vencida mostra o fim da espera, não "na fila agora"', async () => {
+		const { product, store, source } = await seed(env.DB);
+		const other = await createSource(
+			env.DB,
+			{ productId: product.id, storeId: store.id, url: 'https://www.loja-exemplo.com.br/produto/outra', sizeLabel: 'M' },
+			NOW - HOUR,
+		);
+		await checkSource(env.DB, source.id, NOW - 10 * MINUTE, { fetcher: BLOCKED, random: () => 0.5 });
+		expect((await getSource(env.DB, other.id))?.nextCheckAt).toBe(NOW - HOUR);
+
+		const { run, sent } = setup();
+		await run(`/status ${product.id}`);
+		const nextLines = sent[0].html.split('\n').filter((line) => line.startsWith('Próxima checagem'));
+		expect(nextLines).toEqual(['Próxima checagem: 30/11 às 09:20', 'Próxima checagem: 30/11 às 09:20']);
 	});
 
 	it('última checagem com problema aparece junto do último estado conhecido', async () => {

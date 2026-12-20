@@ -93,7 +93,7 @@ export async function listSourcesByProduct(db: D1Database, productId: number): P
 }
 
 /** O que as respostas do bot mostram da loja de cada fonte. */
-export type SourceStore = Pick<Store, 'id' | 'name' | 'domain' | 'status' | 'statusSince' | 'blockStreak' | 'blockedUntil'>;
+export type SourceStore = Pick<Store, 'id' | 'name' | 'domain' | 'status' | 'statusSince' | 'blockStreak' | 'blockedUntil' | 'lastReadAt'>;
 
 export interface SourceWithStore extends Source {
 	store: SourceStore;
@@ -104,7 +104,7 @@ export async function listSourcesWithStore(db: D1Database, productId?: number): 
 	const { results } = await db
 		.prepare(
 			`SELECT s.*, st.name AS store_name, st.domain AS store_domain, st.status AS store_status, st.status_since AS store_status_since,
-			   st.block_streak AS store_block_streak, st.blocked_until AS store_blocked_until
+			   st.block_streak AS store_block_streak, st.blocked_until AS store_blocked_until, st.last_read_at AS store_last_read_at
 			 FROM sources s JOIN stores st ON st.id = s.store_id
 			 WHERE ?1 IS NULL OR s.product_id = ?1
 			 ORDER BY s.product_id, s.id`,
@@ -118,6 +118,7 @@ export async function listSourcesWithStore(db: D1Database, productId?: number): 
 				store_status_since: number;
 				store_block_streak: number;
 				store_blocked_until: number | null;
+				store_last_read_at: number | null;
 			}
 		>();
 	return results.map((row) => ({
@@ -130,6 +131,7 @@ export async function listSourcesWithStore(db: D1Database, productId?: number): 
 			statusSince: row.store_status_since,
 			blockStreak: row.store_block_streak,
 			blockedUntil: row.store_blocked_until,
+			lastReadAt: row.store_last_read_at,
 		},
 	}));
 }

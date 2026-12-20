@@ -45,6 +45,7 @@ export function source(overrides: Partial<SourceWithStore> = {}): SourceWithStor
 			statusSince: NOW - 30 * DAY,
 			blockStreak: 0,
 			blockedUntil: null,
+			lastReadAt: null,
 		},
 		...overrides,
 	};

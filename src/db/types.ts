@@ -67,6 +67,8 @@ export interface Store {
 	blockStreak: number;
 	/** Até quando nenhuma fonte da loja é checada; nulo sem bloqueio. */
 	blockedUntil: number | null;
+	/** Última resposta da loja que não foi bloqueio nem erro de rede; nula antes da primeira depois da v2.10. */
+	lastReadAt: number | null;
 	createdAt: number;
 }
 

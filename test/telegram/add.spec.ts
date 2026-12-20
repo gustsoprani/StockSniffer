@@ -7,7 +7,7 @@ import { listActiveAlertTypes } from '../../src/db/alerts';
 import { getPendingAction, setPendingAction } from '../../src/db/pending';
 import { createProduct, createTrackedProduct, listProducts } from '../../src/db/products';
 import { createSource, getSourceByUrl } from '../../src/db/sources';
-import { blockStore, createStore, getStoreByDomain } from '../../src/db/stores';
+import { blockStore, createStore, getStore, getStoreByDomain } from '../../src/db/stores';
 import type { PageFetcher } from '../../src/fetcher';
 import { getAdapter } from '../../src/stores/registry';
 import { productName } from '../../src/telegram/add';
@@ -613,6 +613,13 @@ describe('createTrackedProduct', () => {
 		const productId = await createTrackedProduct(env.DB, input, NOW);
 		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ productId, storeId: store.id });
 		expect(await count('stores')).toBe(1);
+		// A prévia leu a página: conta como leitura da loja.
+		expect((await getStore(env.DB, store.id))?.lastReadAt).toBe(NOW);
+	});
+
+	it('loja nova já nasce com a leitura da prévia', async () => {
+		await createTrackedProduct(env.DB, { ...input, check: { ...input.check, checkedAt: NOW - MINUTE } }, NOW);
+		expect((await getStoreByDomain(env.DB, 'loja-uoou.com.br'))?.lastReadAt).toBe(NOW - MINUTE);
 	});
 
 	it('com a URL repetida, nada fica gravado, nem o produto', async () => {

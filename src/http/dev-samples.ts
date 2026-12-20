@@ -56,7 +56,16 @@ function sampleView(now: number, id: number, name: string, photo: string | null,
 		anchorPixCents: 24930,
 		anchorCardCents: 26242,
 		createdAt: now - 7 * 24 * HOUR,
-		store: { id: 0, name: 'Loja Exemplo', domain: 'example.com', status: 'open', statusSince: now, blockStreak: 0, blockedUntil: null },
+		store: {
+			id: 0,
+			name: 'Loja Exemplo',
+			domain: 'example.com',
+			status: 'open',
+			statusSince: now,
+			blockStreak: 0,
+			blockedUntil: null,
+			lastReadAt: now,
+		},
 	};
 	return { product, sources: [source] };
 }
@@ -121,7 +130,13 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 			},
 			failCount: 3,
 		}),
-		storeBlockedMessage(store, { streak: 6, until: now + 6 * HOUR, error: { message: 'HTTP 429' }, waiting: 2 }),
+		storeBlockedMessage(store, {
+			streak: 6,
+			until: now + 2 * HOUR,
+			error: { message: 'HTTP 429' },
+			waiting: 2,
+			lastReadAt: now - 9 * HOUR,
+		}),
 		storeClosedMessage(store, { closedUrl: 'https://example.com/password', since: now - 2 * HOUR }),
 		storeReopenedMessage(store, 3 * HOUR + 20 * 60 * 1000),
 		// O painel do /lista: a página da lista e o cartão, com a foto como prévia de link.

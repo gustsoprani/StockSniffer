@@ -168,7 +168,7 @@ function statusHtml(view: ProductView, activeAlerts: ReadonlyMap<number, Readonl
 	for (const s of sources) {
 		lines.push('', `<b>${escapeHtml(s.store.name)}</b> · ${escapeHtml(sizeLabelText(s.sizeLabel))}${s.active ? '' : ' · fonte pausada'}`);
 		if (s.store.status === 'closed') lines.push(`Loja fechada desde ${formatDateTime(s.store.statusSince)}`);
-		if (s.store.blockedUntil !== null) lines.push(storeBlockedLine(s.store.blockedUntil, s.store.blockStreak));
+		if (s.store.blockedUntil !== null) lines.push(storeBlockedLine(s.store.blockedUntil, s.store.blockStreak, s.store.lastReadAt));
 		if (s.priceCents !== null) {
 			if (s.pixPriceCents !== null) lines.push(`Pix: ${formatBrl(s.pixPriceCents)}`);
 			lines.push(`Cartão: ${formatBrl(s.priceCents)}`);
@@ -179,7 +179,7 @@ function statusHtml(view: ProductView, activeAlerts: ReadonlyMap<number, Readonl
 		}
 		lines.push(lastCheckLine(s));
 		if (s.lastOutcome !== null && s.lastOutcome !== 'ok' && s.lastError) lines.push(`Erro: ${escapeHtml(s.lastError.message)}`);
-		if (isScheduled(product, s)) lines.push(`Próxima checagem: ${when(s.nextCheckAt, now)}`);
+		if (isScheduled(product, s)) lines.push(`Próxima checagem: ${when(nextVisitAt(s), now)}`);
 		const alerts = activeAlerts.get(s.id);
 		if (alerts && alerts.size > 0) lines.push(`Alertas ativos: ${[...alerts].map((t) => ALERT_LABELS[t]).join(', ')}`);
 	}
@@ -400,9 +400,15 @@ function lastNotifiedPrice(s: SourceWithStore): string | null {
 	return s.anchorCardCents === null ? null : `${formatBrl(s.anchorCardCents)} no cartão`;
 }
 
-function storeBlockedLine(until: number, streak: number): string {
+function storeBlockedLine(until: number, streak: number, lastReadAt: number | null): string {
 	const attempts = streak === 1 ? '1 tentativa bloqueada' : `${streak} tentativas seguidas bloqueadas`;
-	return `Loja bloqueando o robô até ${formatDateTime(until)} (${attempts})`;
+	const lastRead = lastReadAt === null ? '' : `; última leitura em ${formatDateTime(lastReadAt)}`;
+	return `Loja bloqueando o robô até ${formatDateTime(until)} (${attempts}${lastRead})`;
+}
+
+/** Quando a fonte volta de fato: com a loja em espera, o Cron só pega a fonte no fim da espera. */
+function nextVisitAt(s: SourceWithStore): number {
+	return Math.max(s.nextCheckAt, s.store.blockedUntil ?? 0);
 }
 
 function lastCheckLine(s: SourceWithStore): string {
@@ -440,7 +446,7 @@ function isScheduled(product: Product, s: SourceWithStore): boolean {
 }
 
 function nextCheckAt(view: ProductView): number | null {
-	const times = view.sources.filter((s) => isScheduled(view.product, s)).map((s) => s.nextCheckAt);
+	const times = view.sources.filter((s) => isScheduled(view.product, s)).map(nextVisitAt);
 	return times.length > 0 ? Math.min(...times) : null;
 }
 

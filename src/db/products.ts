@@ -116,10 +116,11 @@ export async function createTrackedProduct(db: D1Database, input: TrackedProduct
 	const results = await db.batch([
 		db
 			.prepare(
-				`INSERT INTO stores (domain, adapter_id, name, status_since, created_at) VALUES (?, ?, ?, ?, ?)
-				 ON CONFLICT (domain) DO NOTHING`,
+				`INSERT INTO stores (domain, adapter_id, name, status_since, last_read_at, created_at) VALUES (?, ?, ?, ?, ?, ?)
+				 ON CONFLICT (domain) DO UPDATE SET last_read_at = excluded.last_read_at`,
 			)
-			.bind(domain, store.adapterId, store.name, now, now),
+			// A prévia do /add acabou de ler a página: conta como leitura da loja, nova ou não.
+			.bind(domain, store.adapterId, store.name, now, check.checkedAt, now),
 		db
 			.prepare('INSERT INTO products (name, desired_size, target_price_cents, created_at) VALUES (?, ?, ?, ?) RETURNING id')
 			.bind(input.name, input.sizeLabel, input.targetPriceCents, now),

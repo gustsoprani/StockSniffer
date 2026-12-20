@@ -156,14 +156,23 @@ export function storeClosedMessage(store: Pick<Store, 'name' | 'domain'>, closur
 /** A loja bloqueou o robô em BLOCKED_FAILING_ALERT_AT tentativas seguidas. `waiting`: as fontes dela que ficam sem checagem. */
 export function storeBlockedMessage(
 	store: Pick<Store, 'name' | 'domain'>,
-	block: { streak: number; until: number; error: LastError; waiting: number },
+	block: {
+		streak: number;
+		until: number;
+		error: LastError;
+		waiting: number;
+		/** Última resposta da loja sem bloqueio; nula quando ainda não se sabe (antes da v2.10). */
+		lastReadAt?: number | null;
+	},
 ): TelegramMessage {
 	const waiting = block.waiting === 1 ? 'o link dessa loja fica' : `os ${block.waiting} links dessa loja ficam`;
+	const lastRead = block.lastReadAt == null ? [] : [`Última leitura da loja: ${formatDateTime(block.lastReadAt)}.`];
 	const html = [
 		`<b>Loja bloqueando o robô: ${escapeHtml(store.name)}</b>`,
 		escapeHtml(
 			`${block.streak} tentativas seguidas bloqueadas (${block.error.message}). O robô tenta de novo em ${formatDateTime(block.until)}; até lá, ${waiting} sem checagem.`,
 		),
+		...lastRead,
 	].join('\n');
 	return { html, buttons: [[{ text: 'Abrir na loja', url: `https://${store.domain}/` }]] };
 }

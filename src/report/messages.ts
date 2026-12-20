@@ -102,6 +102,10 @@ function problemLine(problem: HealthProblem): string {
 		}
 		case 'undelivered':
 			return `${productRef(problem.product)} (${escapeHtml(problem.storeName)}): o alerta não saiu em ${problem.attempts} checagens seguidas; o motivo está no log.`;
+		case 'store_unread': {
+			const reason = problem.blocked ? ', bloqueando o robô' : '';
+			return `${escapeHtml(problem.storeName)}: sem leitura da loja desde ${formatDateTime(problem.lastReadAt)}${reason}. Confira as peças dela na loja.`;
+		}
 		case 'webhook_missing':
 			return 'O webhook do Telegram não está configurado: os comandos do bot não chegam.';
 		case 'webhook_error': {

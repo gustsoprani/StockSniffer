@@ -80,6 +80,7 @@ describe('weeklySummaryMessage', () => {
 			statusSince: NOW - 2 * DAY,
 			blockStreak: 0,
 			blockedUntil: null,
+			lastReadAt: null,
 		};
 		const sources = [
 			source({ id: 1, failCount: 2, lastOutcome: 'blocked' }),
@@ -100,6 +101,7 @@ describe('weeklySummaryMessage', () => {
 			statusSince: NOW,
 			blockStreak: 3,
 			blockedUntil: NOW + 2 * HOUR,
+			lastReadAt: null,
 		};
 		const sources = [source({ lastOutcome: 'blocked', store: blocked })];
 		const { html } = weeklySummaryMessage({ products: [product()], sources, weekStart: new Map(), problems: [], since: SINCE }, NOW);
@@ -121,7 +123,16 @@ describe('weeklySummaryMessage', () => {
 	it('escapa o nome do produto e da loja', () => {
 		const sources = [
 			source({
-				store: { id: 1, name: 'A & B', domain: 'ab.example', status: 'open', statusSince: NOW, blockStreak: 0, blockedUntil: null },
+				store: {
+					id: 1,
+					name: 'A & B',
+					domain: 'ab.example',
+					status: 'open',
+					statusSince: NOW,
+					blockStreak: 0,
+					blockedUntil: null,
+					lastReadAt: null,
+				},
 			}),
 		];
 		const { html } = weeklySummaryMessage({ products: [product()], sources, weekStart: new Map(), problems: [], since: SINCE }, NOW);
@@ -146,6 +157,8 @@ describe('healthAlertMessage', () => {
 			{ kind: 'undelivered', product: { id: 5, name: 'Camisa' }, storeName: 'Loja C', attempts: 7 },
 			{ kind: 'webhook_error', message: 'Wrong response from the webhook: 500', at: NOW - 2 * HOUR, pendingUpdateCount: 2 },
 			{ kind: 'webhook_unknown', error: 'falha de rede ao falar com o Telegram' },
+			{ kind: 'store_unread', storeName: 'Loja D', lastReadAt: NOW - 30 * HOUR, blocked: true },
+			{ kind: 'store_unread', storeName: 'Loja E', lastReadAt: NOW - 26 * HOUR, blocked: false },
 		]);
 		expect(message.silent).toBeUndefined();
 		expect(message.html.split('\n')).toEqual([
@@ -155,6 +168,8 @@ describe('healthAlertMessage', () => {
 			'#5 Camisa (Loja C): o alerta não saiu em 7 checagens seguidas; o motivo está no log.',
 			'O Telegram não conseguiu entregar ao webhook em 30/11 às 07:00: Wrong response from the webhook: 500. 2 mensagens esperando.',
 			'Não consegui consultar o webhook do Telegram: falha de rede ao falar com o Telegram',
+			'Loja D: sem leitura da loja desde 29/11 às 03:00, bloqueando o robô. Confira as peças dela na loja.',
+			'Loja E: sem leitura da loja desde 29/11 às 07:00. Confira as peças dela na loja.',
 			'',
 			'A conferência roda de novo amanhã.',
 		]);
