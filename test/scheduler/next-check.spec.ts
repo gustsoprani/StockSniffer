@@ -74,14 +74,14 @@ describe('baseInterval: falhas', () => {
 		expect(baseInterval({ outcome, failCount: 3 })).toBe(HOUR);
 	});
 
-	it('bloqueado começa no intervalo normal e dobra até 6 h', () => {
+	it('bloqueado começa no intervalo normal e dobra até 2 h', () => {
 		const waits = [1, 2, 3, 4, 5].map((failCount) => baseInterval({ outcome: 'blocked', failCount }));
-		expect(waits).toEqual([30 * MINUTE, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR]);
+		expect(waits).toEqual([30 * MINUTE, HOUR, 2 * HOUR, 2 * HOUR, 2 * HOUR]);
 	});
 
 	it('bloqueado no módulo de 1 h (Shopify) nunca volta antes de 1 h', () => {
 		const waits = [1, 2, 3, 4].map((failCount) => baseInterval({ outcome: 'blocked', failCount }, HOUR, HOUR));
-		expect(waits).toEqual([HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR]);
+		expect(waits).toEqual([HOUR, 2 * HOUR, 2 * HOUR, 2 * HOUR]);
 	});
 
 	it('o intervalo do módulo não muda a espera das outras falhas', () => {
@@ -154,9 +154,9 @@ describe('storeBlockedUntil', () => {
 	const NOW = Date.UTC(2026, 11, 15, 12, 0);
 	const noJitter = () => 0.5;
 
-	it('a espera da loja dobra com a contagem de bloqueios, de 30 min até 6 h', () => {
+	it('a espera da loja dobra com a contagem de bloqueios, de 30 min até 2 h', () => {
 		const waits = [1, 2, 3, 4, 5, 9].map((streak) => storeBlockedUntil(streak, NOW, noJitter) - NOW);
-		expect(waits).toEqual([30 * MINUTE, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR, 6 * HOUR]);
+		expect(waits).toEqual([30 * MINUTE, HOUR, 2 * HOUR, 2 * HOUR, 2 * HOUR, 2 * HOUR]);
 	});
 
 	it('no módulo de 1 h, a primeira espera já é de 1 h', () => {
@@ -166,6 +166,8 @@ describe('storeBlockedUntil', () => {
 	it('o Retry-After vale quando pede mais que a espera, até o teto de 6 h', () => {
 		expect(storeBlockedUntil(1, NOW, noJitter, undefined, 2 * HOUR) - NOW).toBe(2 * HOUR);
 		expect(storeBlockedUntil(3, NOW, noJitter, undefined, 10 * MINUTE) - NOW).toBe(2 * HOUR);
+		// A espera para em 2 h, mas um Retry-After maior ainda vale.
+		expect(storeBlockedUntil(5, NOW, noJitter, undefined, 4 * HOUR) - NOW).toBe(4 * HOUR);
 		expect(storeBlockedUntil(1, NOW, noJitter, undefined, 48 * HOUR) - NOW).toBe(6 * HOUR);
 	});
 });

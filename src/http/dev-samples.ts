@@ -55,8 +55,18 @@ function sampleView(now: number, id: number, name: string, photo: string | null,
 		jumpSeenAt: null,
 		anchorPixCents: 19950,
 		anchorCardCents: 21000,
+		mySizes: null,
 		createdAt: now - 7 * 24 * HOUR,
-		store: { id: 0, name: 'Loja Exemplo', domain: 'example.com', status: 'open', statusSince: now, blockStreak: 0, blockedUntil: null },
+		store: {
+			id: 0,
+			name: 'Loja Exemplo',
+			domain: 'example.com',
+			status: 'open',
+			statusSince: now,
+			blockStreak: 0,
+			blockedUntil: null,
+			lastReadAt: now,
+		},
 	};
 	return { product, sources: [source] };
 }
@@ -121,9 +131,32 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 			},
 			failCount: 3,
 		}),
-		storeBlockedMessage(store, { streak: 6, until: now + 6 * HOUR, error: { message: 'HTTP 429' }, waiting: 2 }),
+		storeBlockedMessage(store, {
+			streak: 6,
+			until: now + 2 * HOUR,
+			error: { message: 'HTTP 429' },
+			waiting: 2,
+			lastReadAt: now - 9 * HOUR,
+		}),
 		storeClosedMessage(store, { closedUrl: 'https://example.com/password', since: now - 2 * HOUR }),
 		storeReopenedMessage(store, 3 * HOUR + 20 * 60 * 1000),
+		// Fonte com dois tamanhos: o alerta mostra cada um com o seu estoque (v2.12).
+		sourceAlertMessage(
+			{ ...ctx, source: { ...ctx.source, sizeLabel: 'M|G' } },
+			{
+				priceCents: 15000,
+				pixPriceCents: null,
+				listPriceCents: null,
+				available: true,
+				stock: 4,
+				availableSizes: ['M'],
+				sizes: [
+					{ label: 'M', available: true, stock: 4 },
+					{ label: 'G', available: false, stock: null },
+				],
+			},
+			[{ type: 'restock', sizes: ['M'] }],
+		),
 		// O painel do /lista: a página da lista e o cartão, com a foto como prévia de link.
 		listPageMessage([sampleView(now, 0, 'Calça de exemplo', photo), sampleView(now, 0, 'Camisa de exemplo', null, false)], 0),
 		panelCardMessage(sampleView(now, 0, 'Calça de exemplo', photo), new Map(), 0, now),

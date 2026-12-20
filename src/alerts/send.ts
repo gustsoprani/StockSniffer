@@ -145,7 +145,7 @@ export async function sendSourceFailingAlert(
  */
 export async function sendStoreBlockedAlert(
 	db: D1Database,
-	store: Pick<Store, 'id' | 'name' | 'domain'>,
+	store: Pick<Store, 'id' | 'name' | 'domain' | 'lastReadAt'>,
 	block: { streak: number; until: number; error: LastError },
 	notify: Notifier,
 	now: number,
@@ -153,7 +153,7 @@ export async function sendStoreBlockedAlert(
 	if (block.streak < BLOCKED_FAILING_ALERT_AT) return undefined;
 	if ((await listActiveAlertTypes(db, 'store', store.id)).has('store_blocked')) return undefined;
 	const waiting = await countWatchedSources(db, store.id);
-	const report = await deliver(notify, storeBlockedMessage(store, { ...block, waiting }), ['store_blocked']);
+	const report = await deliver(notify, storeBlockedMessage(store, { ...block, waiting, lastReadAt: store.lastReadAt }), ['store_blocked']);
 	if (!report.error) await openAlert(db, { subjectType: 'store', subjectId: store.id, type: 'store_blocked' }, block.error.message, now);
 	return report;
 }

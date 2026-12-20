@@ -36,6 +36,7 @@ export function source(overrides: Partial<SourceWithStore> = {}): SourceWithStor
 		jumpSeenAt: null,
 		anchorPixCents: null,
 		anchorCardCents: null,
+		mySizes: null,
 		createdAt: NOW - 30 * DAY,
 		store: {
 			id: 1,
@@ -45,6 +46,7 @@ export function source(overrides: Partial<SourceWithStore> = {}): SourceWithStor
 			statusSince: NOW - 30 * DAY,
 			blockStreak: 0,
 			blockedUntil: null,
+			lastReadAt: null,
 		},
 		...overrides,
 	};

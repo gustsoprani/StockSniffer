@@ -11,6 +11,7 @@ import {
 	NOTIFY_RETRY_START_MS,
 	REMOVED_BACKOFF_MAX_MS,
 	SOLD_OUT_INTERVAL_MS,
+	STORE_BLOCK_MAX_MS,
 } from '../config';
 import type { Outcome, SourceState } from '../db/types';
 
@@ -35,9 +36,11 @@ export function baseInterval(summary: CheckSummary, soldOutIntervalMs = SOLD_OUT
 		case 'product_removed':
 			return backoff(summary.failCount, REMOVED_BACKOFF_MAX_MS);
 		// Bloqueado pela loja (`failCount` é a contagem da loja, v2.7): voltar antes do intervalo normal só insiste
-		// mais. A espera começa nele (1 h na Shopify, 30 min no padrão) e dobra até o teto.
-		case 'blocked':
-			return backoff(summary.failCount, FAILURE_BACKOFF_MAX_MS, Math.max(FAILURE_BACKOFF_START_MS, checkIntervalMs));
+		// mais. A espera começa nele (1 h na Shopify, 30 min no padrão) e dobra até o teto de 2 h (v2.10).
+		case 'blocked': {
+			const start = Math.max(FAILURE_BACKOFF_START_MS, checkIntervalMs);
+			return backoff(summary.failCount, Math.max(STORE_BLOCK_MAX_MS, start), start);
+		}
 		default:
 			return backoff(summary.failCount, FAILURE_BACKOFF_MAX_MS);
 	}
@@ -80,8 +83,8 @@ export function notifyRetryAt(attempts: number, normalAt: number, now: number, r
 /**
  * Fim da espera de uma loja que bloqueou o robô, na tentativa `streak` (1 na
  * primeira). A espera começa no intervalo normal do módulo (`checkIntervalMs`)
- * e dobra até o teto de 6 h; se a loja pediu mais (`askedMs`, do Retry-After),
- * espera o que ela pediu, sem passar do teto.
+ * e dobra até o teto de 2 h (STORE_BLOCK_MAX_MS); se a loja pediu mais
+ * (`askedMs`, do Retry-After), espera o que ela pediu, até 6 h.
  */
 export function storeBlockedUntil(
 	streak: number,

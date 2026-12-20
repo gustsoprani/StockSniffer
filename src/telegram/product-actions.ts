@@ -44,33 +44,40 @@ export async function loadHistories(db: D1Database, product: Product): Promise<S
 /**
  * Checa as fontes ativas do produto agora, uma de cada vez. Os alertas saem
  * como numa checagem do Cron. Fonte de loja fechada fica de fora: a página
- * daria a de bloqueio, e quem cuida da loja fechada é a checagem da home. A de
- * loja que está bloqueando o robô também: visitar antes do fim da espera só
- * insiste no bloqueio.
+ * daria a de bloqueio, e quem cuida da loja fechada é a checagem da home.
+ *
+ * Loja que está bloqueando o robô é visitada mesmo assim (v2.11): o pedido é
+ * do dono, uma visita por toque, e se a loja responder ela sai da espera na
+ * hora. Se a primeira fonte de uma loja for bloqueada, as outras dessa loja
+ * ficam de fora neste toque.
  */
 export async function checkProduct(product: Product, { db, checker, now }: BotContext): Promise<SourceCheck[]> {
 	const sources = (await listSourcesWithStore(db, product.id)).filter((s) => s.active);
-	const open = sources.filter((s) => s.store.status === 'open' && !storeOnHold(s, now));
+	const open = sources.filter((s) => s.store.status === 'open');
 	await postponeSources(
 		db,
 		open.map((s) => s.id),
 		now + RESERVATION_MS,
 	);
 	const checks: SourceCheck[] = [];
+	// Lojas que bloquearam neste toque, com o fim da espera.
+	const blockedNow = new Map<number, number>();
 	for (const source of sources) {
-		checks.push(await checkNow(source, checker, now));
+		const check = await checkNow(source, checker, now, blockedNow.get(source.storeId));
+		if ('report' in check && check.report.storeBlock) blockedNow.set(source.storeId, check.report.storeBlock.until);
+		checks.push(check);
 	}
 	return checks;
 }
 
-/** A loja bloqueou o robô e a espera ainda não acabou. */
-function storeOnHold(source: SourceWithStore, now: number): boolean {
-	return source.store.blockedUntil !== null && source.store.blockedUntil > now;
-}
-
-async function checkNow(source: SourceWithStore, checker: BotContext['checker'], now: number): Promise<SourceCheck> {
+async function checkNow(
+	source: SourceWithStore,
+	checker: BotContext['checker'],
+	now: number,
+	blockedUntil: number | undefined,
+): Promise<SourceCheck> {
 	if (source.store.status === 'closed') return { source, skipped: 'store_closed' };
-	if (storeOnHold(source, now)) return { source, skipped: 'store_blocked' };
+	if (blockedUntil !== undefined) return { source, skipped: 'store_blocked', until: blockedUntil };
 	try {
 		return { source, report: await checker.checkOne(source.id, now) };
 	} catch (e) {

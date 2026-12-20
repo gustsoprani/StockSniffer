@@ -71,6 +71,15 @@ export const SHOPIFY_SOLD_OUT_INTERVAL_MS = 60 * MINUTE;
 export const FAILURE_BACKOFF_START_MS = 15 * MINUTE;
 export const FAILURE_BACKOFF_MAX_MS = 6 * 60 * MINUTE;
 
+/**
+ * Teto da espera de uma loja que bloqueou o robô (decisão de 20/12). A espera
+ * começa no intervalo do módulo e dobra até aqui. Em dezembro, a Shopify
+ * bloqueava mais ou menos 60% das visitas, também depois de 5 a 6 h parada:
+ * esperar mais não diminuía o bloqueio, só tirava as chances de leitura. Um
+ * `Retry-After` maior ainda vale, até FAILURE_BACKOFF_MAX_MS.
+ */
+export const STORE_BLOCK_MAX_MS = 120 * MINUTE;
+
 /** Teto da espera de produto removido: algumas lojas tiram a página do ar ao esgotar e publicam de novo na reposição. */
 export const REMOVED_BACKOFF_MAX_MS = 120 * MINUTE;
 
@@ -105,8 +114,8 @@ export const SOURCE_FAILING_ALERT_AT = 3;
 /**
  * Tentativas seguidas bloqueadas na mesma loja, em qualquer fonte dela, até o
  * alerta de loja bloqueando o robô (um por loja, desde a v2.7). O bloqueio
- * costuma ir e voltar ao longo do dia; com a espera crescente, 6 seguidas dão
- * umas 14 h sem conseguir checar, e aí vale avisar.
+ * costuma ir e voltar ao longo do dia; com a espera crescente até 2 h, 6
+ * seguidas dão umas 8 a 9 h sem conseguir checar, e aí vale avisar.
  */
 export const BLOCKED_FAILING_ALERT_AT = 6;
 
@@ -159,6 +168,13 @@ export const HEALTH_OVERDUE_MS = 60 * MINUTE;
  * mais a variação de 15%).
  */
 export const HEALTH_STALE_MS = 12 * 60 * MINUTE;
+
+/**
+ * Loja sem leitura há mais que isto entra no aviso da conferência diária. O
+ * alerta de loja bloqueada sai uma vez por episódio; este lembra todo dia
+ * enquanto o robô não consegue ler a loja.
+ */
+export const STORE_UNREAD_ALERT_MS = 24 * 60 * MINUTE;
 
 /** Erro de entrega do webhook mais novo que isto entra no aviso. */
 export const HEALTH_WEBHOOK_ERROR_WINDOW_MS = 24 * 60 * MINUTE;

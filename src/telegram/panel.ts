@@ -8,7 +8,7 @@ import type { CallbackAction } from './callbacks';
 import { type BotContext, editTextOrSend } from './context';
 import { checkProduct, loadHistories, loadProductViews, loadStatus } from './product-actions';
 import type { BotUpdate } from './update';
-import { listPageMessage, panelCardMessage, panelHistoryMessage, panelRemoveMessage } from './views';
+import { type SourceCheck, listPageMessage, panelCardMessage, panelHistoryMessage, panelRemoveMessage } from './views';
 
 type Answer = (message?: string) => Promise<void>;
 type CallbackUpdate = Extract<BotUpdate, { kind: 'callback' }>;
@@ -28,20 +28,21 @@ export async function handlePanelCallback(update: CallbackUpdate, action: PanelA
 		await show(page);
 		return answer('Esse produto não existe mais.');
 	}
-	const card = async () => {
+	const card = async (checks?: readonly SourceCheck[]) => {
 		const { view, alerts } = await loadStatus(db, product);
-		await editTextOrSend(bot, update.messageId, panelCardMessage(view, alerts, page, now));
+		await editTextOrSend(bot, update.messageId, panelCardMessage(view, alerts, page, now, checks));
 	};
 
 	switch (action.view) {
 		case 'card':
 			await card();
 			return answer();
-		case 'check':
+		case 'check': {
 			// Responde ao toque antes: a checagem leva uns segundos, e o botão ficaria girando.
 			await answer('Checando...');
-			await checkProduct(product, ctx);
-			return card();
+			// O resultado vai no topo do cartão: sem ele, um Checar sem mudança parecia não ter feito nada.
+			return card(await checkProduct(product, ctx));
+		}
 		case 'history':
 			await editTextOrSend(bot, update.messageId, panelHistoryMessage(product, await loadHistories(db, product), page));
 			return answer();
