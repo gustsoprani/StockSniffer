@@ -4,10 +4,11 @@
  *
  * Não repete o que já tem alerta próprio: fonte falhando (na 3ª falha
  * seguida), loja fechada e loja bloqueando o robô. Pega o que hoje passaria em silêncio: fonte que o
- * agendador deixou de checar, alerta que o Telegram recusa toda vez e webhook do
- * Telegram com erro.
+ * agendador deixou de checar, alerta que o Telegram recusa toda vez, webhook do
+ * Telegram com erro e loja que o robô não consegue ler há mais de um dia (o
+ * alerta de loja bloqueada sai uma vez por episódio; este lembra todo dia).
  */
-import { HEALTH_OVERDUE_MS, HEALTH_STALE_MS, HEALTH_WEBHOOK_ERROR_WINDOW_MS, NOTIFY_RETRY_MAX } from '../config';
+import { HEALTH_OVERDUE_MS, HEALTH_STALE_MS, HEALTH_WEBHOOK_ERROR_WINDOW_MS, NOTIFY_RETRY_MAX, STORE_UNREAD_ALERT_MS } from '../config';
 import type { SourceWithStore } from '../db/sources';
 import type { Product } from '../db/types';
 import type { WebhookInfo } from '../telegram/client';
@@ -26,6 +27,14 @@ export type HealthProblem =
 			product: Pick<Product, 'id' | 'name'>;
 			storeName: string;
 			attempts: number;
+	  }
+	| {
+			/** Loja com fonte monitorada sem nenhuma leitura há mais de STORE_UNREAD_ALERT_MS. */
+			kind: 'store_unread';
+			storeName: string;
+			lastReadAt: number;
+			/** A loja está bloqueando o robô agora. */
+			blocked: boolean;
 	  }
 	| { kind: 'webhook_missing' }
 	| { kind: 'webhook_error'; message: string; at: number; pendingUpdateCount: number }
@@ -66,8 +75,24 @@ export function assessHealth({ products, sources, webhook }: HealthInput, now: n
 			});
 		}
 	}
+	problems.push(...unreadStores(sources, activeProducts, now));
 	problems.push(...webhookProblems(webhook, now));
 	return problems;
+}
+
+/**
+ * Lojas abertas, com pelo menos uma fonte monitorada, que não respondem ao
+ * robô há mais de STORE_UNREAD_ALERT_MS. Loja sem `lastReadAt` fica de fora:
+ * antes da primeira leitura depois da v2.10 não dá para saber desde quando.
+ */
+function unreadStores(sources: readonly SourceWithStore[], activeProducts: ReadonlyMap<number, Product>, now: number): HealthProblem[] {
+	const stores = new Map<number, SourceWithStore['store']>();
+	for (const s of sources) {
+		if (s.active && activeProducts.has(s.productId) && s.store.status === 'open') stores.set(s.store.id, s.store);
+	}
+	return [...stores.values()]
+		.filter((st) => st.lastReadAt !== null && st.lastReadAt < now - STORE_UNREAD_ALERT_MS)
+		.map((st) => ({ kind: 'store_unread', storeName: st.name, lastReadAt: st.lastReadAt!, blocked: st.blockStreak > 0 }));
 }
 
 function webhookProblems(webhook: WebhookStatus, now: number): HealthProblem[] {

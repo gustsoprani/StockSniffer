@@ -17,6 +17,7 @@ interface StoreRow {
 	last_checked_at: number | null;
 	block_streak: number;
 	blocked_until: number | null;
+	last_read_at: number | null;
 	created_at: number;
 }
 
@@ -37,6 +38,7 @@ function toStore(row: StoreRow): Store {
 		lastCheckedAt: row.last_checked_at,
 		blockStreak: row.block_streak,
 		blockedUntil: row.blocked_until,
+		lastReadAt: row.last_read_at,
 		createdAt: row.created_at,
 	};
 }
@@ -174,6 +176,11 @@ export async function rescheduleStoreCheck(db: D1Database, storeId: number, next
  */
 export async function blockStore(db: D1Database, storeId: number, block: { streak: number; until: number }): Promise<void> {
 	await db.prepare('UPDATE stores SET block_streak = ?, blocked_until = ? WHERE id = ?').bind(block.streak, block.until, storeId).run();
+}
+
+/** A loja respondeu sem bloquear nem dar erro de rede: grava a hora da leitura. */
+export async function markStoreRead(db: D1Database, storeId: number, now: number): Promise<void> {
+	await db.prepare('UPDATE stores SET last_read_at = ? WHERE id = ?').bind(now, storeId).run();
 }
 
 /** A loja respondeu sem bloquear: acaba a espera e zera a contagem. Devolve false se não havia bloqueio. */

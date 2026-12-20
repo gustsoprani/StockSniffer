@@ -9,7 +9,7 @@ import {
 import { applyAlertChanges, clearAlert } from '../db/alerts';
 import { insertSnapshot, getLatestSnapshot } from '../db/snapshots';
 import { getSource, saveCheckFailure, saveCheckOkKeepingState, saveCheckSuccess } from '../db/sources';
-import { blockStore, clearStoreBlock, closeStore, getStore, requestClosureCheck } from '../db/stores';
+import { blockStore, clearStoreBlock, closeStore, getStore, markStoreRead, requestClosureCheck } from '../db/stores';
 import type { LastError, Outcome, Snapshot, Source, SourceState, Store } from '../db/types';
 import { SUSPECT_ACCEPT_AT } from '../config';
 import { sameSizeLabel, splitSizeLabel } from '../lib/size-label';
@@ -19,7 +19,7 @@ import type { ProductSnapshot, StoreAdapter } from '../stores/types';
 import { type ClassifiedFailure, classify } from './classify';
 import { type CheckDeps, fetchResult, loggedHeaders, resolveDeps } from './deps';
 import { type ValueJump, suspectReading, valueJump } from './reading-checks';
-import { availableSizeLabels, missingSizeLabels, shouldRecordSnapshot, toSourceState } from './source-state';
+import { availableSizeLabels, missingSizeLabels, mySizeReadings, shouldRecordSnapshot, toSourceState } from './source-state';
 
 export type { CheckDeps };
 
@@ -93,8 +93,10 @@ async function runCheck(db: D1Database, sourceId: number, now: number, deps: Che
 	const target = adapter.dataUrl?.(source.url) ?? source.url;
 	const result = classify(await fetchResult(deps.fetcher, target), target, adapter);
 	if (result.outcome === 'blocked') return saveBlocked(db, ctx, result);
-	// Qualquer outra resposta mostra que a loja voltou a atender o robô. O erro de rede não diz nada sobre isso.
-	const released = result.outcome !== 'network_error' && (await releaseStoreBlock(db, store, now));
+	// Qualquer outra resposta mostra que a loja atende o robô. O erro de rede não diz nada sobre isso.
+	const read = result.outcome !== 'network_error';
+	if (read) await markStoreRead(db, store.id, now);
+	const released = read && (await releaseStoreBlock(db, store, now));
 	const report =
 		result.outcome === 'ok'
 			? await checkReading(db, ctx, result.snapshot)
@@ -193,7 +195,8 @@ async function saveReading(
 		return { ...report, ...jump, nextCheckAt: retryAt, snapshotRecorded: false, alerts: alerts.report, notifyAttempts };
 	}
 	// A leitura nova sempre vira snapshot: é com a grade dele que as próximas leituras se comparam.
-	const record = baseline !== undefined || shouldRecordSnapshot(latest, state, now, previousAvailable);
+	const previousSizes = !baseline && latest && state.sizes ? mySizeReadings(latest.sizes, source.sizeLabel) : null;
+	const record = baseline !== undefined || shouldRecordSnapshot(latest, state, now, previousSizes);
 	if (record) await insertSnapshot(db, { sourceId, checkedAt: now, ...state, sizes: snapshot.sizes });
 	// Sem quem avisar (rota /dev), a âncora fica como estava.
 	await saveCheckSuccess(

@@ -156,6 +156,15 @@ describe('mensagens de loja', () => {
 		expect(single.html).toContain('até lá, o link dessa loja fica sem checagem.');
 	});
 
+	it('loja bloqueando o robô: com a última leitura conhecida, diz quando foi', () => {
+		const until = Date.UTC(2026, 11, 9, 3, 15);
+		const lastReadAt = Date.UTC(2026, 11, 8, 22, 39);
+		const message = storeBlockedMessage(store, { streak: 6, until, error: { message: 'HTTP 429' }, waiting: 2, lastReadAt });
+		expect(message.html.split('\n').at(-1)).toBe('Última leitura da loja: 08/12 às 19:39.');
+		const unknown = storeBlockedMessage(store, { streak: 6, until, error: { message: 'HTTP 429' }, waiting: 2, lastReadAt: null });
+		expect(unknown.html).not.toContain('Última leitura');
+	});
+
 	it('loja reabriu: quanto tempo ficou fechada', () => {
 		const { html } = storeReopenedMessage(store, 200 * 60 * 1000);
 		expect(html).toBe(
@@ -165,11 +174,16 @@ describe('mensagens de loja', () => {
 });
 
 describe('sourceAlertMessage com vários tamanhos', () => {
-	it('o cabeçalho lista os tamanhos e o alerta diz qual tem estoque', () => {
+	it('o cabeçalho lista os tamanhos e o alerta mostra cada um com o seu estoque, sem a soma', () => {
 		const ctx = { ...CTX, source: { ...CTX.source, sizeLabel: 'GG|XG' } };
-		const { html } = sourceAlertMessage(ctx, { ...STATE, availableSizes: ['XG'] }, [{ type: 'restock' }]);
+		const sizes = [
+			{ label: 'GG', available: false, stock: null },
+			{ label: 'XG', available: true, stock: 2 },
+		];
+		const { html } = sourceAlertMessage(ctx, { ...STATE, stock: 2, availableSizes: ['XG'], sizes }, [{ type: 'restock' }]);
 		expect(html).toContain('Loja Exemplo · tamanhos GG, XG');
-		expect(html).toContain('Com estoque: XG');
+		expect(html).toContain('Tamanhos: GG esgotado · XG 2 unidades');
+		expect(html).not.toContain('Estoque:');
 		expect(sourceAlertMessage(ctx, STATE, [{ type: 'restock', sizes: ['XG'] }]).html).toContain('Voltou ao estoque: XG');
 	});
 });

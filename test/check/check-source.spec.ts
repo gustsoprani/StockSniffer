@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { type CheckDeps, checkSource } from '../../src/check/check-source';
 import { getLatestSnapshot } from '../../src/db/snapshots';
-import { createSource, getSource } from '../../src/db/sources';
+import { changeSourceSize, createSource, getSource } from '../../src/db/sources';
 import { getStore } from '../../src/db/stores';
 import { FetchError, type PageFetcher } from '../../src/fetcher';
 import type { FetchedPage } from '../../src/stores/types';
@@ -301,5 +301,22 @@ describe('checkSource: vários tamanhos', () => {
 		const again = await check(ppBack, NOW + 60 * MINUTE);
 		expect(again.snapshotRecorded).toBe(false);
 		expect(sent).toHaveLength(1);
+		// A fonte guarda cada tamanho; o alerta mostra os dois, sem a soma.
+		expect((await getSource(env.DB, source.id))?.mySizes).toEqual([
+			{ label: 'PP', available: true, stock: null },
+			{ label: 'M', available: true, stock: null },
+		]);
+		expect(sent[0]).toContain('Tamanhos: PP disponível · M disponível');
+	});
+
+	it('trocar os tamanhos da fonte apaga a leitura de cada um', async () => {
+		const { store, source } = await seed(env.DB);
+		await env.DB.prepare("UPDATE stores SET adapter_id = 'nuvemshop' WHERE id = ?").bind(store.id).run();
+		await env.DB.prepare("UPDATE sources SET size_label = 'PP|M' WHERE id = ?").bind(source.id).run();
+		await checkSource(env.DB, source.id, NOW, { fetcher: fakeFetcher({ html: nuvemshopSemControle }), random: () => 0.5 });
+		expect((await getSource(env.DB, source.id))?.mySizes).toHaveLength(2);
+
+		await changeSourceSize(env.DB, { id: source.id, productId: source.productId }, 'M', NOW + MINUTE);
+		expect((await getSource(env.DB, source.id))?.mySizes).toBeNull();
 	});
 });

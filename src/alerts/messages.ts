@@ -1,6 +1,6 @@
 /** Texto dos alertas no HTML do Telegram. Funções puras. */
 import { SUSPECT_ACCEPT_AT } from '../config';
-import type { LastError, Outcome, Product, Source, SourceState, Store } from '../db/types';
+import type { LastError, Outcome, Product, SizeReading, Source, SourceState, Store } from '../db/types';
 import { formatBrl } from '../lib/money';
 import { sizeLabelText } from '../lib/size-label';
 import { formatDateTime, formatDuration } from '../lib/time';
@@ -73,6 +73,11 @@ function units(stock: number): string {
 	return stock === 1 ? '1 unidade' : `${stock} unidades`;
 }
 
+/** Cada tamanho com a sua situação, como "XG 6 unidades · 2XG esgotado". */
+export function sizeReadingsText(sizes: readonly SizeReading[]): string {
+	return sizes.map((s) => `${s.label} ${!s.available ? 'esgotado' : s.stock === null ? 'disponível' : units(s.stock)}`).join(' · ');
+}
+
 /** O "Pausar" pausa o produto pelo webhook e vira "Retomar" na mesma mensagem. */
 function sourceButtons({ product, source }: SourceContext): InlineButton[][] {
 	return [[{ text: 'Abrir na loja', url: source.url }, pauseButton(product.id)]];
@@ -98,9 +103,12 @@ export function sourceAlertMessage(
 		...(state.pixPriceCents !== null ? [`Pix: ${formatBrl(state.pixPriceCents)}`] : []),
 		`Cartão: ${formatBrl(state.priceCents)}`,
 		...(state.listPriceCents !== null ? [`De: ${formatBrl(state.listPriceCents)}`] : []),
-		...(state.stock !== null ? [`Estoque: ${units(state.stock)}`] : []),
-		// Fonte com vários tamanhos: o alerta diz qual deles dá para comprar.
-		...(state.availableSizes?.length ? [`Com estoque: ${escapeHtml(state.availableSizes.join(', '))}`] : []),
+		// Fonte com vários tamanhos: cada um com o seu estoque, em vez da soma.
+		...(state.sizes
+			? [`Tamanhos: ${escapeHtml(sizeReadingsText(state.sizes))}`]
+			: state.stock !== null
+				? [`Estoque: ${units(state.stock)}`]
+				: []),
 	];
 	const html = [`<b>${escapeHtml(ctx.product.name)}</b>`, ...lines.map(escapeHtml), '', ...details].join('\n');
 	const missing = triggers.find((t): t is Extract<SourceTrigger, { type: 'size_missing' }> => t.type === 'size_missing');
@@ -156,14 +164,23 @@ export function storeClosedMessage(store: Pick<Store, 'name' | 'domain'>, closur
 /** A loja bloqueou o robô em BLOCKED_FAILING_ALERT_AT tentativas seguidas. `waiting`: as fontes dela que ficam sem checagem. */
 export function storeBlockedMessage(
 	store: Pick<Store, 'name' | 'domain'>,
-	block: { streak: number; until: number; error: LastError; waiting: number },
+	block: {
+		streak: number;
+		until: number;
+		error: LastError;
+		waiting: number;
+		/** Última resposta da loja sem bloqueio; nula quando ainda não se sabe (antes da v2.10). */
+		lastReadAt?: number | null;
+	},
 ): TelegramMessage {
 	const waiting = block.waiting === 1 ? 'o link dessa loja fica' : `os ${block.waiting} links dessa loja ficam`;
+	const lastRead = block.lastReadAt == null ? [] : [`Última leitura da loja: ${formatDateTime(block.lastReadAt)}.`];
 	const html = [
 		`<b>Loja bloqueando o robô: ${escapeHtml(store.name)}</b>`,
 		escapeHtml(
 			`${block.streak} tentativas seguidas bloqueadas (${block.error.message}). O robô tenta de novo em ${formatDateTime(block.until)}; até lá, ${waiting} sem checagem.`,
 		),
+		...lastRead,
 	].join('\n');
 	return { html, buttons: [[{ text: 'Abrir na loja', url: `https://${store.domain}/` }]] };
 }

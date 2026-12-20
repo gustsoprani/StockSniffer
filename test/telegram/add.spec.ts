@@ -7,7 +7,7 @@ import { listActiveAlertTypes } from '../../src/db/alerts';
 import { getPendingAction, setPendingAction } from '../../src/db/pending';
 import { createProduct, createTrackedProduct, listProducts } from '../../src/db/products';
 import { createSource, getSourceByUrl } from '../../src/db/sources';
-import { blockStore, createStore, getStoreByDomain } from '../../src/db/stores';
+import { blockStore, createStore, getStore, getStoreByDomain } from '../../src/db/stores';
 import type { PageFetcher } from '../../src/fetcher';
 import { getAdapter } from '../../src/stores/registry';
 import { productName } from '../../src/telegram/add';
@@ -473,7 +473,7 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 
 		await pickSizes(s, [6, 0, 3, 0]);
 		expect(s.answers.slice(1, 5).map((a) => a.text)).toEqual(['48 marcado', '36 marcado', '42 marcado', '36 desmarcado']);
-		expect(s.sent[1].html.split('\n')[0]).toBe(`Tamanhos 42, 48: com estoque em 42, 48 (5 unidades) · ${PRICES}.`);
+		expect(s.sent[1].html.split('\n')[0]).toBe(`Tamanhos 42, 48: 42 2 unidades · 48 3 unidades · ${PRICES}.`);
 		await s.run('pular');
 
 		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ sizeLabel: '42|48', available: true, stock: 5 });
@@ -613,6 +613,13 @@ describe('createTrackedProduct', () => {
 		const productId = await createTrackedProduct(env.DB, input, NOW);
 		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ productId, storeId: store.id });
 		expect(await count('stores')).toBe(1);
+		// A prévia leu a página: conta como leitura da loja.
+		expect((await getStore(env.DB, store.id))?.lastReadAt).toBe(NOW);
+	});
+
+	it('loja nova já nasce com a leitura da prévia', async () => {
+		await createTrackedProduct(env.DB, { ...input, check: { ...input.check, checkedAt: NOW - MINUTE } }, NOW);
+		expect((await getStoreByDomain(env.DB, 'loja-uoou.com.br'))?.lastReadAt).toBe(NOW - MINUTE);
 	});
 
 	it('com a URL repetida, nada fica gravado, nem o produto', async () => {

@@ -1,12 +1,13 @@
 /** Texto das respostas aos comandos, no HTML do Telegram. Funções puras. */
-import { escapeHtml } from '../alerts/messages';
+import { escapeHtml, sizeReadingsText } from '../alerts/messages';
 import type { CheckReport } from '../check/check-source';
+import { mySizeReadings } from '../check/source-state';
 import { LIST_PAGE_SIZE } from '../config';
 import type { ClassifiedFailure } from '../check/classify';
 import type { AddDraft } from '../db/pending';
 import type { PriceHistory } from '../db/snapshots';
 import type { SourceWithStore } from '../db/sources';
-import type { AlertType, Outcome, Product, Snapshot, SourceState } from '../db/types';
+import type { AlertType, Outcome, Product, SizeReading, Snapshot, SourceState } from '../db/types';
 import { formatBrl } from '../lib/money';
 import { sizeLabelText, splitSizeLabel } from '../lib/size-label';
 import { formatDateTime } from '../lib/time';
@@ -119,11 +120,16 @@ export function listPageMessage(views: readonly ProductView[], requestedPage: nu
  * O cartão do produto no painel: o texto do /status, a foto como prévia de
  * link (para a mensagem continuar editável) e as ações.
  */
+/**
+ * O cartão do produto no painel. Com `checks` (depois do Checar), o resultado
+ * da checagem vem no topo, para o toque ter resposta mesmo quando nada muda.
+ */
 export function panelCardMessage(
 	view: ProductView,
 	activeAlerts: ReadonlyMap<number, ReadonlySet<AlertType>>,
 	page: number,
 	now: number,
+	checks?: readonly SourceCheck[],
 ): TelegramMessage {
 	const { product, sources } = view;
 	const id = product.id;
@@ -137,7 +143,9 @@ export function panelCardMessage(
 		[panelListButton('‹ Voltar', page)],
 	];
 	const previewUrl = photoOf(view);
-	return { html: statusHtml(view, activeAlerts, now), buttons, ...(previewUrl && { previewUrl }) };
+	const result = checks ? [`<b>Checado agora</b> (${formatDateTime(now)})`, ...checkResultLines(checks), ''] : [];
+	const html = [...result, statusHtml(view, activeAlerts, now)].join('\n');
+	return { html, buttons, ...(previewUrl && { previewUrl }) };
 }
 
 /** O histórico no painel, com o Voltar para o cartão. */
@@ -168,18 +176,20 @@ function statusHtml(view: ProductView, activeAlerts: ReadonlyMap<number, Readonl
 	for (const s of sources) {
 		lines.push('', `<b>${escapeHtml(s.store.name)}</b> · ${escapeHtml(sizeLabelText(s.sizeLabel))}${s.active ? '' : ' · fonte pausada'}`);
 		if (s.store.status === 'closed') lines.push(`Loja fechada desde ${formatDateTime(s.store.statusSince)}`);
-		if (s.store.blockedUntil !== null) lines.push(storeBlockedLine(s.store.blockedUntil, s.store.blockStreak));
+		if (s.store.blockedUntil !== null) lines.push(storeBlockedLine(s.store.blockedUntil, s.store.blockStreak, s.store.lastReadAt));
 		if (s.priceCents !== null) {
 			if (s.pixPriceCents !== null) lines.push(`Pix: ${formatBrl(s.pixPriceCents)}`);
 			lines.push(`Cartão: ${formatBrl(s.priceCents)}`);
 			if (s.listPriceCents !== null) lines.push(`De: ${formatBrl(s.listPriceCents)}`);
 			const anchor = lastNotifiedPrice(s);
 			if (anchor) lines.push(`Último preço avisado: ${anchor}`);
-			lines.push(`Meu tamanho: ${sizeText(s.available ?? false, s.stock)}`);
+			lines.push(
+				s.mySizes ? `Meus tamanhos: ${escapeHtml(sizeReadingsText(s.mySizes))}` : `Meu tamanho: ${sizeText(s.available ?? false, s.stock)}`,
+			);
 		}
 		lines.push(lastCheckLine(s));
 		if (s.lastOutcome !== null && s.lastOutcome !== 'ok' && s.lastError) lines.push(`Erro: ${escapeHtml(s.lastError.message)}`);
-		if (isScheduled(product, s)) lines.push(`Próxima checagem: ${when(s.nextCheckAt, now)}`);
+		if (isScheduled(product, s)) lines.push(`Próxima checagem: ${when(nextVisitAt(s), now)}`);
 		const alerts = activeAlerts.get(s.id);
 		if (alerts && alerts.size > 0) lines.push(`Alertas ativos: ${[...alerts].map((t) => ALERT_LABELS[t]).join(', ')}`);
 	}
@@ -210,7 +220,7 @@ export function historyMessage(product: Product, histories: readonly SourceHisto
 		lines.push('', `<b>${escapeHtml(source.store.name)}</b> · ${escapeHtml(sizeLabelText(source.sizeLabel))}`);
 		if (snapshots.length === 0) lines.push('Sem registros ainda.');
 		for (const snap of snapshots) {
-			lines.push(`${formatDateTime(snap.checkedAt)} · ${sizeText(snap.available, snap.stock)} · ${pricesText(snap)}`);
+			lines.push(`${formatDateTime(snap.checkedAt)} · ${snapshotSizesText(snap, source.sizeLabel)} · ${pricesText(snap)}`);
 		}
 		const lowestParts = [
 			...(lowest.lowestPixCents !== null ? [`Pix ${formatBrl(lowest.lowestPixCents)}`] : []),
@@ -222,20 +232,25 @@ export function historyMessage(product: Product, histories: readonly SourceHisto
 	return { html: lines.join('\n') };
 }
 
-/** Resultado de uma fonte no /checar. */
+/** Resultado de uma fonte no /checar e no Checar do painel. */
 export type SourceCheck =
 	| { source: SourceWithStore; report: CheckReport }
-	| { source: SourceWithStore; skipped: 'store_closed' | 'store_blocked' }
+	| { source: SourceWithStore; skipped: 'store_closed' }
+	/** Outra fonte da mesma loja acabou de ser bloqueada neste toque; `until` é o fim da espera. */
+	| { source: SourceWithStore; skipped: 'store_blocked'; until: number }
 	| { source: SourceWithStore; error: string };
 
 export function checkResultMessage(product: Product, checks: readonly SourceCheck[]): TelegramMessage {
-	const lines = [`<b>Checagem: #${product.id} ${escapeHtml(product.name)}</b>`];
+	return { html: [`<b>Checagem: #${product.id} ${escapeHtml(product.name)}</b>`, ...checkResultLines(checks)].join('\n') };
+}
+
+/** Uma linha por fonte (mais o erro do alerta, se houver), igual no /checar e no cartão do painel. */
+function checkResultLines(checks: readonly SourceCheck[]): string[] {
+	const lines: string[] = [];
 	for (const check of checks) {
 		const store = escapeHtml(check.source.store.name);
 		if ('skipped' in check && check.skipped === 'store_blocked') {
-			lines.push(
-				`${store}: bloqueando o robô até ${formatDateTime(check.source.store.blockedUntil ?? 0)}. Antes disso, nenhuma visita à loja.`,
-			);
+			lines.push(`${store}: não visitada, a loja acabou de bloquear o robô. Próxima tentativa em ${formatDateTime(check.until)}.`);
 		} else if ('skipped' in check) {
 			lines.push(`${store}: loja fechada desde ${formatDateTime(check.source.store.statusSince)}. A home é checada a cada 15 min.`);
 		} else if ('error' in check) {
@@ -246,7 +261,7 @@ export function checkResultMessage(product: Product, checks: readonly SourceChec
 		}
 	}
 	if (checks.length === 0) lines.push('Nenhuma fonte ativa para checar.');
-	return { html: lines.join('\n') };
+	return lines;
 }
 
 export function removeConfirmMessage(product: Product): TelegramMessage {
@@ -370,7 +385,10 @@ function sourceSummary(s: SourceWithStore): string {
 	if (s.store.status === 'closed') return `loja fechada desde ${formatDateTime(s.store.statusSince)}`;
 	const parts: string[] = [];
 	if (s.priceCents !== null) {
-		parts.push(sizeText(s.available ?? false, s.stock), pricesText({ priceCents: s.priceCents, pixPriceCents: s.pixPriceCents }));
+		parts.push(
+			escapeHtml(mySizesText(s.available ?? false, s.stock, s.mySizes)),
+			pricesText({ priceCents: s.priceCents, pixPriceCents: s.pixPriceCents }),
+		);
 	}
 	const { blockedUntil } = s.store;
 	if (s.lastOutcome === null) parts.push('ainda não checada');
@@ -388,7 +406,7 @@ function reportSummary(report: CheckReport): string {
 	if (report.outcome === 'ok' && report.state) {
 		// Salto de valor esperando a segunda leitura: o que aparece aqui ainda não foi gravado.
 		const pending = report.jump?.confirmed === false ? ' (mudança grande, a confirmar)' : '';
-		return `${sizeText(report.state.available, report.state.stock)} · ${pricesText(report.state)}${pending}. ${next}`;
+		return `${mySizesText(report.state.available, report.state.stock, report.state.sizes)} · ${pricesText(report.state)}${pending}. ${next}`;
 	}
 	const detail = report.error ? ` (${report.error.message})` : '';
 	return `${OUTCOME_LABELS[report.outcome]}${detail}. ${next}`;
@@ -400,9 +418,15 @@ function lastNotifiedPrice(s: SourceWithStore): string | null {
 	return s.anchorCardCents === null ? null : `${formatBrl(s.anchorCardCents)} no cartão`;
 }
 
-function storeBlockedLine(until: number, streak: number): string {
+function storeBlockedLine(until: number, streak: number, lastReadAt: number | null): string {
 	const attempts = streak === 1 ? '1 tentativa bloqueada' : `${streak} tentativas seguidas bloqueadas`;
-	return `Loja bloqueando o robô até ${formatDateTime(until)} (${attempts})`;
+	const lastRead = lastReadAt === null ? '' : `; última leitura em ${formatDateTime(lastReadAt)}`;
+	return `Loja bloqueando o robô até ${formatDateTime(until)} (${attempts}${lastRead})`;
+}
+
+/** Quando a fonte volta de fato: com a loja em espera, o Cron só pega a fonte no fim da espera. */
+function nextVisitAt(s: SourceWithStore): number {
+	return Math.max(s.nextCheckAt, s.store.blockedUntil ?? 0);
 }
 
 function lastCheckLine(s: SourceWithStore): string {
@@ -411,12 +435,21 @@ function lastCheckLine(s: SourceWithStore): string {
 	return `Última checagem: ${formatDateTime(s.lastCheckedAt)} (${OUTCOME_LABELS[s.lastOutcome]}${failures})`;
 }
 
-/** Situação dos tamanhos escolhidos; com mais de um, diz quais têm estoque. */
+/** Situação dos tamanhos escolhidos; com mais de um, cada um com a sua (v2.12). */
 function sizesText(sizeLabel: string, state: SourceState): string {
 	if (splitSizeLabel(sizeLabel).length === 1) return sizeText(state.available, state.stock);
-	if (!state.available) return 'esgotados';
-	const units = state.stock === null ? '' : ` (${sizeText(true, state.stock)})`;
-	return `com estoque em ${(state.availableSizes ?? []).join(', ')}${units}`;
+	return escapeHtml(mySizesText(state.available, state.stock, state.sizes));
+}
+
+/** O meu tamanho, ou cada um dos meus tamanhos quando a fonte tem mais de um e a leitura já é da v2.12. */
+function mySizesText(available: boolean, stock: number | null, sizes: readonly SizeReading[] | null | undefined): string {
+	return sizes ? sizeReadingsText(sizes) : sizeText(available, stock);
+}
+
+/** O histórico guarda a grade da página: com mais de um tamanho meu, mostra cada um. */
+function snapshotSizesText(snap: Snapshot, sizeLabel: string): string {
+	if (splitSizeLabel(sizeLabel).length === 1) return sizeText(snap.available, snap.stock);
+	return escapeHtml(sizeReadingsText(mySizeReadings(snap.sizes, sizeLabel)));
 }
 
 function capitalize(text: string): string {
@@ -440,7 +473,7 @@ function isScheduled(product: Product, s: SourceWithStore): boolean {
 }
 
 function nextCheckAt(view: ProductView): number | null {
-	const times = view.sources.filter((s) => isScheduled(view.product, s)).map((s) => s.nextCheckAt);
+	const times = view.sources.filter((s) => isScheduled(view.product, s)).map(nextVisitAt);
 	return times.length > 0 ? Math.min(...times) : null;
 }
 

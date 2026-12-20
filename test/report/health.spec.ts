@@ -59,6 +59,7 @@ describe('assessHealth: fontes paradas', () => {
 					statusSince: NOW - 3 * DAY,
 					blockStreak: 0,
 					blockedUntil: null,
+					lastReadAt: null,
 				},
 			}),
 		];
@@ -68,7 +69,7 @@ describe('assessHealth: fontes paradas', () => {
 });
 
 describe('assessHealth: loja bloqueando o robô', () => {
-	it('fonte de loja em espera não conta como parada: a espera de 6 h com variação passa da hora', () => {
+	it('fonte de loja em espera não conta como parada: a espera com variação passa da hora', () => {
 		const blocked = {
 			id: 1,
 			name: 'Loja A',
@@ -77,9 +78,38 @@ describe('assessHealth: loja bloqueando o robô', () => {
 			statusSince: NOW,
 			blockStreak: 8,
 			blockedUntil: NOW + HOUR,
+			lastReadAt: null,
 		};
 		const late = source({ nextCheckAt: NOW - 2 * HOUR, lastCheckedAt: NOW - 13 * HOUR, store: blocked });
 		expect(assessHealth({ products: [product()], sources: [late], webhook: WEBHOOK_OK }, NOW)).toEqual([]);
+	});
+});
+
+describe('assessHealth: loja sem leitura', () => {
+	const store = (overrides: Partial<ReturnType<typeof source>['store']> = {}) => ({ ...source().store, ...overrides });
+
+	it('loja sem leitura há mais de 24 h entra uma vez, mesmo com duas fontes', () => {
+		const st = store({ blockStreak: 12, blockedUntil: NOW + HOUR, lastReadAt: NOW - 25 * HOUR });
+		const sources = [source({ id: 1, store: st }), source({ id: 2, store: st })];
+		expect(assessHealth({ products: [product()], sources, webhook: WEBHOOK_OK }, NOW)).toEqual([
+			{ kind: 'store_unread', storeName: 'Loja A', lastReadAt: NOW - 25 * HOUR, blocked: true },
+		]);
+	});
+
+	it('leitura de menos de 24 h, ou ainda desconhecida, não é problema', () => {
+		const recent = source({ store: store({ lastReadAt: NOW - 23 * HOUR }) });
+		const unknown = source({ id: 2, store: store({ id: 2, lastReadAt: null }) });
+		expect(assessHealth({ products: [product()], sources: [recent, unknown], webhook: WEBHOOK_OK }, NOW)).toEqual([]);
+	});
+
+	it('ignora loja sem fonte monitorada e loja fechada, que tem alerta próprio', () => {
+		const old = { lastReadAt: NOW - 3 * DAY };
+		const sources = [
+			source({ id: 1, active: false, store: store({ id: 1, ...old }) }),
+			source({ id: 2, productId: 2, store: store({ id: 2, ...old }) }),
+			source({ id: 3, store: store({ id: 3, ...old, status: 'closed' }) }),
+		];
+		expect(assessHealth({ products: [product(), product({ id: 2, active: false })], sources, webhook: WEBHOOK_OK }, NOW)).toEqual([]);
 	});
 });
 

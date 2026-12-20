@@ -520,6 +520,24 @@ describe('bloqueio por loja', () => {
 		expect(await getStore(env.DB, store.id)).toMatchObject({ blockStreak: 0, blockedUntil: null });
 	});
 
+	it('a última leitura da loja anda em qualquer resposta que não seja bloqueio nem erro de rede', async () => {
+		const { store, source, other } = await seedTwo();
+		expect((await getStore(env.DB, store.id))?.lastReadAt).toBeNull();
+
+		await checkSource(env.DB, source.id, NOW, deps(page(), telegram().notify));
+		expect((await getStore(env.DB, store.id))?.lastReadAt).toBe(NOW);
+
+		await checkSource(env.DB, other.id, NOW + HOUR, deps(blocked, telegram().notify));
+		const offline: PageFetcher = async () => {
+			throw new FetchError('timeout', 'sem resposta em 15000 ms');
+		};
+		await checkSource(env.DB, source.id, NOW + 2 * HOUR, deps(offline, telegram().notify));
+		expect((await getStore(env.DB, store.id))?.lastReadAt).toBe(NOW);
+
+		await checkSource(env.DB, other.id, NOW + 3 * HOUR, deps(page({ status: 404, html: '' }), telegram().notify));
+		expect((await getStore(env.DB, store.id))?.lastReadAt).toBe(NOW + 3 * HOUR);
+	});
+
 	it('na 6ª tentativa bloqueada seguida, em qualquer fonte, sai um alerta só, da loja', async () => {
 		const { store, source, other } = await seedTwo();
 		const bot = telegram();
@@ -531,13 +549,13 @@ describe('bloqueio por loja', () => {
 		}
 		const sixth = await checkSource(env.DB, other.id, at, deps(blocked, bot.notify));
 		expect(sixth.alerts).toEqual({ types: ['store_blocked'] });
-		// Esperas de 30 min, 1 h, 2 h, 4 h e 6 h, e mais 6 h depois da sexta: 30/11 9h + 19h30 = 01/12 4h30.
-		expect(sixth.storeBlock).toEqual({ streak: 6, until: NOW + 19.5 * HOUR });
+		// Esperas de 30 min, 1 h, 2 h, 2 h e 2 h, e mais 2 h depois da sexta: 30/11 9h + 9h30 = 30/11 18h30.
+		expect(sixth.storeBlock).toEqual({ streak: 6, until: NOW + 9.5 * HOUR });
 		expect(bot.sent).toHaveLength(1);
 		expect(bot.sent[0].html).toBe(
 			[
 				'<b>Loja bloqueando o robô: Loja Exemplo</b>',
-				'6 tentativas seguidas bloqueadas (HTTP 429). O robô tenta de novo em 01/12 às 04:30; até lá, os 2 links dessa loja ficam sem checagem.',
+				'6 tentativas seguidas bloqueadas (HTTP 429). O robô tenta de novo em 30/11 às 18:30; até lá, os 2 links dessa loja ficam sem checagem.',
 			].join('\n'),
 		);
 		expect(await listActiveAlertTypes(env.DB, 'store', store.id)).toEqual(new Set(['store_blocked']));

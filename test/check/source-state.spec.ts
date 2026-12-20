@@ -114,6 +114,20 @@ describe('shouldRecordSnapshot', () => {
 		expect(shouldRecordSnapshot(outros, STATE, T0 + HOUR)).toBe(false);
 	});
 
+	it('vários tamanhos: grava quando o estoque passa de um tamanho para outro, mesmo com a soma igual', () => {
+		const before = [
+			{ label: '42', available: true, stock: 2 },
+			{ label: '44', available: true, stock: 1 },
+		];
+		const after = [
+			{ label: '42', available: true, stock: 1 },
+			{ label: '44', available: true, stock: 2 },
+		];
+		const prev = previous({ stock: 3 });
+		expect(shouldRecordSnapshot(prev, { ...STATE, stock: 3, sizes: after }, T0 + HOUR, before)).toBe(true);
+		expect(shouldRecordSnapshot(prev, { ...STATE, stock: 3, sizes: before }, T0 + HOUR, before)).toBe(false);
+	});
+
 	it('sem mudança, grava quando o último registro completa 24 h', () => {
 		expect(shouldRecordSnapshot(previous(), STATE, T0 + SNAPSHOT_MAX_AGE_MS - 1)).toBe(false);
 		expect(shouldRecordSnapshot(previous(), STATE, T0 + SNAPSHOT_MAX_AGE_MS)).toBe(true);
@@ -139,12 +153,22 @@ describe('toSourceState com vários tamanhos', () => {
 		expect(toSourceState(precos, 'GG|P')).toMatchObject({ priceCents: 15900, pixPriceCents: 15105, listPriceCents: 22900 });
 	});
 
-	it('um tamanho só continua sem availableSizes', () => {
+	it('um tamanho só continua sem availableSizes e sem sizes', () => {
 		expect(toSourceState(produto, 'GG')).not.toHaveProperty('availableSizes');
+		expect(toSourceState(produto, 'GG')).not.toHaveProperty('sizes');
+	});
+
+	it('cada um dos meus tamanhos, na ordem escolhida, com o próprio estoque', () => {
+		expect(toSourceState(produto, 'XG|GG').sizes).toEqual([
+			{ label: 'XG', available: false, stock: 0 },
+			{ label: 'GG', available: true, stock: 1 },
+		]);
 	});
 
 	it('tamanho que sumiu da página não conta', () => {
 		expect(toSourceState(produto, 'XG|G3')).toMatchObject({ available: false, stock: 0 });
+		// Na lista de cada tamanho, o que sumiu aparece como esgotado.
+		expect(toSourceState(produto, 'XG|G3').sizes?.[1]).toEqual({ label: 'G3', available: false, stock: null });
 		expect(toSourceState(produto, 'G3')).toMatchObject({ available: false, stock: null });
 	});
 });
