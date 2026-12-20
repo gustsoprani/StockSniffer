@@ -10,7 +10,7 @@ I built it for my own use, for a few Brazilian online shops. The bot messages an
 
 ## What it does
 
-- `/add <link>` in Telegram, or just pasting the link, shows a preview of the product (photo, prices, sizes) and asks which sizes to watch. One store link can watch several sizes.
+- `/add <link>` in Telegram, or just pasting the link, shows a preview of the product (photo, prices, sizes) and asks which sizes to watch. One store link can watch several sizes, and the bot shows each of them with its own stock.
 - Each store link is checked about every 30 minutes. Low stock shortens the interval to 10 minutes. A sold-out size is checked every 2 hours by default (every 30 minutes on Uoou and Nuvemshop). Shopify stores are checked every hour, because some of them answer frequent checks with an anti-bot page. Failures back off up to 6 hours. A block puts the whole store on hold, and the scheduler checks none of its links until the wait ends. `/checar` and the panel's check button still visit it, and a reply takes the store off hold. The wait starts at the store's normal interval and doubles with each block in a row, up to 2 hours. A 429 with `Retry-After` waits at least as long as the store asks, up to 6 hours.
 - Alerts: target price reached, price drop of at least 3% since the last alert (small drops add up, and the sale price shows up with it), size back in stock, low stock, a store link failing three times in a row, a store blocking the bot six times in a row (one alert per store, since those blocks come and go during the day), and a store closing or reopening.
 - If my size stays off the page for two days, usually because the store renamed it, the bot sends one alert with the sizes the page shows now. Tapping one switches the link to that size; "Keep" leaves it as it is.
@@ -78,7 +78,7 @@ A store that is not in any module's domain list is recognized from its page (`de
 | Store links   |                              | about 90 at one check every 30 minutes             |
 | D1 reads      | 5 million rows a day         | grows with price history; the first limit to watch |
 | D1 writes     | 100,000 rows a day           | low, because of the snapshot rule above            |
-| Worker bundle | 3 MB compressed              | about 175 KB, 46 KB compressed                     |
+| Worker bundle | 3 MB compressed              | about 180 KB, 48 KB compressed                     |
 
 ## Running locally
 

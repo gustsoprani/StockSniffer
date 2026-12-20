@@ -36,6 +36,7 @@ export function source(overrides: Partial<SourceWithStore> = {}): SourceWithStor
 		jumpSeenAt: null,
 		anchorPixCents: null,
 		anchorCardCents: null,
+		mySizes: null,
 		createdAt: NOW - 30 * DAY,
 		store: {
 			id: 1,

@@ -1,12 +1,13 @@
 /** Texto das respostas aos comandos, no HTML do Telegram. Funções puras. */
-import { escapeHtml } from '../alerts/messages';
+import { escapeHtml, sizeReadingsText } from '../alerts/messages';
 import type { CheckReport } from '../check/check-source';
+import { mySizeReadings } from '../check/source-state';
 import { LIST_PAGE_SIZE } from '../config';
 import type { ClassifiedFailure } from '../check/classify';
 import type { AddDraft } from '../db/pending';
 import type { PriceHistory } from '../db/snapshots';
 import type { SourceWithStore } from '../db/sources';
-import type { AlertType, Outcome, Product, Snapshot, SourceState } from '../db/types';
+import type { AlertType, Outcome, Product, SizeReading, Snapshot, SourceState } from '../db/types';
 import { formatBrl } from '../lib/money';
 import { sizeLabelText, splitSizeLabel } from '../lib/size-label';
 import { formatDateTime } from '../lib/time';
@@ -182,7 +183,9 @@ function statusHtml(view: ProductView, activeAlerts: ReadonlyMap<number, Readonl
 			if (s.listPriceCents !== null) lines.push(`De: ${formatBrl(s.listPriceCents)}`);
 			const anchor = lastNotifiedPrice(s);
 			if (anchor) lines.push(`Último preço avisado: ${anchor}`);
-			lines.push(`Meu tamanho: ${sizeText(s.available ?? false, s.stock)}`);
+			lines.push(
+				s.mySizes ? `Meus tamanhos: ${escapeHtml(sizeReadingsText(s.mySizes))}` : `Meu tamanho: ${sizeText(s.available ?? false, s.stock)}`,
+			);
 		}
 		lines.push(lastCheckLine(s));
 		if (s.lastOutcome !== null && s.lastOutcome !== 'ok' && s.lastError) lines.push(`Erro: ${escapeHtml(s.lastError.message)}`);
@@ -217,7 +220,7 @@ export function historyMessage(product: Product, histories: readonly SourceHisto
 		lines.push('', `<b>${escapeHtml(source.store.name)}</b> · ${escapeHtml(sizeLabelText(source.sizeLabel))}`);
 		if (snapshots.length === 0) lines.push('Sem registros ainda.');
 		for (const snap of snapshots) {
-			lines.push(`${formatDateTime(snap.checkedAt)} · ${sizeText(snap.available, snap.stock)} · ${pricesText(snap)}`);
+			lines.push(`${formatDateTime(snap.checkedAt)} · ${snapshotSizesText(snap, source.sizeLabel)} · ${pricesText(snap)}`);
 		}
 		const lowestParts = [
 			...(lowest.lowestPixCents !== null ? [`Pix ${formatBrl(lowest.lowestPixCents)}`] : []),
@@ -382,7 +385,10 @@ function sourceSummary(s: SourceWithStore): string {
 	if (s.store.status === 'closed') return `loja fechada desde ${formatDateTime(s.store.statusSince)}`;
 	const parts: string[] = [];
 	if (s.priceCents !== null) {
-		parts.push(sizeText(s.available ?? false, s.stock), pricesText({ priceCents: s.priceCents, pixPriceCents: s.pixPriceCents }));
+		parts.push(
+			escapeHtml(mySizesText(s.available ?? false, s.stock, s.mySizes)),
+			pricesText({ priceCents: s.priceCents, pixPriceCents: s.pixPriceCents }),
+		);
 	}
 	const { blockedUntil } = s.store;
 	if (s.lastOutcome === null) parts.push('ainda não checada');
@@ -400,7 +406,7 @@ function reportSummary(report: CheckReport): string {
 	if (report.outcome === 'ok' && report.state) {
 		// Salto de valor esperando a segunda leitura: o que aparece aqui ainda não foi gravado.
 		const pending = report.jump?.confirmed === false ? ' (mudança grande, a confirmar)' : '';
-		return `${sizeText(report.state.available, report.state.stock)} · ${pricesText(report.state)}${pending}. ${next}`;
+		return `${mySizesText(report.state.available, report.state.stock, report.state.sizes)} · ${pricesText(report.state)}${pending}. ${next}`;
 	}
 	const detail = report.error ? ` (${report.error.message})` : '';
 	return `${OUTCOME_LABELS[report.outcome]}${detail}. ${next}`;
@@ -429,12 +435,21 @@ function lastCheckLine(s: SourceWithStore): string {
 	return `Última checagem: ${formatDateTime(s.lastCheckedAt)} (${OUTCOME_LABELS[s.lastOutcome]}${failures})`;
 }
 
-/** Situação dos tamanhos escolhidos; com mais de um, diz quais têm estoque. */
+/** Situação dos tamanhos escolhidos; com mais de um, cada um com a sua (v2.12). */
 function sizesText(sizeLabel: string, state: SourceState): string {
 	if (splitSizeLabel(sizeLabel).length === 1) return sizeText(state.available, state.stock);
-	if (!state.available) return 'esgotados';
-	const units = state.stock === null ? '' : ` (${sizeText(true, state.stock)})`;
-	return `com estoque em ${(state.availableSizes ?? []).join(', ')}${units}`;
+	return escapeHtml(mySizesText(state.available, state.stock, state.sizes));
+}
+
+/** O meu tamanho, ou cada um dos meus tamanhos quando a fonte tem mais de um e a leitura já é da v2.12. */
+function mySizesText(available: boolean, stock: number | null, sizes: readonly SizeReading[] | null | undefined): string {
+	return sizes ? sizeReadingsText(sizes) : sizeText(available, stock);
+}
+
+/** O histórico guarda a grade da página: com mais de um tamanho meu, mostra cada um. */
+function snapshotSizesText(snap: Snapshot, sizeLabel: string): string {
+	if (splitSizeLabel(sizeLabel).length === 1) return sizeText(snap.available, snap.stock);
+	return escapeHtml(sizeReadingsText(mySizeReadings(snap.sizes, sizeLabel)));
 }
 
 function capitalize(text: string): string {

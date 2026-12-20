@@ -19,7 +19,7 @@ import type { ProductSnapshot, StoreAdapter } from '../stores/types';
 import { type ClassifiedFailure, classify } from './classify';
 import { type CheckDeps, fetchResult, loggedHeaders, resolveDeps } from './deps';
 import { type ValueJump, suspectReading, valueJump } from './reading-checks';
-import { availableSizeLabels, missingSizeLabels, shouldRecordSnapshot, toSourceState } from './source-state';
+import { availableSizeLabels, missingSizeLabels, mySizeReadings, shouldRecordSnapshot, toSourceState } from './source-state';
 
 export type { CheckDeps };
 
@@ -195,7 +195,8 @@ async function saveReading(
 		return { ...report, ...jump, nextCheckAt: retryAt, snapshotRecorded: false, alerts: alerts.report, notifyAttempts };
 	}
 	// A leitura nova sempre vira snapshot: é com a grade dele que as próximas leituras se comparam.
-	const record = baseline !== undefined || shouldRecordSnapshot(latest, state, now, previousAvailable);
+	const previousSizes = !baseline && latest && state.sizes ? mySizeReadings(latest.sizes, source.sizeLabel) : null;
+	const record = baseline !== undefined || shouldRecordSnapshot(latest, state, now, previousSizes);
 	if (record) await insertSnapshot(db, { sourceId, checkedAt: now, ...state, sizes: snapshot.sizes });
 	// Sem quem avisar (rota /dev), a âncora fica como estava.
 	await saveCheckSuccess(

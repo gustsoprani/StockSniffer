@@ -473,7 +473,7 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 
 		await pickSizes(s, [6, 0, 3, 0]);
 		expect(s.answers.slice(1, 5).map((a) => a.text)).toEqual(['48 marcado', '36 marcado', '42 marcado', '36 desmarcado']);
-		expect(s.sent[1].html.split('\n')[0]).toBe(`Tamanhos 42, 48: com estoque em 42, 48 (5 unidades) · ${PRICES}.`);
+		expect(s.sent[1].html.split('\n')[0]).toBe(`Tamanhos 42, 48: 42 2 unidades · 48 3 unidades · ${PRICES}.`);
 		await s.run('pular');
 
 		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ sizeLabel: '42|48', available: true, stock: 5 });

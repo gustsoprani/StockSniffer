@@ -118,7 +118,16 @@ export interface Source {
 	anchorPixCents: number | null;
 	/** Preço no cartão da última mensagem de preço e estoque. A queda de preço compara com os dois. */
 	anchorCardCents: number | null;
+	/** Fonte com mais de um tamanho: cada um, da última checagem ok. Nulo com um tamanho só ou antes da v2.12. */
+	mySizes: SizeReading[] | null;
 	createdAt: number;
+}
+
+/** Um dos meus tamanhos numa leitura. Tamanho que não aparece na página conta como esgotado. */
+export interface SizeReading {
+	label: string;
+	available: boolean;
+	stock: number | null;
 }
 
 /**
@@ -139,6 +148,8 @@ export interface SourceState {
 	stock: number | null;
 	/** Só na fonte com mais de um tamanho: quais deles dá para comprar. Não vai para o banco. */
 	availableSizes?: string[];
+	/** Só na fonte com mais de um tamanho: cada um deles, na ordem escolhida. Vai para `sources.my_sizes_json`. */
+	sizes?: SizeReading[];
 }
 
 export interface Snapshot {

@@ -10,7 +10,7 @@ Fiz para uso próprio, para algumas lojas online brasileiras. As mensagens do bo
 
 ## O que ele faz
 
-- `/add <link>` no Telegram, ou só colar o link, mostra uma prévia do produto (foto, preços e tamanhos) e pergunta quais tamanhos monitorar. Um link de loja pode monitorar vários tamanhos.
+- `/add <link>` no Telegram, ou só colar o link, mostra uma prévia do produto (foto, preços e tamanhos) e pergunta quais tamanhos monitorar. Um link de loja pode monitorar vários tamanhos, e o bot mostra cada um com o próprio estoque.
 - Cada link é checado mais ou menos a cada 30 minutos. Com estoque baixo, o intervalo cai para 10 minutos. Um tamanho esgotado é checado a cada 2 horas por padrão (a cada 30 minutos na Uoou e na Nuvemshop). As lojas Shopify são checadas a cada hora, porque algumas respondem checagens frequentes com uma página anti-robô. As falhas vão espaçando as tentativas até 6 horas. Um bloqueio põe a loja inteira em espera, e o agendador não checa nenhum link dela até a espera acabar. O `/checar` e o botão de checar do painel visitam a loja mesmo assim, e uma resposta tira a loja da espera. A espera começa no intervalo normal da loja e dobra a cada bloqueio seguido, até 2 horas. Um 429 com `Retry-After` espera pelo menos o tempo que a loja pede, até 6 horas.
 - Alertas: preço-alvo atingido, queda de pelo menos 3% em relação ao último aviso (quedas pequenas somam, e a promoção aparece junto), tamanho de volta ao estoque, estoque baixo, link falhando três vezes seguidas, loja bloqueando o robô seis vezes seguidas (um alerta por loja, porque esses bloqueios vão e voltam ao longo do dia), e loja que fecha ou reabre.
 - Se o meu tamanho fica dois dias fora da página, quase sempre porque a loja trocou o nome dele, o bot manda um aviso só, com os tamanhos que a página mostra agora. Tocar num deles troca o tamanho do link; "Manter" deixa como está.
@@ -78,7 +78,7 @@ Uma loja que não está na lista de domínios de nenhum módulo é reconhecida p
 | Links de loja    |                              | cerca de 90 com uma checagem a cada 30 minutos                  |
 | Leituras no D1   | 5 milhões de linhas por dia  | crescem com o histórico de preços; é o primeiro limite a vigiar |
 | Gravações no D1  | 100 mil linhas por dia       | baixas, por causa da regra do snapshot                          |
-| Pacote do Worker | 3 MB comprimido              | cerca de 175 KB, 46 KB comprimido                               |
+| Pacote do Worker | 3 MB comprimido              | cerca de 180 KB, 48 KB comprimido                               |
 
 ## Como rodar localmente
 

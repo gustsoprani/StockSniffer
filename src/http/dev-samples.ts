@@ -55,6 +55,7 @@ function sampleView(now: number, id: number, name: string, photo: string | null,
 		jumpSeenAt: null,
 		anchorPixCents: 24930,
 		anchorCardCents: 26242,
+		mySizes: null,
 		createdAt: now - 7 * 24 * HOUR,
 		store: {
 			id: 0,
@@ -139,6 +140,23 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 		}),
 		storeClosedMessage(store, { closedUrl: 'https://example.com/password', since: now - 2 * HOUR }),
 		storeReopenedMessage(store, 3 * HOUR + 20 * 60 * 1000),
+		// Fonte com dois tamanhos: o alerta mostra cada um com o seu estoque (v2.12).
+		sourceAlertMessage(
+			{ ...ctx, source: { ...ctx.source, sizeLabel: 'XG|2XG' } },
+			{
+				priceCents: 11970,
+				pixPriceCents: null,
+				listPriceCents: null,
+				available: true,
+				stock: 6,
+				availableSizes: ['XG'],
+				sizes: [
+					{ label: 'XG', available: true, stock: 6 },
+					{ label: '2XG', available: false, stock: null },
+				],
+			},
+			[{ type: 'restock', sizes: ['XG'] }],
+		),
 		// O painel do /lista: a página da lista e o cartão, com a foto como prévia de link.
 		listPageMessage([sampleView(now, 0, 'Calça de exemplo', photo), sampleView(now, 0, 'Camisa de exemplo', null, false)], 0),
 		panelCardMessage(sampleView(now, 0, 'Calça de exemplo', photo), new Map(), 0, now),

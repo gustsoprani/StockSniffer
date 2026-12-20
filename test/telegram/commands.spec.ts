@@ -408,6 +408,38 @@ describe('/status', () => {
 	});
 });
 
+describe('fonte com mais de um tamanho (v2.12)', () => {
+	/** A fonte da fixture vigiando o 42 (2 unidades) e o 48 (3 unidades), checada às 09:00. */
+	async function seedTwoSizes() {
+		const seeded = await seed(env.DB);
+		await env.DB.prepare("UPDATE sources SET size_label = '42|48' WHERE id = ?").bind(seeded.source.id).run();
+		await checkAtNow(seeded.source.id);
+		return seeded;
+	}
+
+	it('/status, /lista e /historico mostram cada tamanho com o seu estoque, sem a soma', async () => {
+		const { product } = await seedTwoSizes();
+		const s = setup();
+		await s.run(`/status ${product.id}`);
+		const status = s.sent[0].html.split('\n');
+		expect(status).toContain('Meus tamanhos: 42 2 unidades · 48 3 unidades');
+		expect(status.some((line) => line.startsWith('Meu tamanho:'))).toBe(false);
+
+		await s.run('/lista');
+		expect(s.sent[1].html).toContain('Loja Exemplo: 42 2 unidades · 48 3 unidades · Pix R$ 282,54 · cartão R$ 297,41');
+
+		await s.run(`/historico ${product.id}`);
+		expect(s.sent[2].html).toContain('30/11 às 09:00 · 42 2 unidades · 48 3 unidades · Pix R$ 282,54 · cartão R$ 297,41');
+	});
+
+	it('o /checar mostra cada tamanho', async () => {
+		const { product } = await seedTwoSizes();
+		const s = setup();
+		await s.run(`/checar ${product.id}`);
+		expect(s.sent[0].html.split('\n')[1]).toMatch(/^Loja Exemplo: 42 2 unidades · 48 3 unidades · Pix/);
+	});
+});
+
 describe('escolha do produto por botão', () => {
 	it('sem o id, mostra um botão por produto; o toque roda o comando', async () => {
 		const { product, source, store } = await seed(env.DB);

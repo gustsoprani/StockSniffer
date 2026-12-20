@@ -1,5 +1,6 @@
 import { normalizeDomain } from '../lib/domain';
 import type { AlertChanges } from './alerts';
+import { mySizesJson } from './sources';
 import { type Product, type SizeState, type SourceState } from './types';
 
 interface ProductRow {
@@ -128,8 +129,8 @@ export async function createTrackedProduct(db: D1Database, input: TrackedProduct
 			.prepare(
 				`INSERT INTO sources (
 				   product_id, store_id, url, size_label, next_check_at, last_checked_at, last_outcome,
-				   price_cents, pix_price_cents, list_price_cents, available, stock, image_url, created_at
-				 ) VALUES (last_insert_rowid(), (SELECT id FROM stores WHERE domain = ?), ?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?, ?, ?)`,
+				   price_cents, pix_price_cents, list_price_cents, available, stock, image_url, my_sizes_json, created_at
+				 ) VALUES (last_insert_rowid(), (SELECT id FROM stores WHERE domain = ?), ?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.bind(
 				domain,
@@ -143,6 +144,7 @@ export async function createTrackedProduct(db: D1Database, input: TrackedProduct
 				state.available ? 1 : 0,
 				state.stock,
 				check.imageUrl,
+				mySizesJson(state),
 				now,
 			),
 		db

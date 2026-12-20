@@ -1,4 +1,13 @@
-import { type LastError, type Outcome, type PriceAnchor, type Source, type SourceState, type Store, parseOutcome } from './types';
+import {
+	type LastError,
+	type Outcome,
+	type PriceAnchor,
+	type SizeReading,
+	type Source,
+	type SourceState,
+	type Store,
+	parseOutcome,
+} from './types';
 
 interface SourceRow {
 	id: number;
@@ -24,6 +33,7 @@ interface SourceRow {
 	jump_seen_at: number | null;
 	anchor_pix_cents: number | null;
 	anchor_card_cents: number | null;
+	my_sizes_json: string | null;
 	created_at: number;
 }
 
@@ -52,6 +62,7 @@ function toSource(row: SourceRow): Source {
 		jumpSeenAt: row.jump_seen_at,
 		anchorPixCents: row.anchor_pix_cents,
 		anchorCardCents: row.anchor_card_cents,
+		mySizes: row.my_sizes_json === null ? null : (JSON.parse(row.my_sizes_json) as SizeReading[]),
 		createdAt: row.created_at,
 	};
 }
@@ -170,7 +181,8 @@ export async function saveCheckSuccess(
 			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, notify_attempts = 0, next_check_at = ?,
 			   price_cents = ?, pix_price_cents = ?, list_price_cents = ?, available = ?, stock = ?,
 			   image_url = COALESCE(?, image_url), size_missing_since = ?, suspect_count = 0, jump_seen_at = NULL,
-			   anchor_pix_cents = COALESCE(?, anchor_pix_cents), anchor_card_cents = COALESCE(?, anchor_card_cents)
+			   anchor_pix_cents = COALESCE(?, anchor_pix_cents), anchor_card_cents = COALESCE(?, anchor_card_cents),
+			   my_sizes_json = ?
 			 WHERE id = ?`,
 		)
 		.bind(
@@ -185,6 +197,7 @@ export async function saveCheckSuccess(
 			check.sizeMissingSince,
 			anchor?.pixCents ?? null,
 			anchor?.cardCents ?? null,
+			mySizesJson(state),
 			sourceId,
 		)
 		.run();
@@ -236,7 +249,7 @@ export async function changeSourceSize(
 				`UPDATE sources SET
 				   size_label = ?, price_cents = NULL, pix_price_cents = NULL, list_price_cents = NULL, available = NULL, stock = NULL,
 				   size_missing_since = NULL, notify_attempts = 0, next_check_at = ?,
-				   anchor_pix_cents = NULL, anchor_card_cents = NULL
+				   anchor_pix_cents = NULL, anchor_card_cents = NULL, my_sizes_json = NULL
 				 WHERE id = ?`,
 			)
 			.bind(sizeLabel, now, source.id),
@@ -376,4 +389,9 @@ export async function reserveSources(db: D1Database, ids: readonly number[], now
 		.bind(until, now, ...ids)
 		.all<{ id: number }>();
 	return results.map((row) => row.id);
+}
+
+/** O JSON de `sources.my_sizes_json`: só na fonte com mais de um tamanho. */
+export function mySizesJson(state: Pick<SourceState, 'sizes'>): string | null {
+	return state.sizes ? JSON.stringify(state.sizes) : null;
 }

@@ -174,11 +174,16 @@ describe('mensagens de loja', () => {
 });
 
 describe('sourceAlertMessage com vários tamanhos', () => {
-	it('o cabeçalho lista os tamanhos e o alerta diz qual tem estoque', () => {
+	it('o cabeçalho lista os tamanhos e o alerta mostra cada um com o seu estoque, sem a soma', () => {
 		const ctx = { ...CTX, source: { ...CTX.source, sizeLabel: 'GG|XG' } };
-		const { html } = sourceAlertMessage(ctx, { ...STATE, availableSizes: ['XG'] }, [{ type: 'restock' }]);
+		const sizes = [
+			{ label: 'GG', available: false, stock: null },
+			{ label: 'XG', available: true, stock: 2 },
+		];
+		const { html } = sourceAlertMessage(ctx, { ...STATE, stock: 2, availableSizes: ['XG'], sizes }, [{ type: 'restock' }]);
 		expect(html).toContain('Loja Exemplo · tamanhos GG, XG');
-		expect(html).toContain('Com estoque: XG');
+		expect(html).toContain('Tamanhos: GG esgotado · XG 2 unidades');
+		expect(html).not.toContain('Estoque:');
 		expect(sourceAlertMessage(ctx, STATE, [{ type: 'restock', sizes: ['XG'] }]).html).toContain('Voltou ao estoque: XG');
 	});
 });
