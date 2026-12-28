@@ -133,7 +133,7 @@ function checkLog(check: CheckReport, now: number) {
 }
 
 function storeLog(check: StoreCheckReport, now: number) {
-	const { storeId, verdict, reason, linkCount, change, nextCheckAt, storeBlock, storeReleased } = check;
+	const { storeId, verdict, reason, linkCount, probe, change, nextCheckAt, storeBlock, storeReleased } = check;
 	const nextCheckInMin = nextCheckAt === null ? null : minutesUntil(nextCheckAt, now);
 	return {
 		message: 'loja',
@@ -141,6 +141,7 @@ function storeLog(check: StoreCheckReport, now: number) {
 		verdict,
 		reason,
 		linkCount,
+		probe,
 		change,
 		nextCheckInMin,
 		storeBlock: blockLog(storeBlock, now),

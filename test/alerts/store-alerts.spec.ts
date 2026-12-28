@@ -35,9 +35,16 @@ function deps(fetcher: PageFetcher, notify: Notifier): CheckDeps {
 	return { fetcher, random: () => 0.5, notify };
 }
 
+/** A fonte do seed redirecionou: sem suspeita, a home sozinha não fecha a loja. */
+async function seedSuspect() {
+	const seeded = await seed(env.DB);
+	await env.DB.prepare("UPDATE sources SET last_outcome = 'store_closed' WHERE id = ?").bind(seeded.source.id).run();
+	return seeded;
+}
+
 describe('alertas de loja', () => {
 	it('loja fechou: avisa uma vez, com a página de bloqueio', async () => {
-		const { store } = await seed(env.DB);
+		const { store } = await seedSuspect();
 		const bot = telegram();
 		const t = Date.UTC(2026, 11, 8, 21, 39);
 
@@ -53,7 +60,7 @@ describe('alertas de loja', () => {
 	});
 
 	it('se o Telegram falhar no fechamento, a checagem seguinte da home manda', async () => {
-		const { store } = await seed(env.DB);
+		const { store } = await seedSuspect();
 		const bot = telegram();
 		bot.setFail(true);
 		expect((await checkStore(env.DB, store.id, NOW, deps(fechada, bot.notify))).alerts).toMatchObject({ error: expect.any(String) });
@@ -65,7 +72,7 @@ describe('alertas de loja', () => {
 	});
 
 	it('loja reabriu: diz quanto tempo ficou fechada e libera o alerta de fechada', async () => {
-		const { store } = await seed(env.DB);
+		const { store } = await seedSuspect();
 		const bot = telegram();
 		await checkStore(env.DB, store.id, NOW, deps(fechada, bot.notify));
 

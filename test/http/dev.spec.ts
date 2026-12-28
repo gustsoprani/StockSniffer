@@ -76,8 +76,8 @@ describe('rotas /dev/*', () => {
 		const { store } = await seed(env.DB);
 		const response = await handleRequest(request(`/dev/store/${store.id}`, { token: TOKEN }), devEnv(), DEPS);
 		expect(response.status).toBe(200);
-		// O buscador falso devolve a fixture de produto também para a home; reduzida, ela não tem links, então a loja fecha.
-		expect(await response.json<StoreCheckReport>()).toMatchObject({ storeId: store.id, verdict: 'closed', change: 'closed' });
+		// O buscador falso devolve a fixture de produto também para a home; reduzida, ela não tem links. Sem peça suspeita, a loja não fecha.
+		expect(await response.json<StoreCheckReport>()).toMatchObject({ storeId: store.id, verdict: 'closed', change: 'none' });
 		expect((await handleRequest(request('/dev/store/999', { token: TOKEN }), devEnv(), DEPS)).status).toBe(404);
 		expect((await handleRequest(request(`/dev/store/${store.id}`, { method: 'GET', token: TOKEN }), devEnv(), DEPS)).status).toBe(405);
 	});

@@ -7,7 +7,7 @@ import { listActiveAlertTypes } from '../../src/db/alerts';
 import { getPendingAction, setPendingAction } from '../../src/db/pending';
 import { createProduct, createTrackedProduct, listProducts } from '../../src/db/products';
 import { createSource, getSourceByUrl } from '../../src/db/sources';
-import { blockStore, createStore, getStore, getStoreByDomain } from '../../src/db/stores';
+import { blockStore, closeStore, createStore, getStore, getStoreByDomain } from '../../src/db/stores';
 import type { PageFetcher } from '../../src/fetcher';
 import { getAdapter } from '../../src/stores/registry';
 import { productName } from '../../src/telegram/add';
@@ -25,21 +25,24 @@ const MINUTE = 60 * 1000;
 
 const URL_PRODUTO = 'https://www.loja-uoou.com.br/produto/calca-teste-escura';
 
+const SENHA = 'https://www.loja-uoou.com.br/senha';
+
 /** og:image da fixture parcial. */
 const PHOTO =
 	'https://adaptive-images.uooucdn.com.br/tr:w-1100,h-1594,c-at_max,pr-true,q-90/a00001-teste00001/pv/00/00/00/00000000000000000000000001.jpg';
 
 const PRICES = 'Pix R$ 190,00 · cartão R$ 200,00';
 
-/** Bot falso e prévia que lê a fixture no lugar da loja, como o Durable Object faria. */
-function setup(html: string | ((url: string) => string) = parcial, status = 200) {
+/** Bot falso e prévia que lê a fixture no lugar da loja, como o Durable Object faria. Com `finalUrl`, a página redireciona. */
+function setup(html: string | ((url: string) => string) = parcial, status = 200, finalUrl?: string) {
 	const telegram = fakeBot();
 	const previewed: string[] = [];
 	const adapterIds: Array<string | undefined> = [];
 	const fetched: string[] = [];
 	const fetcher: PageFetcher = async (url) => {
 		fetched.push(url);
-		return { requestedUrl: url, finalUrl: url, status, headers: new Headers(), html: typeof html === 'function' ? html(url) : html };
+		const body = typeof html === 'function' ? html(url) : html;
+		return { requestedUrl: url, finalUrl: finalUrl ?? url, status, headers: new Headers(), html: body };
 	};
 	const ctx: BotContext = {
 		db: env.DB,
@@ -260,15 +263,40 @@ describe('/add: prévia', () => {
 		expect(s.previewed).toEqual([]);
 	});
 
-	it('loja fechada: não busca a página, que seria a de bloqueio', async () => {
-		const store = await seedUoouStore();
-		await env.DB.prepare(`UPDATE stores SET status = 'closed', status_since = ? WHERE id = ?`)
-			.bind(NOW - 60 * MINUTE, store.id)
-			.run();
-		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}`);
-		expect(s.sent.map((m) => m.html)).toEqual(['A loja Loja Uoou está fechada desde 30/11 às 08:00. Tente de novo quando ela reabrir.']);
-		expect(s.previewed).toEqual([]);
+	describe('loja fechada', () => {
+		async function seedClosedStore() {
+			const store = await seedUoouStore();
+			await closeStore(env.DB, store.id, { closedUrl: SENHA, nextCheckAt: NOW - 45 * MINUTE }, NOW - 60 * MINUTE);
+			return store;
+		}
+
+		it('a página ainda redireciona: diz desde quando ela está fechada', async () => {
+			const store = await seedClosedStore();
+			const s = setup('<title>Acesso restrito</title>', 200, SENHA);
+			await s.run(`/add ${URL_PRODUTO}`);
+			expect(s.previewed).toEqual([URL_PRODUTO]);
+			expect(s.sent.map((m) => m.html)).toEqual(['A loja Loja Uoou está fechada desde 30/11 às 08:00. Tente de novo quando ela reabrir.']);
+			expect((await getStore(env.DB, store.id))?.status).toBe('closed');
+		});
+
+		it('a peça abre: a loja reabre, com o aviso, e o cadastro segue', async () => {
+			const store = await seedClosedStore();
+			const s = setup();
+			await s.run(`/add ${URL_PRODUTO}`);
+			expect(s.sent).toHaveLength(2);
+			expect(s.sent[0].html).toContain('<b>Loja reabriu: Loja Uoou</b>');
+			expect(s.sent[1].html).toContain('Marque o seu tamanho');
+			expect(await getStore(env.DB, store.id)).toMatchObject({ status: 'open', statusSince: NOW, closedUrl: null });
+			expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({ kind: 'add_size' });
+		});
+
+		it('a página não existe: diz o motivo, e a loja continua fechada', async () => {
+			const store = await seedClosedStore();
+			const s = setup('', 404);
+			await s.run(`/add ${URL_PRODUTO}`);
+			expect(s.sent.map((m) => m.html)).toEqual(['A página não existe. Confira o link (HTTP 404). Nada foi cadastrado.']);
+			expect((await getStore(env.DB, store.id))?.status).toBe('closed');
+		});
 	});
 
 	it('loja bloqueando o robô: espera o fim do bloqueio antes de visitar', async () => {
@@ -617,9 +645,14 @@ describe('createTrackedProduct', () => {
 		expect((await getStore(env.DB, store.id))?.lastReadAt).toBe(NOW);
 	});
 
-	it('loja nova já nasce com a leitura da prévia', async () => {
+	it('loja nova já nasce com a leitura da prévia e com a home vencida, para guardar a referência', async () => {
 		await createTrackedProduct(env.DB, { ...input, check: { ...input.check, checkedAt: NOW - MINUTE } }, NOW);
-		expect((await getStoreByDomain(env.DB, 'loja-uoou.com.br'))?.lastReadAt).toBe(NOW - MINUTE);
+		expect(await getStoreByDomain(env.DB, 'loja-uoou.com.br')).toMatchObject({ lastReadAt: NOW - MINUTE, nextCheckAt: NOW });
+
+		// A segunda peça da mesma loja não marca a home de novo.
+		await env.DB.prepare('UPDATE stores SET next_check_at = NULL').run();
+		await createTrackedProduct(env.DB, { ...input, url: `${URL_PRODUTO}-2` }, NOW + MINUTE);
+		expect((await getStoreByDomain(env.DB, 'loja-uoou.com.br'))?.nextCheckAt).toBeNull();
 	});
 
 	it('com a URL repetida, nada fica gravado, nem o produto', async () => {

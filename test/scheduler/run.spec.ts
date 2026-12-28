@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { CheckDeps } from '../../src/check/check-source';
 import { RESERVATION_MS } from '../../src/config';
 import { createSource, getSource } from '../../src/db/sources';
-import { closeStore, createStore, getStore } from '../../src/db/stores';
-import { createProduct, setProductActive } from '../../src/db/products';
+import { closeStore, createStore, getStore, getStoreByDomain } from '../../src/db/stores';
+import { createProduct, createTrackedProduct, setProductActive } from '../../src/db/products';
 import { runDailyReport } from '../../src/report/run';
 import { runDueChecks } from '../../src/scheduler/run';
 import { homeHtml } from '../check/home-html';
@@ -124,7 +124,7 @@ describe('runDueChecks: estado da loja', () => {
 		const { store, product, source } = await seed(env.DB);
 		const removed = 'https://www.loja-exemplo.com.br/produto/removida';
 		await createSource(env.DB, { productId: product.id, storeId: store.id, url: removed, sizeLabel: '42' }, NOW);
-		const home = 'https://loja-exemplo.com.br/';
+		const home = 'https://www.loja-exemplo.com.br/';
 		const visits = new Map<string, number>();
 		const sent: string[] = [];
 		const deps: CheckDeps = {
@@ -152,9 +152,96 @@ describe('runDueChecks: estado da loja', () => {
 	}, 30_000);
 });
 
+it('runDueChecks: a loja nova tem a home visitada no minuto seguinte ao cadastro, para guardar a referência', async () => {
+	const input = {
+		name: 'Calça',
+		sizeLabel: '42',
+		targetPriceCents: null,
+		url: 'https://www.loja-nova.com.br/produto/calca-teste',
+		store: { domain: 'loja-nova.com.br', adapterId: 'uoou', name: 'Loja Nova' },
+		check: {
+			checkedAt: NOW,
+			state: { priceCents: 20000, pixPriceCents: null, listPriceCents: null, available: true, stock: 5 },
+			sizes: [{ label: '42', available: true, stock: 5 }],
+			imageUrl: null,
+			nextCheckAt: NOW + 30 * MINUTE,
+			alerts: [],
+		},
+	};
+	await createTrackedProduct(env.DB, input, NOW);
+	const report = await runDueChecks(env.DB, NOW + MINUTE, WITH_HOME);
+	expect(report.stores).toMatchObject([{ verdict: 'open', change: 'none', nextCheckAt: null }]);
+	expect(await getStoreByDomain(env.DB, 'loja-nova.com.br')).toMatchObject({
+		homeFinalUrl: 'https://www.loja-nova.com.br/',
+		homeLinkCount: 40,
+		nextCheckAt: null,
+	});
+});
+
+/** Do Cron ao Telegram, com a home que passou a ter poucos links: para a regra, a loja está sempre fechada. */
+describe('runDueChecks: home que parece fechada para sempre', () => {
+	const HOME = 'https://www.loja-exemplo.com.br/';
+	const REMOVED = `${HOME}produto/removida`;
+	const HOUR = 60 * MINUTE;
+
+	async function setup() {
+		const { store } = await seed(env.DB);
+		const product = await createProduct(env.DB, { name: 'Peça removida', desiredSize: '42' }, NOW);
+		await createSource(env.DB, { productId: product.id, storeId: store.id, url: REMOVED, sizeLabel: '42' }, NOW);
+		const site = { closed: false, homeLinks: 40, removed: false, html: parcial };
+		/** O título de cada mensagem mandada. */
+		const sent: string[] = [];
+		const fetcher: CheckDeps['fetcher'] = async (url) => {
+			const page = await DEPS.fetcher(url);
+			if (site.closed) return { ...page, finalUrl: `${HOME}senha`, html: '<title>Acesso restrito</title>' };
+			if (url === HOME) return { ...page, html: homeHtml(site.homeLinks) };
+			return url === REMOVED && site.removed ? { ...page, finalUrl: HOME, html: homeHtml(site.homeLinks) } : { ...page, html: site.html };
+		};
+		const notify: NonNullable<CheckDeps['notify']> = async (message) => {
+			sent.push(message.html.split('\n')[0]);
+		};
+		// Sorteio que se espalha por [0, 1) e dá sempre a mesma sequência.
+		let drawn = 0;
+		const random = () => (drawn = (drawn + 0.618) % 1);
+		let at = NOW;
+		/** De 5 em 5 min, e não a cada minuto como o Cron: dá o mesmo resultado e roda mais rápido. */
+		const run = async (ms: number) => {
+			for (const end = at + ms; at < end; at += 5 * MINUTE) await runDueChecks(env.DB, at, { fetcher, random, notify });
+		};
+		return { store, site, sent, run };
+	}
+
+	it('loja que fecha e volta com a home nova: um aviso de cada, e a queda de preço chega', async () => {
+		const { store, site, sent, run } = await setup();
+		await run(2 * HOUR);
+		site.closed = true;
+		await run(6 * HOUR);
+		expect(sent).toEqual(['<b>Loja fechou: Loja Exemplo</b>']);
+
+		Object.assign(site, { closed: false, homeLinks: 8, removed: true });
+		await run(12 * HOUR);
+		expect(sent.slice(1)).toEqual(['<b>Loja reabriu: Loja Exemplo</b>', '<b>Fonte com problema: Peça removida</b>']);
+		expect((await getStore(env.DB, store.id))?.status).toBe('open');
+
+		site.html = parcial.replaceAll('R$ 190,00', 'R$ 170,00');
+		await run(2 * HOUR);
+		expect(sent.slice(3)).toHaveLength(1);
+		expect(sent[3]).toContain('Calça de teste');
+	}, 30_000);
+
+	it('uma peça removida e outra lida: a loja nunca é dada como fechada', async () => {
+		const { store, site, sent, run } = await setup();
+		await run(HOUR);
+		Object.assign(site, { homeLinks: 8, removed: true });
+		await run(24 * HOUR);
+		expect(sent).toEqual(['<b>Fonte com problema: Peça removida</b>']);
+		expect(await getStore(env.DB, store.id)).toMatchObject({ status: 'open', statusSince: NOW });
+	}, 30_000);
+});
+
 /** Do Cron ao Telegram, com um link que redireciona para a home e outro que segue a loja. */
 describe('runDueChecks: link que redireciona', () => {
-	const HOME = 'https://loja-exemplo.com.br/';
+	const HOME = 'https://www.loja-exemplo.com.br/';
 	const REMOVED = 'https://www.loja-exemplo.com.br/produto/removida';
 	const HEALTHY = { url: 'https://example.com/hook', pendingUpdateCount: 0, lastErrorAt: null, lastErrorMessage: null };
 	const DAY = 24 * 60 * MINUTE;

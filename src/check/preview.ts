@@ -4,6 +4,7 @@ import { detectAdapter } from '../stores/registry';
 import type { ProductSnapshot, StoreAdapter } from '../stores/types';
 import { type ClassifiedFailure, classify } from './classify';
 import { fetchResult } from './deps';
+import { readProduct } from './read-product';
 
 /** A página de uma peça lida antes do cadastro. */
 export type Preview =
@@ -49,8 +50,7 @@ export async function previewPage(url: string, adapter: StoreAdapter | undefined
 }
 
 async function readData(url: string, adapter: StoreAdapter, fetcher: PageFetcher, siteName: string | null): Promise<Preview> {
-	const target = adapter.dataUrl!(url);
-	const classified = classify(await fetchResult(fetcher, target), target, adapter);
+	const classified = await readProduct(url, adapter, fetcher);
 	if (classified.outcome !== 'ok') return classified;
 	return { outcome: 'ok', adapterId: adapter.id, snapshot: classified.snapshot, siteName };
 }

@@ -355,12 +355,12 @@ export async function countWatchedSources(db: D1Database, storeId: number): Prom
 	return row?.n ?? 0;
 }
 
-/** Fontes ativas da loja, de produto ativo, cuja última checagem deu `store_closed`. */
-export async function listClosedSuspects(db: D1Database, storeId: number): Promise<Source[]> {
+/** Fontes ativas da loja, de produto ativo. */
+export async function listWatchedSources(db: D1Database, storeId: number): Promise<Source[]> {
 	const { results } = await db
 		.prepare(
 			`SELECT s.* FROM sources s JOIN products p ON p.id = s.product_id
-			 WHERE s.store_id = ? AND s.active = 1 AND p.active = 1 AND s.last_outcome = 'store_closed' ORDER BY s.id`,
+			 WHERE s.store_id = ? AND s.active = 1 AND p.active = 1 ORDER BY s.id`,
 		)
 		.bind(storeId)
 		.all<SourceRow>();
@@ -368,9 +368,9 @@ export async function listClosedSuspects(db: D1Database, storeId: number): Promi
 }
 
 /**
- * A home mostrou a loja aberta: a suspeita dessas fontes vira `unknown_page`,
- * agora contando como falha. O `last_error` da checagem que levantou a
- * suspeita continua lá (status, URL final e título).
+ * A loja está aberta: a suspeita dessas fontes vira `unknown_page`, agora
+ * contando como falha. O `last_error` da checagem que levantou a suspeita
+ * continua lá (status, URL final e título).
  */
 export async function markSuspectsUnknown(
 	db: D1Database,

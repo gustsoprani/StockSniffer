@@ -3,6 +3,8 @@
  * um passo e outro, o bot guarda a conversa em `pending_actions`, e um comando
  * qualquer (ou o /cancelar) encerra o cadastro sem gravar nada.
  */
+import { sendStoreReopenedAlert } from '../alerts/send';
+import { showsStoreOpen } from '../check/classify';
 import { planFirstCheck } from '../check/first-check';
 import type { Preview } from '../check/preview';
 import { findSize, toSourceState } from '../check/source-state';
@@ -10,7 +12,7 @@ import { PENDING_ACTION_TTL_MS } from '../config';
 import { type AddDraft, type PendingAction, clearPendingAction, getPendingAction, setPendingAction } from '../db/pending';
 import { createTrackedProduct, getProduct } from '../db/products';
 import { getSourceByUrl, listSourcesWithStore } from '../db/sources';
-import { getStoreByDomain } from '../db/stores';
+import { getStoreByDomain, reopenStore } from '../db/stores';
 import { normalizeDomain } from '../lib/domain';
 import { parsePriceInput } from '../lib/money';
 import { joinSizeLabels, sizeLabelText } from '../lib/size-label';
@@ -55,10 +57,6 @@ export async function startAdd(message: string, ctx: BotContext): Promise<Reply>
 	if (existing) return existing;
 	const domain = normalizeDomain(url);
 	const store = await getStoreByDomain(db, domain);
-	if (store?.status === 'closed') {
-		// A página daria a de bloqueio. Quem acompanha a loja fechada é a checagem da home.
-		return text(`A loja ${store.name} está fechada desde ${formatDateTime(store.statusSince)}. Tente de novo quando ela reabrir.`);
-	}
 	if (store && store.blockedUntil !== null && store.blockedUntil > now) {
 		// Visitar antes do fim da espera só insiste no bloqueio.
 		return text(`A loja ${store.name} está bloqueando o robô até ${formatDateTime(store.blockedUntil)}. Tente de novo depois disso.`);
@@ -74,6 +72,16 @@ export async function startAdd(message: string, ctx: BotContext): Promise<Reply>
 	}
 	if (preview.outcome === 'unsupported') {
 		return text(`A loja ${domain} ainda não é suportada: a página não é de nenhuma plataforma que o bot conhece. Nada foi cadastrado.`);
+	}
+	if (store?.status === 'closed') {
+		// A home de uma loja fechada sem peça ativa não é checada, então a reabertura pode aparecer primeiro aqui (v2.19).
+		if (showsStoreOpen(preview.outcome)) {
+			if (await reopenStore(db, store.id, null, now)) {
+				await sendStoreReopenedAlert(db, store, store.statusSince, ctx.bot.send, now);
+			}
+		} else if (preview.outcome === 'store_closed') {
+			return text(`A loja ${store.name} está fechada desde ${formatDateTime(store.statusSince)}. Tente de novo quando ela reabrir.`);
+		}
 	}
 	if (preview.outcome !== 'ok') return previewFailureMessage(preview);
 
