@@ -1,7 +1,7 @@
 /**
- * Bloqueio do robô por loja (v2.7). Vale igual para a página de uma peça e
- * para a home: a loja inteira espera, e qualquer resposta que não seja
- * bloqueio tira ela da espera.
+ * Bloqueio do robô por loja (v2.7). Quem põe a loja inteira em espera é a
+ * página de uma peça ou, com a loja fechada, a home. Qualquer resposta que não
+ * seja bloqueio tira ela da espera.
  */
 import { clearAlert } from '../db/alerts';
 import { blockStore, clearStoreBlock, markStoreRead } from '../db/stores';

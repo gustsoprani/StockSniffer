@@ -14,7 +14,7 @@ export type HomeVerdict =
 	| { verdict: 'closed'; reason: string; finalUrl: string }
 	/** Não deu para avaliar (rede, 5xx): o estado da loja fica como está. */
 	| { verdict: 'unknown'; reason: string }
-	/** A home bloqueou o robô: o estado também fica, e a loja entra em espera. `retryAfter` é o header, como veio. */
+	/** A home bloqueou o robô: o estado da loja também fica como está. `retryAfter` é o header, como veio. */
 	| { verdict: 'blocked'; reason: string; retryAfter?: string };
 
 /** O que a decisão usa da loja: o domínio e a referência guardada. */

@@ -202,11 +202,12 @@ describe('checkStore: home bloqueando o robô', () => {
 		return { sent, notify };
 	}
 
-	it('põe a loja em espera, e a home só volta no fim dela', async () => {
+	it('loja aberta: adia só a home, sem pôr a loja em espera nem avisar', async () => {
 		const { store, source } = await seedSuspect();
 		const t = NOW + MINUTE;
 		const until = t + 30 * MINUTE;
-		const report = await checkStore(env.DB, store.id, t, deps(bloqueada()));
+		const bot = telegram();
+		const report = await checkStore(env.DB, store.id, t, { ...deps(bloqueada()), notify: bot.notify });
 
 		expect(report).toEqual({
 			storeId: store.id,
@@ -214,19 +215,30 @@ describe('checkStore: home bloqueando o robô', () => {
 			reason: 'HTTP 429',
 			change: 'none',
 			nextCheckAt: until,
-			storeBlock: { streak: 1, until },
 		});
-		expect(await getStore(env.DB, store.id)).toMatchObject({ status: 'open', blockStreak: 1, blockedUntil: until, nextCheckAt: until });
+		expect(bot.sent).toEqual([]);
+		expect(await getStore(env.DB, store.id)).toMatchObject({ status: 'open', blockStreak: 0, blockedUntil: null, nextCheckAt: until });
 		// A suspeita continua: o bloqueio não diz se a loja fechou.
 		expect((await getSource(env.DB, source.id))?.lastOutcome).toBe('store_closed');
 		expect(await listDueStores(env.DB, until - 1, 10)).toEqual([]);
 		expect(await listDueStores(env.DB, until, 10)).toEqual([store.id]);
 	});
 
-	it('espera pelo menos o que o Retry-After pede', async () => {
-		const { store } = await seedClosed();
+	it.each([
+		['aberta', seedSuspect],
+		['fechada', seedClosed],
+	])('loja %s: espera pelo menos o que o Retry-After pede', async (_status, seedStore) => {
+		const { store } = await seedStore();
 		const report = await checkStore(env.DB, store.id, NOW, deps(bloqueada(new Headers({ 'Retry-After': '7200' }))));
 		expect(report.nextCheckAt).toBe(NOW + 120 * MINUTE);
+	});
+
+	it('loja aberta: a suspeita que se repete não antecipa a home já marcada', async () => {
+		const { store, source } = await seedSuspect();
+		await checkStore(env.DB, store.id, NOW, deps(bloqueada(new Headers({ 'Retry-After': '7200' }))));
+		const again = await checkSource(env.DB, source.id, NOW + 15 * MINUTE, fechada());
+		expect(again.outcome).toBe('store_closed');
+		expect((await getStore(env.DB, store.id))?.nextCheckAt).toBe(NOW + 120 * MINUTE);
 	});
 
 	it('loja fechada: na 6ª tentativa seguida sai um alerta só, que diz que o robô não vê a reabertura', async () => {
@@ -261,11 +273,11 @@ describe('checkStore: home bloqueando o robô', () => {
 		expect((await listDueSources(env.DB, at, 10)).map((s) => s.id)).toEqual([source.id]);
 	});
 
-	it('home e página da peça somam na mesma sequência de bloqueios', async () => {
+	it('loja aberta já em espera por uma peça: a home não soma na sequência', async () => {
 		const { store, source } = await seed(env.DB);
-		await checkSource(env.DB, source.id, NOW, deps(bloqueada()));
-		const report = await checkStore(env.DB, store.id, NOW + 30 * MINUTE, deps(bloqueada()));
-		expect(report.storeBlock).toEqual({ streak: 2, until: NOW + 90 * MINUTE });
+		const block = (await checkSource(env.DB, source.id, NOW, deps(bloqueada()))).storeBlock!;
+		await checkStore(env.DB, store.id, block.until, deps(bloqueada()));
+		expect(await getStore(env.DB, store.id)).toMatchObject({ blockStreak: 1, blockedUntil: block.until });
 	});
 });
 

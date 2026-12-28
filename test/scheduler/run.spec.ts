@@ -7,7 +7,7 @@ import { createSource, getSource } from '../../src/db/sources';
 import { closeStore, createStore, getStore } from '../../src/db/stores';
 import { runDueChecks } from '../../src/scheduler/run';
 import { homeHtml } from '../check/home-html';
-import { NOW } from '../db/helpers';
+import { NOW, seed } from '../db/helpers';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
 const MINUTE = 60 * 1000;
@@ -118,4 +118,35 @@ describe('runDueChecks: estado da loja', () => {
 		expect(rodada.stores).toEqual([]);
 		expect(rodada.checked.map((r) => r.sourceId)).toEqual([d.id, a2.id, a1.id]);
 	});
+
+	it('home bloqueada com a loja aberta: as outras peças seguem no intervalo normal', async () => {
+		const { store, product, source } = await seed(env.DB);
+		const removed = 'https://www.loja-exemplo.com.br/produto/removida';
+		await createSource(env.DB, { productId: product.id, storeId: store.id, url: removed, sizeLabel: '42' }, NOW);
+		const home = 'https://loja-exemplo.com.br/';
+		const visits = new Map<string, number>();
+		const sent: string[] = [];
+		const deps: CheckDeps = {
+			random: () => 0.5,
+			notify: async (message) => {
+				sent.push(message.html);
+			},
+			fetcher: async (url) => {
+				visits.set(url, (visits.get(url) ?? 0) + 1);
+				const page = await DEPS.fetcher(url);
+				if (url === removed) return { ...page, finalUrl: home, html: homeHtml(40) };
+				return url === home ? { ...page, status: 429, html: '' } : page;
+			},
+		};
+
+		// Um dia do Cron, minuto a minuto.
+		for (let i = 0; i < 24 * 60; i++) await runDueChecks(env.DB, NOW + i * MINUTE, deps);
+
+		// A cada 10 min, porque a fixture tem estoque baixo.
+		expect(visits.get(source.url)).toBeGreaterThanOrEqual(140);
+		// A cada 30 min, e não a cada nova suspeita (15 min).
+		expect(visits.get(home)).toBeLessThanOrEqual(48);
+		expect(await getStore(env.DB, store.id)).toMatchObject({ status: 'open', blockStreak: 0, blockedUntil: null });
+		expect(sent).toEqual([]);
+	}, 30_000);
 });

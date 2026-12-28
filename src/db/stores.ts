@@ -71,13 +71,14 @@ export async function getStore(db: D1Database, id: number): Promise<Store | null
 /**
  * Marca uma suspeita de loja fechada: o next_check_at da loja vai para `now`,
  * e a próxima execução confere a home. Não faz nada com a loja já fechada, nem
- * adia uma conferência já marcada para antes.
+ * com a conferência já marcada: a suspeita se repete a cada checagem da fonte, e
+ * antecipar passaria por cima da espera de uma home que bloqueia o robô.
  */
 export async function requestClosureCheck(db: D1Database, storeId: number, now: number): Promise<void> {
 	await db
 		.prepare(
 			`UPDATE stores SET next_check_at = ?1
-			 WHERE id = ?2 AND status = 'open' AND (next_check_at IS NULL OR next_check_at > ?1)`,
+			 WHERE id = ?2 AND status = 'open' AND next_check_at IS NULL`,
 		)
 		.bind(now, storeId)
 		.run();
