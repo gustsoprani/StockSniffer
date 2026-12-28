@@ -102,8 +102,8 @@ async function pickProduct(command: PickableCommand, { db }: BotContext): Promis
 }
 
 /** O painel: a primeira página da lista, com um botão por produto. */
-async function list(_args: string[], { db }: BotContext): Promise<Reply> {
-	return listPageMessage(await loadProductViews(db), 0);
+async function list(_args: string[], { db, now }: BotContext): Promise<Reply> {
+	return listPageMessage(await loadProductViews(db), 0, now);
 }
 
 async function status(product: Product, _args: string[], { db, now }: BotContext): Promise<Reply> {
@@ -111,8 +111,8 @@ async function status(product: Product, _args: string[], { db, now }: BotContext
 	return productStatusMessage(view, alerts, now);
 }
 
-async function history(product: Product, _args: string[], { db }: BotContext): Promise<Reply> {
-	return historyMessage(product, await loadHistories(db, product));
+async function history(product: Product, _args: string[], { db, now }: BotContext): Promise<Reply> {
+	return historyMessage(product, await loadHistories(db, product, now));
 }
 
 async function check(product: Product, _args: string[], ctx: BotContext): Promise<Reply> {

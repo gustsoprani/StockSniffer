@@ -18,7 +18,7 @@ import {
 	storeClosedMessage,
 	storeReopenedMessage,
 } from './messages';
-import { type MissingSizes, planSourceAlerts } from './rules';
+import { type MissingSizes, type NewBaseline, planSourceAlerts } from './rules';
 
 /** O que uma checagem mandou, ou tentou mandar, para o Telegram. */
 export interface AlertReport {
@@ -70,8 +70,8 @@ export interface PageReading {
 	previousAvailableSizes?: readonly string[] | null;
 	/** Meus tamanhos fora da página. */
 	sizes?: MissingSizes;
-	/** A leitura virou a base depois de leituras suspeitas seguidas, com o motivo. Ela não é comparada com o estado anterior. */
-	newBaseline?: string;
+	/** A leitura virou a base depois de leituras suspeitas seguidas. */
+	newBaseline?: NewBaseline;
 }
 
 /**
@@ -89,11 +89,11 @@ export async function sendSourceAlerts(
 ): Promise<SourceAlertResult> {
 	const [product, history, active] = await Promise.all([
 		requireProduct(db, source),
-		getPriceHistory(db, source.id),
+		getPriceHistory(db, source.id, now),
 		listActiveAlertTypes(db, 'source', source.id),
 	]);
 	const plan = planSourceAlerts({
-		previous: page.newBaseline === undefined ? previousState(source) : null,
+		previous: previousState(source),
 		current: state,
 		targetPriceCents: product.targetPriceCents,
 		history,

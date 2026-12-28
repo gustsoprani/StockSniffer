@@ -97,7 +97,7 @@ export function storeBlockedUntil(
 	return askedMs === null ? backoffAt : Math.max(backoffAt, now + Math.min(askedMs, FAILURE_BACKOFF_MAX_MS));
 }
 
-/** Segunda leitura de um salto de valor (v2.6): 2 a 3 min depois. */
+/** Segunda leitura de um salto de valor (v2.6) ou de uma grade com ids novos (v2.20): 2 a 3 min depois. */
 export function jumpRecheckAt(now: number, random: () => number): number {
 	return now + withJitter(JUMP_RECHECK_MS, random);
 }

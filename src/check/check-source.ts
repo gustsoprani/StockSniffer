@@ -19,7 +19,7 @@ import type { ProductSnapshot, StoreAdapter } from '../stores/types';
 import type { ClassifiedFailure } from './classify';
 import { type CheckDeps, loggedHeaders, resolveDeps } from './deps';
 import { readProduct } from './read-product';
-import { type ValueJump, jumpValue, suspectReading, valueJump } from './reading-checks';
+import { type SuspectReading, type ValueJump, jumpValue, suspectReading, valueJump } from './reading-checks';
 import { availableSizeLabels, missingSizeLabels, mySizeReadings, shouldRecordSnapshot, toSourceState } from './source-state';
 import { type StoreBlock, holdStore, recordStoreRead } from './store-block';
 
@@ -47,7 +47,7 @@ export interface CheckReport {
 	headers?: Record<string, string>;
 	/** Salto de valor na leitura. Sem confirmação, ela não valeu e a segunda vem em 2 a 3 min. */
 	jump?: { type: ValueJump; confirmed: boolean };
-	/** A leitura virou a base depois de SUSPECT_ACCEPT_AT leituras seguidas que não batiam com a anterior. */
+	/** A leitura não batia com a anterior, se repetiu e virou a base. */
 	newBaseline?: boolean;
 	/** A loja bloqueou o robô: a loja inteira fica em espera. */
 	storeBlock?: StoreBlock;
@@ -109,13 +109,18 @@ async function checkReading(db: D1Database, ctx: CheckContext, snapshot: Product
 	const latest = await getLatestSnapshot(db, source.id);
 	const suspect = latest ? suspectReading(latest.sizes, snapshot.sizes) : null;
 	if (suspect === null) return saveReading(db, ctx, snapshot, latest);
-	// Leitura que não bate com a anterior: sem alerta e sem estado novo, até ela se repetir SUSPECT_ACCEPT_AT vezes.
+	// Leitura que não bate com a anterior: sem alerta e sem estado novo, até ela se repetir. Com ids novos, a segunda vem
+	// em 2 a 3 min e já vale, porque pode ser uma reposição curta; página que troca de id a cada leitura não ganha visita
+	// a mais e, como a grade sem tamanho em comum, espera SUSPECT_ACCEPT_AT.
 	const suspectCount = source.suspectCount + 1;
-	if (suspectCount < SUSPECT_ACCEPT_AT) {
-		const error = { message: suspect, title: snapshot.title };
-		return saveFailure(db, ctx, { outcome: 'suspect', error }, suspectCount);
+	const { reason, variantIds } = suspect;
+	const repeated = variantIds !== undefined && source.lastError?.variantIds === variantIds;
+	if (!repeated && suspectCount < SUSPECT_ACCEPT_AT) {
+		const recheckAt = variantIds !== undefined && suspectCount === 1 ? jumpRecheckAt(ctx.now, ctx.deps.random) : undefined;
+		const error = { message: reason, title: snapshot.title, variantIds };
+		return saveFailure(db, ctx, { outcome: 'suspect', error }, { suspectCount, recheckAt });
 	}
-	return saveReading(db, ctx, snapshot, latest, { reason: suspect, suspectCount });
+	return saveReading(db, ctx, snapshot, latest, { suspect, suspectCount });
 }
 
 /**
@@ -128,9 +133,9 @@ function jumpConfirmed(source: Source, seen: string | null, now: number): boolea
 	return source.jumpSeenValue === seen || now - source.jumpSeenAt >= JUMP_CONFIRM_MAX_MS;
 }
 
-/** A leitura que virou a base depois de leituras suspeitas seguidas: o motivo e quantas foram. */
-interface NewBaseline {
-	reason: string;
+/** A leitura que virou a base depois de leituras suspeitas seguidas: o que não batia e quantas foram. */
+interface AcceptedReading {
+	suspect: SuspectReading;
 	suspectCount: number;
 }
 
@@ -139,7 +144,7 @@ async function saveReading(
 	{ source, store, adapter, deps, now }: CheckContext,
 	snapshot: ProductSnapshot,
 	latest: Snapshot | null,
-	baseline?: NewBaseline,
+	baseline?: AcceptedReading,
 ): Promise<CheckReport> {
 	const { random, notify } = deps;
 	const sourceId = source.id;
@@ -156,7 +161,7 @@ async function saveReading(
 		...(baseline && { newBaseline: true }),
 	};
 
-	// A leitura que virou a base vale como a primeira checagem: não se compara com o estado anterior.
+	// A leitura que virou a base já se repetiu, e o preço dela não se compara com o anterior.
 	const jumpType = baseline ? null : valueJump(previousState(source), state, snapshot.sizes);
 	const jumpSeen = jumpType && jumpValue(jumpType, state);
 	if (jumpType && !jumpConfirmed(source, jumpSeen, now)) {
@@ -170,7 +175,7 @@ async function saveReading(
 	}
 	const jump = jumpType ? { jump: { type: jumpType, confirmed: true } } : {};
 
-	const previousAvailable = !baseline && latest && state.availableSizes ? availableSizeLabels(latest.sizes, source.sizeLabel) : null;
+	const previousAvailable = latest && state.availableSizes ? availableSizeLabels(latest.sizes, source.sizeLabel) : null;
 	const sizeMissingSince = missing.length > 0 ? (source.sizeMissingSince ?? now) : null;
 	const watched = splitSizeLabel(source.sizeLabel);
 	const sizes = {
@@ -183,7 +188,7 @@ async function saveReading(
 		imageUrl: snapshot.imageUrl,
 		previousAvailableSizes: previousAvailable,
 		sizes,
-		...(baseline && { newBaseline: baseline.reason }),
+		...(baseline && { newBaseline: { kind: baseline.suspect.kind, reason: baseline.suspect.reason } }),
 	};
 	const alerts = notify && (await sendSourceAlerts(db, source, store, state, notify, page, now));
 	if (alerts && alerts.report?.error) {
@@ -257,15 +262,17 @@ async function saveFailure(
 	db: D1Database,
 	{ source, store, adapter, deps, now }: CheckContext,
 	failure: Failure,
-	suspectCount?: number,
+	suspect?: { suspectCount: number; recheckAt?: number },
 ): Promise<CheckReport> {
 	const { random, notify } = deps;
 	const sourceId = source.id;
 	const storeClosed = failure.outcome === 'store_closed';
 	const failCount = storeClosed ? source.failCount : source.failCount + 1;
-	const next = nextCheckAt({ outcome: failure.outcome, failCount }, now, random, adapter.soldOutIntervalMs, adapter.checkIntervalMs);
-	const saved = { outcome: failure.outcome, error: failure.error, failCount, nextCheckAt: next };
-	await saveCheckFailure(db, sourceId, suspectCount === undefined ? saved : { ...saved, suspectCount }, now);
+	const next =
+		suspect?.recheckAt ??
+		nextCheckAt({ outcome: failure.outcome, failCount }, now, random, adapter.soldOutIntervalMs, adapter.checkIntervalMs);
+	const saved = { outcome: failure.outcome, error: failure.error, failCount, nextCheckAt: next, suspectCount: suspect?.suspectCount };
+	await saveCheckFailure(db, sourceId, saved, now);
 	const report: CheckReport = { sourceId, outcome: failure.outcome, error: failure.error, snapshotRecorded: false, nextCheckAt: next };
 	if (failure.outcome !== 'store_closed') {
 		const failing = { outcome: failure.outcome, error: failure.error, failCount };

@@ -34,7 +34,7 @@ const PHOTO =
 const PRICES = 'Pix R$ 190,00 · cartão R$ 200,00';
 
 /** Bot falso e prévia que lê a fixture no lugar da loja, como o Durable Object faria. Com `finalUrl`, a página redireciona. */
-function setup(html: string | ((url: string) => string) = parcial, status = 200, finalUrl?: string) {
+function setup(html: string | ((url: string) => string) = parcial, status = 200, finalUrl?: string | ((url: string) => string)) {
 	const telegram = fakeBot();
 	const previewed: string[] = [];
 	const adapterIds: Array<string | undefined> = [];
@@ -42,7 +42,8 @@ function setup(html: string | ((url: string) => string) = parcial, status = 200,
 	const fetcher: PageFetcher = async (url) => {
 		fetched.push(url);
 		const body = typeof html === 'function' ? html(url) : html;
-		return { requestedUrl: url, finalUrl: finalUrl ?? url, status, headers: new Headers(), html: body };
+		const landed = typeof finalUrl === 'function' ? finalUrl(url) : finalUrl;
+		return { requestedUrl: url, finalUrl: landed ?? url, status, headers: new Headers(), html: body };
 	};
 	const ctx: BotContext = {
 		db: env.DB,
@@ -248,6 +249,86 @@ describe('/add: prévia', () => {
 		const s = setup('<html><head><title>Não encontrada</title></head></html>', 404);
 		await s.run('/add https://www.outraloja.com.br/produto/camiseta');
 		expect(s.sent.map((m) => m.html)).toEqual(['A página não existe. Confira o link (HTTP 404). Nada foi cadastrado.']);
+	});
+
+	describe('link que leva a outro domínio, como o de um encurtador (v2.20)', () => {
+		const SHORT = 'https://curto.example/abc';
+
+		/** Encurtador que leva a `target`; as outras páginas respondem no próprio endereço. */
+		function setupShort(target: string, html: Parameters<typeof setup>[0] = parcial) {
+			return setup(html, 200, (url) => (url === SHORT ? target : url));
+		}
+
+		it('cadastra a loja e a peça do endereço final, sem os parâmetros de rastreio', async () => {
+			const s = setupShort('https://www.outraloja.com.br/produto/calca-teste?utm_source=app');
+			await s.run(`/add ${SHORT}`);
+			await pickSizes(s, [3]);
+			await s.run('pular');
+
+			expect(s.previewed).toEqual([SHORT, 'https://www.outraloja.com.br/produto/calca-teste']);
+			expect(await getStoreByDomain(env.DB, 'curto.example')).toBeNull();
+			const store = await getStoreByDomain(env.DB, 'outraloja.com.br');
+			expect(store).toMatchObject({ adapterId: 'uoou', name: 'outraloja.com.br' });
+			expect(await getSourceByUrl(env.DB, 'https://www.outraloja.com.br/produto/calca-teste')).toMatchObject({ storeId: store?.id });
+		});
+
+		it('loja Shopify: lê os dados do endereço final', async () => {
+			const product = 'https://loja.exemplo.com.br/products/produto-teste';
+			const s = setupShort(product, (url) => (url.endsWith('.js') ? shopifyProduto : shopifyPagina));
+			await s.run(`/add ${SHORT}`);
+			expect(s.sent[0].html).toContain('Marque o seu tamanho');
+			expect(s.fetched).toEqual([SHORT, product, `${product}.js`]);
+		});
+
+		it('loja já cadastrada: usa o módulo dela', async () => {
+			await seedUoouStore();
+			const s = setupShort(URL_PRODUTO);
+			await s.run(`/add ${SHORT}`);
+			expect(s.adapterIds).toEqual([undefined, 'uoou']);
+			expect(s.sent[0].html.split('\n')[1]).toBe(`Loja Uoou · ${PRICES} · De R$ 235,30`);
+		});
+
+		it('peça já cadastrada: diz qual é, sem outra visita', async () => {
+			const store = await seedUoouStore();
+			const product = await createProduct(env.DB, { name: 'Calça', desiredSize: '42' }, NOW);
+			await createSource(env.DB, { productId: product.id, storeId: store.id, url: URL_PRODUTO, sizeLabel: '42' }, NOW);
+			const s = setupShort(URL_PRODUTO);
+			await s.run(`/add ${SHORT}`);
+			expect(s.sent[0].html).toContain(`Essa peça já está cadastrada: #${product.id} Calça`);
+			expect(s.previewed).toEqual([SHORT]);
+		});
+
+		it('loja bloqueando o robô: respeita a espera dela', async () => {
+			const store = await seedUoouStore();
+			await blockStore(env.DB, store.id, { streak: 3, until: NOW + 90 * MINUTE });
+			const s = setupShort(URL_PRODUTO);
+			await s.run(`/add ${SHORT}`);
+			expect(s.sent[0].html).toContain('A loja Loja Uoou está bloqueando o robô até 30/11 às 10:30.');
+			expect(s.previewed).toEqual([SHORT]);
+		});
+
+		it('site de fora das plataformas: o nome na resposta é o do endereço final', async () => {
+			const s = setupShort('https://www.noticias.example/artigo', '<title>Notícia</title>');
+			await s.run(`/add ${SHORT}`);
+			expect(s.sent[0].html).toContain('A loja noticias.example ainda não é suportada');
+		});
+
+		it('endereço final que leva a outro site de novo: para e pede o link do navegador', async () => {
+			const s = setup(parcial, 200, (url) => (url === SHORT ? 'https://meio.example/x' : 'https://fim.example/y'));
+			await s.run(`/add ${SHORT}`);
+			expect(s.sent.map((m) => m.html)).toEqual([
+				'Esse link leva a outro site a cada visita. Abra a peça no navegador e mande o endereço que aparecer lá. Nada foi cadastrado.',
+			]);
+			expect(s.previewed).toHaveLength(2);
+			expect(await count('stores')).toBe(0);
+		});
+
+		it('o mesmo domínio, com ou sem www, não conta como outro', async () => {
+			const s = setup(parcial, 200, (url) => url.replace('://outraloja', '://www.outraloja'));
+			await s.run('/add https://outraloja.com.br/produto/calca-teste');
+			expect(s.previewed).toHaveLength(1);
+			expect(s.sent[0].html).toContain('Marque o seu tamanho');
+		});
 	});
 
 	it('peça já cadastrada, mesmo com parâmetros de rastreio no link', async () => {

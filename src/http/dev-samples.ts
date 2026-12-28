@@ -9,6 +9,7 @@ import {
 	storeClosedMessage,
 	storeReopenedMessage,
 } from '../alerts/messages';
+import type { NewBaseline } from '../alerts/rules';
 import { suspectReading } from '../check/reading-checks';
 import type { SourceWithStore } from '../db/sources';
 import type { Product } from '../db/types';
@@ -23,9 +24,9 @@ const SAMPLE_PHOTO = 'https://placehold.co/600x800.jpg';
 const BROKEN_PHOTO = 'https://example.com/foto.jpg';
 
 /** O motivo que a checagem daria para a troca de grade, com o texto de verdade. */
-function gridChange(before: string[], after: string[]): string {
+function gridChange(before: string[], after: string[]): NewBaseline {
 	const sizes = (labels: string[]) => labels.map((label) => ({ label, available: true }));
-	return suspectReading(sizes(before), sizes(after)) ?? '';
+	return suspectReading(sizes(before), sizes(after)) ?? { kind: 'other_grid', reason: '' };
 }
 
 /** Produto e fonte fictícios para as amostras do painel. Id 0: os botões respondem que o produto não existe. */
@@ -121,7 +122,7 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 			{ type: 'size_missing', labels: ['42'], since: now - 2 * 24 * HOUR, onPage: ['P', 'M', 'G', 'GG'] },
 		]),
 		sourceAlertMessage(ctx, { priceCents: 21000, pixPriceCents: 19950, listPriceCents: null, available: false, stock: null }, [
-			{ type: 'new_baseline', reason: gridChange(['40', '42', '44'], ['P', 'M', 'G']) },
+			{ type: 'new_baseline', ...gridChange(['40', '42', '44'], ['P', 'M', 'G']) },
 			{ type: 'size_missing', labels: ['42'], since: now, onPage: ['P', 'M', 'G'] },
 		]),
 		sourceFailingMessage(ctx, {
@@ -161,7 +162,7 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 			[{ type: 'restock', sizes: ['M'] }],
 		),
 		// O painel do /lista: a página da lista e o cartão, com a foto como prévia de link.
-		listPageMessage([sampleView(now, 0, 'Calça de exemplo', photo), sampleView(now, 0, 'Camisa de exemplo', null, false)], 0),
+		listPageMessage([sampleView(now, 0, 'Calça de exemplo', photo), sampleView(now, 0, 'Camisa de exemplo', null, false)], 0, now),
 		panelCardMessage(sampleView(now, 0, 'Calça de exemplo', photo), new Map(), 0, now),
 	];
 }

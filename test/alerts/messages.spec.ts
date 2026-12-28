@@ -72,7 +72,7 @@ describe('sourceAlertMessage', () => {
 		]);
 		expect(html.split('\n').slice(1, 4)).toEqual([
 			'Chegou no preço-alvo de R$ 250,00',
-			'O preço no Pix caiu 12% desde o último aviso: de R$ 190,00 para R$ 167,20, o menor desde o início do monitoramento',
+			'O preço no Pix caiu 12% em relação à referência: de R$ 190,00 para R$ 167,20, o menor desde o início do monitoramento',
 			'Em promoção: de R$ 235,30 por R$ 176,00 no cartão',
 		]);
 		expect(html).toContain('Estoque: 5 unidades');
@@ -86,7 +86,7 @@ describe('sourceAlertMessage', () => {
 		);
 		expect(html.split('\n')).toEqual([
 			'<b>Calça &lt;teste&gt; &amp; cia</b>',
-			'O preço caiu 10% desde o último aviso: de R$ 300,00 para R$ 270,00',
+			'O preço caiu 10% em relação à referência: de R$ 300,00 para R$ 270,00',
 			'',
 			'Loja Exemplo · tamanho 42',
 			'Cartão: R$ 270,00',
@@ -117,7 +117,7 @@ describe('sourceFailingMessage', () => {
 		['network_error', 'Erro de rede (sem resposta em 15000 ms).'],
 		[
 			'suspect',
-			'A leitura da página não bateu com a anterior: nenhum tamanho em comum (antes: 40; agora: P). Essas leituras não geram alerta de preço nem de estoque; na 3ª seguida, a leitura nova passa a valer como base.',
+			'A leitura da página não bateu com a anterior: nenhum tamanho em comum (antes: 40; agora: P). Enquanto isso, não sai alerta de preço nem de estoque; se a leitura nova se repetir, ela passa a valer como base.',
 		],
 	] as const)('%s', (outcome, text) => {
 		const messages = {
@@ -176,7 +176,7 @@ describe('mensagens de loja', () => {
 	it('loja reabriu: quanto tempo ficou fechada', () => {
 		const { html } = storeReopenedMessage(store, 200 * 60 * 1000);
 		expect(html).toBe(
-			['<b>Loja reabriu: Loja Exemplo</b>', 'Ficou fechada por 3 h 20 min. As fontes dela entram na fila agora.'].join('\n'),
+			['<b>Loja reabriu: Loja Exemplo</b>', 'Ficou fechada por 3 h 20 min. As fontes ativas dela entram na fila agora.'].join('\n'),
 		);
 	});
 });
@@ -237,13 +237,25 @@ describe('sourceAlertMessage: tamanho sumido', () => {
 });
 
 describe('sourceAlertMessage: leitura nova como base', () => {
-	it('explica a troca na primeira linha', () => {
-		const soldOut: SourceState = { priceCents: 17600, pixPriceCents: 16720, listPriceCents: null, available: false, stock: null };
-		const { html } = sourceAlertMessage(CTX, soldOut, [
-			{ type: 'new_baseline', reason: 'os mesmos tamanhos com outros ids na loja (P, M)' },
+	const STATE: SourceState = { priceCents: 17600, pixPriceCents: 16720, listPriceCents: null, available: true, stock: 4 };
+
+	it('nenhum tamanho em comum: diz o que não bateu e que o módulo pode estar errado', () => {
+		const { html } = sourceAlertMessage(CTX, { ...STATE, available: false, stock: null }, [
+			{ type: 'new_baseline', kind: 'other_grid', reason: 'nenhum tamanho em comum (antes: 40, 42; agora: P, M)' },
 		]);
 		expect(html.split('\n')[1]).toBe(
-			'Em 3 checagens seguidas, a leitura da página não bateu com a anterior: os mesmos tamanhos com outros ids na loja (P, M). A leitura nova passou a valer como base, sem aviso do que mudou nela. Se a loja não trocou a grade, o módulo pode estar lendo a página errado.',
+			'Em 3 checagens seguidas, a leitura da página não bateu com a anterior: nenhum tamanho em comum (antes: 40, 42; agora: P, M). A leitura nova passou a valer como base, e o preço não foi comparado com o de antes. Se a loja não trocou a grade, o módulo pode estar lendo a página errado.',
 		);
+	});
+
+	it('ids novos numa reposição: abre com "Voltou ao estoque", e a explicação vem depois', () => {
+		const { html } = sourceAlertMessage(CTX, STATE, [
+			{ type: 'restock' },
+			{ type: 'new_baseline', kind: 'new_ids', reason: 'os mesmos tamanhos com outros ids na loja (P, M)' },
+		]);
+		expect(html.split('\n').slice(1, 3)).toEqual([
+			'Voltou ao estoque',
+			'Os tamanhos da página têm os mesmos nomes, mas outros ids na loja. Deve ser a loja recadastrando a peça; confira no link se ainda é a mesma. O preço não foi comparado com o de antes.',
+		]);
 	});
 });

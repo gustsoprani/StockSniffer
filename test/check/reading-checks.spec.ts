@@ -22,23 +22,26 @@ describe('suspectReading', () => {
 	});
 
 	it('nenhum tamanho em comum: diz a grade de antes e a de agora', () => {
-		expect(suspectReading(sizes('40', '42', '44'), sizes('P', 'M', 'G'))).toBe(
-			'nenhum tamanho em comum (antes: 40, 42, 44; agora: P, M, G)',
-		);
+		expect(suspectReading(sizes('40', '42', '44'), sizes('P', 'M', 'G'))).toEqual({
+			kind: 'other_grid',
+			reason: 'nenhum tamanho em comum (antes: 40, 42, 44; agora: P, M, G)',
+		});
 	});
 
 	it('página sem tamanho nenhum depois de uma com tamanhos é suspeita', () => {
-		expect(suspectReading(sizes('P', 'M'), [])).toBe('nenhum tamanho em comum (antes: P, M; agora: nenhum)');
+		expect(suspectReading(sizes('P', 'M'), [])?.reason).toBe('nenhum tamanho em comum (antes: P, M; agora: nenhum)');
 	});
 
 	it('rótulos trocados com os mesmos ids: é a loja renomeando, não suspeita', () => {
 		expect(suspectReading(sizes(['40', '1'], ['42', '2']), sizes(['M', '1'], ['G', '2']))).toBeNull();
 	});
 
-	it('os mesmos tamanhos com outros ids: suspeita', () => {
-		expect(suspectReading(sizes(['P', '1'], ['M', '2']), sizes(['P', '7'], ['M', '8']))).toBe(
-			'os mesmos tamanhos com outros ids na loja (P, M)',
-		);
+	it('os mesmos tamanhos com outros ids: suspeita, com os ids da leitura', () => {
+		expect(suspectReading(sizes(['P', '1'], ['M', '2']), sizes(['P', '7'], ['M', '8'], 'G'))).toEqual({
+			kind: 'new_ids',
+			reason: 'os mesmos tamanhos com outros ids na loja (P, M)',
+			variantIds: 'P=7|M=8|G=',
+		});
 	});
 
 	it('um id que se manteve basta', () => {

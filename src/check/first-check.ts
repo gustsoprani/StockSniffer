@@ -1,5 +1,6 @@
 import { planSourceAlerts } from '../alerts/rules';
 import type { AlertChanges } from '../db/alerts';
+import { NO_PRICE_HISTORY } from '../db/snapshots';
 import type { SourceState } from '../db/types';
 import { nextCheckAt } from '../scheduler/next-check';
 import type { ProductSnapshot } from '../stores/types';
@@ -35,7 +36,7 @@ export function planFirstCheck(input: {
 		previous: null,
 		current: state,
 		targetPriceCents: input.targetPriceCents,
-		history: { lowestPixCents: null, lowestCardCents: null },
+		history: NO_PRICE_HISTORY,
 		active: new Set(),
 	});
 	return {

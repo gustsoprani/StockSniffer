@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type SourceAlertInput, planSourceAlerts, referencePrice } from '../../src/alerts/rules';
+import { NO_PRICE_HISTORY, type PriceHistory } from '../../src/db/snapshots';
 import type { AlertType, SourceState } from '../../src/db/types';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -12,12 +13,17 @@ function state(overrides: Partial<SourceState> = {}): SourceState {
 	return { ...BASE, ...overrides };
 }
 
+/** Histórico com o menor preço desde o início e, se for outro, o dos últimos 7 dias. */
+function lowest(pixCents: number, cardCents: number, recent: Partial<PriceHistory> = {}): PriceHistory {
+	return { lowestPixCents: pixCents, lowestCardCents: cardCents, recentPixCents: pixCents, recentCardCents: cardCents, ...recent };
+}
+
 function plan(overrides: Partial<SourceAlertInput> = {}) {
 	return planSourceAlerts({
 		previous: BASE,
 		current: BASE,
 		targetPriceCents: null,
-		history: { lowestPixCents: 28500, lowestCardCents: 30000 },
+		history: lowest(28500, 30000),
 		active: new Set<AlertType>(),
 		...overrides,
 	});
@@ -42,7 +48,7 @@ describe('planSourceAlerts', () => {
 			const p = plan({
 				previous: null,
 				current: state({ stock: 2 }),
-				history: { lowestPixCents: null, lowestCardCents: null },
+				history: NO_PRICE_HISTORY,
 			});
 			expect(p.notify).toEqual([]);
 			expect(p.open).toEqual([{ type: 'low_stock', value: '2' }]);
@@ -120,7 +126,7 @@ describe('planSourceAlerts', () => {
 		});
 
 		it('destaca só quando é o menor desde o início', () => {
-			const history = { lowestPixCents: 25000, lowestCardCents: 30000 };
+			const history = lowest(25000, 30000);
 			expect(plan({ current: state({ pixPriceCents: 26000 }), history }).notify).toMatchObject([{ lowestEver: false }]);
 		});
 
@@ -146,7 +152,7 @@ describe('planSourceAlerts', () => {
 				previous: state({ pixPriceCents: previousPix }),
 				current: state({ pixPriceCents: currentPix }),
 				anchor: { pixCents: anchorPix, cardCents: 30000 },
-				history: { lowestPixCents: 20000, lowestCardCents: 30000 },
+				history: lowest(20000, 30000),
 			});
 		}
 
@@ -163,6 +169,48 @@ describe('planSourceAlerts', () => {
 			expect(step(29000, 29000, 32000)).toMatchObject({ notify: [], anchor: { pixCents: 29000 } });
 			expect(step(29000, 32000, 30000)).toMatchObject({ notify: [], anchor: { pixCents: 29000 } });
 			expect(step(29000, 30000, 28100).notify).toMatchObject([{ fromCents: 29000, toCents: 28100 }]);
+		});
+
+		describe('preço acima da âncora há 7 dias (v2.20)', () => {
+			/** O último aviso saiu com o Pix a 200; o preço voltou a 285 e ficou lá. */
+			const peak = (currentPix: number, recentPixCents: number | null) =>
+				plan({
+					current: state({ pixPriceCents: currentPix }),
+					anchor: { pixCents: 20000, cardCents: 30000 },
+					history: lowest(20000, 30000, { recentPixCents }),
+				});
+
+			it('a âncora sobe para o menor preço do período, mesmo sem mensagem', () => {
+				expect(peak(28500, 28500)).toMatchObject({ notify: [], anchor: { pixCents: 28500, cardCents: 30000 } });
+			});
+
+			it('a segunda promoção avisa, comparada com ele', () => {
+				const p = peak(22000, 28500);
+				expect(p.notify).toMatchObject([{ type: 'price_drop', fromCents: 28500, toCents: 22000, lowestEver: false }]);
+				expect(p.anchor.pixCents).toBe(22000);
+			});
+
+			it('pico mais curto que isso: a mesma promoção de volta não avisa de novo', () => {
+				expect(peak(20000, 20000)).toMatchObject({ notify: [], anchor: { pixCents: 20000 } });
+			});
+
+			it('menor preço recente abaixo da âncora não baixa ela: a queda aos poucos continua somando', () => {
+				const p = plan({
+					current: state({ pixPriceCents: 27800 }),
+					anchor: { pixCents: 28500, cardCents: 30000 },
+					history: lowest(27800, 30000),
+				});
+				expect(p).toMatchObject({ notify: [], anchor: { pixCents: 28500 } });
+			});
+
+			it('Pix e cartão sobem cada um pelo seu; sem Pix no período, o dele fica', () => {
+				const p = plan({
+					current: state({ pixPriceCents: null }),
+					anchor: { pixCents: 20000, cardCents: 21000 },
+					history: lowest(20000, 21000, { recentPixCents: null, recentCardCents: 30000 }),
+				});
+				expect(p).toMatchObject({ notify: [], anchor: { pixCents: 20000, cardCents: 30000 } });
+			});
 		});
 
 		it('qualquer mensagem leva a âncora para os preços que mostrou', () => {
@@ -238,7 +286,8 @@ describe('planSourceAlerts com vários tamanhos', () => {
 	});
 
 	it('um tamanho esgotou e o preço subiu: nada', () => {
-		expect(plan({ previous: ggXg, current: gg, previousAvailableSizes: ['GG', 'XG'] }).notify).toEqual([]);
+		const p = plan({ previous: ggXg, current: gg, previousAvailableSizes: ['GG', 'XG'], history: lowest(15200, 16000) });
+		expect(p.notify).toEqual([]);
 	});
 
 	it('voltou de tudo esgotado: a reposição diz quais tamanhos', () => {
@@ -288,26 +337,36 @@ describe('planSourceAlerts: tamanho sumido', () => {
 });
 
 describe('planSourceAlerts: leitura nova como base', () => {
-	const reason = 'nenhum tamanho em comum (antes: 40, 42; agora: P, M)';
-	const FIRST = { previous: null, history: { lowestPixCents: null, lowestCardCents: null } };
+	const newBaseline = { kind: 'other_grid' as const, reason: 'nenhum tamanho em comum (antes: 40, 42; agora: P, M)' };
+	const newIds = { kind: 'new_ids' as const, reason: 'os mesmos tamanhos com outros ids na loja (P, M)' };
 
-	it('avisa a troca, antes de tudo, e vale como a primeira checagem', () => {
-		const p = plan({ ...FIRST, current: state({ stock: 2 }), targetPriceCents: 29000, newBaseline: reason });
-		expect(types(p)).toEqual(['new_baseline', 'target_price']);
-		expect(p.notify[0]).toEqual({ type: 'new_baseline', reason });
-		// O estoque baixo abre em silêncio, como na primeira checagem.
-		expect(p.open).toEqual([
-			{ type: 'target_price', value: '28500' },
-			{ type: 'low_stock', value: '2' },
-		]);
+	it('avisa a troca depois do que muda a compra e não compara o preço', () => {
+		const p = plan({ current: state({ stock: 2, pixPriceCents: 20000 }), targetPriceCents: 29000, newBaseline });
+		expect(types(p)).toEqual(['low_stock', 'target_price', 'new_baseline']);
+		expect(p.notify[2]).toEqual({ type: 'new_baseline', ...newBaseline });
+		expect(p.anchor.pixCents).toBe(20000);
+	});
+
+	it('o meu tamanho estava esgotado e a grade nova tem ele: voltou ao estoque', () => {
+		const p = plan({ previous: state({ available: false, stock: 0 }), newBaseline: newIds });
+		expect(types(p)).toEqual(['restock', 'new_baseline']);
+	});
+
+	it('dois tamanhos: diz qual deles voltou', () => {
+		const p = plan({ current: state({ availableSizes: ['P', 'M'] }), previousAvailableSizes: ['P'], newBaseline: newIds });
+		expect(p.notify[0]).toEqual({ type: 'restock', sizes: ['M'] });
+	});
+
+	it('meu tamanho disponível antes e depois: só a troca', () => {
+		expect(types(plan({ newBaseline: newIds }))).toEqual(['new_baseline']);
 	});
 
 	it('o meu tamanho fora da grade nova: o aviso de tamanho sumido sai junto, sem esperar os 2 dias', () => {
 		const esgotado = state({ available: false, stock: null });
 		const sizes = { missing: ['42'], since: NOW, onPage: ['P', 'M'] };
-		const p = plan({ ...FIRST, current: esgotado, sizes, now: NOW, newBaseline: reason });
+		const p = plan({ current: esgotado, sizes, now: NOW, newBaseline });
 		expect(p.notify).toEqual([
-			{ type: 'new_baseline', reason },
+			{ type: 'new_baseline', ...newBaseline },
 			{ type: 'size_missing', labels: ['42'], since: NOW, onPage: ['P', 'M'] },
 		]);
 		expect(p.open).toEqual([{ type: 'size_missing', value: '42' }]);

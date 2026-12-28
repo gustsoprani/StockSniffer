@@ -6,7 +6,7 @@ import type { Product, Snapshot } from '../db/types';
 import { formatBrl } from '../lib/money';
 import { formatDate, formatDateTime } from '../lib/time';
 import type { TelegramMessage } from '../telegram/client';
-import { MESSAGE_MAX_LENGTH, OUTCOME_LABELS } from '../telegram/views';
+import { MESSAGE_MAX_LENGTH, OUTCOME_LABELS, activeBlock } from '../telegram/views';
 import type { HealthProblem } from './health';
 
 /** Aviso com som: só sai quando a conferência diária acha problema. */
@@ -47,13 +47,14 @@ export function weeklySummaryMessage(input: WeeklyInput, now: number): TelegramM
 	});
 	lines.push('', '<b>Mudanças</b>', ...(changes.length > 0 ? changes : ['Nenhuma mudança de preço ou estoque.']));
 
-	lines.push('', '<b>Lojas</b>', ...storeLines(watched));
+	const stores = storeStatuses(watched, now);
+	lines.push('', '<b>Lojas</b>', ...(stores.length > 0 ? stores.map((s) => s.line) : ['Nenhuma loja monitorada.']));
 
 	lines.push(
 		'',
 		...(problems.length > 0
 			? ['<b>Problemas</b>', ...problems.map(problemLine)]
-			: ['Tudo em dia: nenhuma fonte parada, nenhum alerta preso e o webhook sem erro.']),
+			: [allGoodLine(stores.filter((s) => !s.ok).map((s) => s.name))]),
 	);
 	const html = fit(lines.join('\n'));
 	return problems.length > 0 ? { html } : { html, silent: true };
@@ -75,15 +76,29 @@ function changeText(start: Snapshot, now: SourceWithStore): string | null {
 	return parts.length > 0 ? parts.join('; ') : null;
 }
 
-function storeLines(watched: readonly SourceWithStore[]): string[] {
+/** A conferência do robô não achou nada. Loja fechada, bloqueando ou com falha não é problema dele, mas também não é "tudo em dia". */
+function allGoodLine(pending: readonly string[]): string {
+	if (pending.length === 0) return 'Tudo em dia: nenhuma fonte parada, nenhum alerta preso e o webhook sem erro.';
+	const what = pending.length === 1 ? 'Loja que pede atenção' : 'Lojas que pedem atenção';
+	return `O robô está em dia: nenhum alerta preso e o webhook sem erro. ${what}: ${pending.map(escapeHtml).join(', ')}.`;
+}
+
+interface StoreStatus {
+	name: string;
+	line: string;
+	/** Aberta, atendendo o robô e sem link com falha. */
+	ok: boolean;
+}
+
+function storeStatuses(watched: readonly SourceWithStore[], now: number): StoreStatus[] {
 	const byStore = new Map<number, SourceWithStore[]>();
 	for (const s of watched) byStore.set(s.storeId, [...(byStore.get(s.storeId) ?? []), s]);
-	if (byStore.size === 0) return ['Nenhuma loja monitorada.'];
 	return [...byStore.values()].map((group) => {
 		const { store } = group[0];
 		const parts = [plural(group.length, 'link', 'links')];
 		if (store.status === 'closed') parts.push(`fechada desde ${formatDateTime(store.statusSince)}`);
-		if (store.blockedUntil !== null) parts.push(`bloqueando o robô até ${formatDateTime(store.blockedUntil)}`);
+		const blockedUntil = activeBlock(store, now);
+		if (blockedUntil !== null) parts.push(`bloqueando o robô até ${formatDateTime(blockedUntil)}`);
 		const checks = group.map((s) => s.lastCheckedAt).filter((at): at is number => at !== null);
 		parts.push(checks.length > 0 ? `última checagem ${formatDateTime(Math.max(...checks))}` : 'ainda não checada');
 		const failing = group.filter((s) => s.failCount > 0 && s.lastOutcome !== null && s.lastOutcome !== 'ok');
@@ -91,7 +106,8 @@ function storeLines(watched: readonly SourceWithStore[]): string[] {
 			const reasons = [...new Set(failing.map((s) => OUTCOME_LABELS[s.lastOutcome!]))].join(', ');
 			parts.push(`${failing.length} com falha (${reasons})`);
 		}
-		return `${escapeHtml(store.name)}: ${parts.join(', ')}`;
+		const ok = store.status === 'open' && blockedUntil === null && failing.length === 0;
+		return { name: store.name, line: `${escapeHtml(store.name)}: ${parts.join(', ')}`, ok };
 	});
 }
 

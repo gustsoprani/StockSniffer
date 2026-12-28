@@ -92,6 +92,21 @@ describe('weeklySummaryMessage', () => {
 		const { html } = weeklySummaryMessage({ products: [product()], sources, weekStart: new Map(), problems: [], since: SINCE }, NOW);
 		expect(html).toContain('Loja A: 2 links, última checagem 30/11 às 08:50, 2 com falha (robô bloqueado, erro de rede)');
 		expect(html).toContain('Loja B: 1 link, fechada desde 28/11 às 09:00, última checagem 30/11 às 08:50');
+		expect(html).not.toContain('Tudo em dia');
+		expect(html.split('\n').at(-1)).toBe(
+			'O robô está em dia: nenhum alerta preso e o webhook sem erro. Lojas que pedem atenção: Loja A, Loja B.',
+		);
+	});
+
+	it('loja fechada sem nenhum problema do robô: não diz "tudo em dia" e continua sem som (v2.20)', () => {
+		const { store } = source();
+		const closed = source({ id: 2, storeId: 2, store: { ...store, id: 2, name: 'Loja B', status: 'closed', statusSince: NOW - DAY } });
+		const { html, silent } = weeklySummaryMessage(
+			{ products: [product()], sources: [source(), closed], weekStart: new Map(), problems: [], since: SINCE },
+			NOW,
+		);
+		expect(html.split('\n').at(-1)).toBe('O robô está em dia: nenhum alerta preso e o webhook sem erro. Loja que pede atenção: Loja B.');
+		expect(silent).toBe(true);
 	});
 
 	it('loja bloqueando o robô mostra até quando', () => {
@@ -110,6 +125,15 @@ describe('weeklySummaryMessage', () => {
 		const sources = [source({ lastOutcome: 'blocked', store: blocked })];
 		const { html } = weeklySummaryMessage({ products: [product()], sources, weekStart: new Map(), problems: [], since: SINCE }, NOW);
 		expect(html).toContain('Loja A: 1 link, bloqueando o robô até 30/11 às 11:00, última checagem 30/11 às 08:50');
+		expect(html).toContain('Loja que pede atenção: Loja A.');
+	});
+
+	it('espera da loja já vencida não aparece (v2.20)', () => {
+		const { store } = source();
+		const sources = [source({ store: { ...store, blockStreak: 1, blockedUntil: NOW } })];
+		const { html } = weeklySummaryMessage({ products: [product()], sources, weekStart: new Map(), problems: [], since: SINCE }, NOW);
+		expect(html).toContain('Loja A: 1 link, última checagem 30/11 às 08:50');
+		expect(html).toContain('Tudo em dia');
 	});
 
 	it('com problemas, sai com som e lista eles no fim', () => {

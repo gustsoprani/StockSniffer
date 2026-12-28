@@ -52,7 +52,12 @@ export async function startAdd(message: string, ctx: BotContext): Promise<Reply>
 	}
 	// Daqui em diante, a conversa só continua se a prévia der certo.
 	await clearPendingAction(db, chatId, now);
+	return addFromUrl(url, ctx);
+}
 
+/** Com `followed`, a URL é a de chegada de um link que levou a outro domínio. */
+async function addFromUrl(url: string, ctx: BotContext, followed = false): Promise<Reply> {
+	const { db, chatId, now } = ctx;
 	const existing = await alreadyRegistered(db, url);
 	if (existing) return existing;
 	const domain = normalizeDomain(url);
@@ -69,6 +74,13 @@ export async function startAdd(message: string, ctx: BotContext): Promise<Reply>
 		preview = await ctx.checker.preview(url, adapterId);
 	} catch (e) {
 		return text(`Não consegui abrir a página (${errorMessage(e)}). Nada foi cadastrado.`);
+	}
+	if (preview.outcome === 'redirected') {
+		// Link encurtado: a loja é a de chegada, que pode já estar cadastrada, fechada ou em espera. Recomeça com ela (v2.20).
+		if (!followed) return addFromUrl(preview.url, ctx, true);
+		return text(
+			'Esse link leva a outro site a cada visita. Abra a peça no navegador e mande o endereço que aparecer lá. Nada foi cadastrado.',
+		);
 	}
 	if (preview.outcome === 'unsupported') {
 		return text(`A loja ${domain} ainda não é suportada: a página não é de nenhuma plataforma que o bot conhece. Nada foi cadastrado.`);

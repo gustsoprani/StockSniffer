@@ -1,3 +1,4 @@
+import { PRICE_ANCHOR_WINDOW_MS } from '../config';
 import { type SizeState, type Snapshot } from './types';
 
 interface SnapshotRow {
@@ -52,16 +53,35 @@ export async function insertSnapshot(db: D1Database, input: NewSnapshot): Promis
 
 /** O que o histórico diz dos preços da fonte, para os alertas. Tudo null sem nenhum snapshot. */
 export interface PriceHistory {
+	/** O menor desde o início. */
 	lowestPixCents: number | null;
 	lowestCardCents: number | null;
+	/** O menor dos últimos PRICE_ANCHOR_WINDOW_MS, contando o preço que já valia no começo do período. */
+	recentPixCents: number | null;
+	recentCardCents: number | null;
 }
 
-export async function getPriceHistory(db: D1Database, sourceId: number): Promise<PriceHistory> {
+export const NO_PRICE_HISTORY: PriceHistory = { lowestPixCents: null, lowestCardCents: null, recentPixCents: null, recentCardCents: null };
+
+export async function getPriceHistory(db: D1Database, sourceId: number, now: number): Promise<PriceHistory> {
+	// O snapshot só sai quando algo muda (ou uma vez por dia), então o preço do começo do período está no último antes dele.
 	const row = await db
-		.prepare('SELECT MIN(pix_price_cents) AS lowest_pix, MIN(price_cents) AS lowest_card FROM snapshots WHERE source_id = ?')
-		.bind(sourceId)
-		.first<{ lowest_pix: number | null; lowest_card: number | null }>();
-	return { lowestPixCents: row?.lowest_pix ?? null, lowestCardCents: row?.lowest_card ?? null };
+		.prepare(
+			`WITH period AS (SELECT COALESCE(MAX(checked_at), 0) AS start FROM snapshots WHERE source_id = ?1 AND checked_at <= ?2)
+			 SELECT MIN(pix_price_cents) AS lowest_pix, MIN(price_cents) AS lowest_card,
+			   MIN(pix_price_cents) FILTER (WHERE checked_at >= start) AS recent_pix,
+			   MIN(price_cents) FILTER (WHERE checked_at >= start) AS recent_card
+			 FROM snapshots, period WHERE source_id = ?1`,
+		)
+		.bind(sourceId, now - PRICE_ANCHOR_WINDOW_MS)
+		.first<Record<'lowest_pix' | 'lowest_card' | 'recent_pix' | 'recent_card', number | null>>();
+	if (!row) return NO_PRICE_HISTORY;
+	return {
+		lowestPixCents: row.lowest_pix,
+		lowestCardCents: row.lowest_card,
+		recentPixCents: row.recent_pix,
+		recentCardCents: row.recent_card,
+	};
 }
 
 export async function getLatestSnapshot(db: D1Database, sourceId: number): Promise<Snapshot | null> {

@@ -1,5 +1,7 @@
 import type { PageFetcher } from '../fetcher';
+import { normalizeDomain } from '../lib/domain';
 import { metaContent } from '../lib/html';
+import { cleanProductUrl } from '../lib/url';
 import { detectAdapter } from '../stores/registry';
 import type { ProductSnapshot, StoreAdapter } from '../stores/types';
 import { type ClassifiedFailure, classify } from './classify';
@@ -11,7 +13,9 @@ export type Preview =
 	| { outcome: 'ok'; adapterId: string; snapshot: ProductSnapshot; siteName: string | null }
 	| ClassifiedFailure
 	/** A página abriu, mas nenhum módulo reconhece a plataforma. */
-	| { outcome: 'unsupported' };
+	| { outcome: 'unsupported' }
+	/** O link levou a outro domínio, como o de um encurtador. `url`: o endereço final, limpo. */
+	| { outcome: 'redirected'; url: string };
 
 /** Módulo vazio: com ele, o classify só diz o que dá para saber sem módulo (rede, bloqueio, 404, 5xx). */
 const NO_ADAPTER: StoreAdapter = {
@@ -27,13 +31,16 @@ const NO_ADAPTER: StoreAdapter = {
  * Busca e lê a página com as mesmas regras da checagem, sem gravar nada. O
  * `/add` usa isso antes de cadastrar: se o módulo não consegue ler a peça,
  * ela nem entra no banco. Sem `adapter` (loja de domínio desconhecido), o
- * módulo é escolhido pela própria página (`detect`).
+ * módulo é escolhido pela própria página (`detect`), a não ser que o link leve a
+ * outro domínio: a loja é a de lá, e quem chama recomeça com o endereço final.
  */
 export async function previewPage(url: string, adapter: StoreAdapter | undefined, fetcher: PageFetcher): Promise<Preview> {
 	// Loja conhecida com endereço de dados: uma busca só, como na checagem.
 	if (adapter?.dataUrl) return readData(url, adapter, fetcher, null);
 
 	const result = await fetchResult(fetcher, url);
+	const finalUrl = 'page' in result ? cleanProductUrl(result.page.finalUrl) : null;
+	if (!adapter && finalUrl && normalizeDomain(finalUrl) !== normalizeDomain(url)) return { outcome: 'redirected', url: finalUrl };
 	const html = 'page' in result ? result.page.html : '';
 	const chosen = adapter ?? detectAdapter(html);
 	if (!chosen) {

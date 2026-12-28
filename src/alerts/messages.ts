@@ -6,7 +6,7 @@ import { sizeLabelText } from '../lib/size-label';
 import { formatDateTime, formatDuration } from '../lib/time';
 import { keepSizeButton, pauseButton, sizeButton } from '../telegram/callbacks';
 import type { InlineButton, TelegramMessage } from '../telegram/client';
-import type { SourceTrigger } from './rules';
+import type { NewBaseline, SourceTrigger } from './rules';
 
 /** O HTML do Telegram só exige escapar `&`, `<` e `>`; as aspas entram por causa do `href`. */
 const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
@@ -33,7 +33,7 @@ function triggerLine(trigger: SourceTrigger): string {
 			const percent = Math.round(((trigger.fromCents - trigger.toCents) / trigger.fromCents) * 100);
 			const what = trigger.kind === 'pix' ? 'O preço no Pix' : 'O preço';
 			const lowest = trigger.lowestEver ? ', o menor desde o início do monitoramento' : '';
-			const drop = `${what} caiu ${percent}% desde o último aviso: de ${formatBrl(trigger.fromCents)} para ${formatBrl(trigger.toCents)}${lowest}`;
+			const drop = `${what} caiu ${percent}% em relação à referência: de ${formatBrl(trigger.fromCents)} para ${formatBrl(trigger.toCents)}${lowest}`;
 			if (!trigger.promo) return drop;
 			const { listPriceCents, priceCents } = trigger.promo;
 			return `${drop}\nEm promoção: de ${formatBrl(listPriceCents)} por ${formatBrl(priceCents)} no cartão`;
@@ -41,12 +41,22 @@ function triggerLine(trigger: SourceTrigger): string {
 		case 'size_missing':
 			return sizeMissingLine(trigger);
 		case 'new_baseline':
-			return (
-				`Em ${SUSPECT_ACCEPT_AT} checagens seguidas, a leitura da página não bateu com a anterior: ${trigger.reason}. ` +
-				'A leitura nova passou a valer como base, sem aviso do que mudou nela. ' +
-				'Se a loja não trocou a grade, o módulo pode estar lendo a página errado.'
-			);
+			return newBaselineLine(trigger);
 	}
+}
+
+function newBaselineLine({ kind, reason }: NewBaseline): string {
+	if (kind === 'new_ids') {
+		return (
+			'Os tamanhos da página têm os mesmos nomes, mas outros ids na loja. Deve ser a loja recadastrando a peça; ' +
+			'confira no link se ainda é a mesma. O preço não foi comparado com o de antes.'
+		);
+	}
+	return (
+		`Em ${SUSPECT_ACCEPT_AT} checagens seguidas, a leitura da página não bateu com a anterior: ${reason}. ` +
+		'A leitura nova passou a valer como base, e o preço não foi comparado com o de antes. ' +
+		'Se a loja não trocou a grade, o módulo pode estar lendo a página errado.'
+	);
 }
 
 function sizeMissingLine({ labels, since, onPage }: Extract<SourceTrigger, { type: 'size_missing' }>): string {
@@ -133,8 +143,8 @@ function failureDetail(outcome: SourceFailureOutcome, error: LastError): string 
 			return `Erro de rede (${error.message}).`;
 		case 'suspect':
 			return (
-				`A leitura da página não bateu com a anterior: ${error.message}. Essas leituras não geram alerta de preço nem de ` +
-				`estoque; na ${SUSPECT_ACCEPT_AT}ª seguida, a leitura nova passa a valer como base.`
+				`A leitura da página não bateu com a anterior: ${error.message}. Enquanto isso, não sai alerta de preço nem de ` +
+				'estoque; se a leitura nova se repetir, ela passa a valer como base.'
 			);
 	}
 }
@@ -195,7 +205,7 @@ export function storeBlockedMessage(
 export function storeReopenedMessage(store: Pick<Store, 'name' | 'domain'>, closedForMs: number): TelegramMessage {
 	const html = [
 		`<b>Loja reabriu: ${escapeHtml(store.name)}</b>`,
-		`Ficou fechada por ${formatDuration(closedForMs)}. As fontes dela entram na fila agora.`,
+		`Ficou fechada por ${formatDuration(closedForMs)}. As fontes ativas dela entram na fila agora.`,
 	].join('\n');
 	return { html, buttons: [[{ text: 'Abrir na loja', url: `https://${store.domain}/` }]] };
 }
