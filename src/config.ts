@@ -21,10 +21,11 @@ export const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const MINUTE = 60 * 1000;
 
 /**
- * Visitas por execução do Cron (uma por minuto), nunca duas na mesma loja. Cada
- * visita gasta até 8 buscas externas (a página, 5 redirecionamentos e o alerta,
- * que pode ir com foto e, se a foto falhar, de novo só com o texto); com o
- * limite de 50 por chamada, o teto seguro é 6.
+ * Visitas por execução do Cron (uma por minuto), nunca duas na mesma loja. A de
+ * uma fonte gasta até 8 buscas externas: a página, 5 redirecionamentos e o alerta,
+ * que pode ir com foto e, se a foto falhar, de novo só com o texto. A da home
+ * gasta até 13, porque pode ler também uma peça (v2.19), mais um alerta para
+ * cada outro link com problema. O limite é de 50 por chamada.
  */
 export const SOURCES_PER_RUN = 3;
 

@@ -85,10 +85,11 @@ export async function requestClosureCheck(db: D1Database, storeId: number, now: 
 }
 
 /**
- * Lojas com checagem da home vencida (confirmação pendente ou loja fechada), da
- * mais atrasada para a menos. Só loja com pelo menos uma fonte ativa de produto
- * ativo: a home de uma loja que ninguém mais acompanha não é checada. A loja
- * que está bloqueando o robô espera o fim do bloqueio.
+ * Lojas com checagem da home vencida (confirmação pendente, loja fechada ou
+ * loja nova, ainda sem a referência), da mais atrasada para a menos. Só loja
+ * com pelo menos uma fonte ativa de produto ativo: a home de uma loja que
+ * ninguém mais acompanha não é checada. A loja que está bloqueando o robô
+ * espera o fim do bloqueio.
  */
 export async function listDueStores(db: D1Database, now: number, limit: number): Promise<number[]> {
 	const { results } = await db
@@ -135,18 +136,26 @@ export async function closeStore(
 	return row !== null;
 }
 
+/** Grava a home como referência. Com `?2` nulo (sem home para guardar), a referência anterior fica. */
+const SET_HOME_REFERENCE = `
+	home_checked_at = CASE WHEN ?2 IS NULL THEN home_checked_at ELSE ?1 END,
+	home_title = CASE WHEN ?2 IS NULL THEN home_title ELSE ?3 END,
+	home_link_count = COALESCE(?4, home_link_count),
+	home_final_url = COALESCE(?2, home_final_url)`;
+
 /**
- * Reabre a loja fechada, guarda a referência da home e deixa todas as fontes
- * ativas dela vencidas agora. Devolve false se ela já estava aberta.
+ * Reabre a loja fechada e deixa todas as fontes ativas dela vencidas agora.
+ * `home` vira a referência; é null quando quem mostrou a loja aberta foi uma
+ * peça e a home não serve de referência. Devolve false se ela já estava aberta.
  */
-export async function reopenStore(db: D1Database, storeId: number, home: HomeReference, now: number): Promise<boolean> {
+export async function reopenStore(db: D1Database, storeId: number, home: HomeReference | null, now: number): Promise<boolean> {
 	const reopened = await db
 		.prepare(
 			`UPDATE stores SET status = 'open', status_since = ?1, closed_url = NULL, next_check_at = NULL, last_checked_at = ?1,
-			   home_final_url = ?2, home_title = ?3, home_link_count = ?4, home_checked_at = ?1
+			   ${SET_HOME_REFERENCE}
 			 WHERE id = ?5 AND status = 'closed' RETURNING id`,
 		)
-		.bind(now, home.finalUrl, home.title, home.linkCount, storeId)
+		.bind(now, home?.finalUrl ?? null, home?.title ?? null, home?.linkCount ?? null, storeId)
 		.first<{ id: number }>();
 	if (!reopened) return false;
 	// Se a execução cair entre os dois comandos, a loja fica aberta e as fontes seguem o agendamento antigo; só perdem a prioridade.
@@ -154,15 +163,14 @@ export async function reopenStore(db: D1Database, storeId: number, home: HomeRef
 	return true;
 }
 
-/** A home confirmou a loja aberta: tira a confirmação pendente e atualiza a referência. */
-export async function confirmStoreOpen(db: D1Database, storeId: number, home: HomeReference, now: number): Promise<void> {
+/** A loja continua aberta: tira a checagem da home da fila e, com `home`, atualiza a referência. */
+export async function confirmStoreOpen(db: D1Database, storeId: number, home: HomeReference | null, now: number): Promise<void> {
 	await db
 		.prepare(
-			`UPDATE stores SET next_check_at = NULL, last_checked_at = ?1,
-			   home_final_url = ?2, home_title = ?3, home_link_count = ?4, home_checked_at = ?1
+			`UPDATE stores SET next_check_at = NULL, last_checked_at = ?1, ${SET_HOME_REFERENCE}
 			 WHERE id = ?5 AND status = 'open'`,
 		)
-		.bind(now, home.finalUrl, home.title, home.linkCount, storeId)
+		.bind(now, home?.finalUrl ?? null, home?.title ?? null, home?.linkCount ?? null, storeId)
 		.run();
 }
 

@@ -1,11 +1,12 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { createProduct, setProductActive } from '../../src/db/products';
-import { createSource, getSource, listClosedSuspects, markSuspectsUnknown } from '../../src/db/sources';
+import { createSource, getSource, listWatchedSources, markSuspectsUnknown } from '../../src/db/sources';
 import {
 	blockStore,
 	clearStoreBlock,
 	closeStore,
+	confirmStoreOpen,
 	createStore,
 	getStore,
 	listDueStores,
@@ -90,11 +91,36 @@ describe('closeStore e reopenStore', () => {
 	});
 });
 
-describe('listClosedSuspects e markSuspectsUnknown', () => {
+describe('referência da home', () => {
+	const REFERENCE = { homeFinalUrl: HOME.finalUrl, homeTitle: HOME.title, homeLinkCount: HOME.linkCount, homeCheckedAt: NOW };
+
+	it('sem home para guardar, a referência anterior fica, na confirmação e na reabertura', async () => {
+		const { store } = await seed(env.DB);
+		await env.DB.prepare('UPDATE stores SET next_check_at = ? WHERE id = ?').bind(NOW, store.id).run();
+		await confirmStoreOpen(env.DB, store.id, HOME, NOW);
+		expect(await getStore(env.DB, store.id)).toMatchObject({ ...REFERENCE, nextCheckAt: null });
+
+		await confirmStoreOpen(env.DB, store.id, null, NOW + MINUTE);
+		expect(await getStore(env.DB, store.id)).toMatchObject({ ...REFERENCE, lastCheckedAt: NOW + MINUTE });
+
+		await closeStore(env.DB, store.id, { closedUrl: HOME.finalUrl, nextCheckAt: NOW }, NOW + 2 * MINUTE);
+		expect(await reopenStore(env.DB, store.id, null, NOW + 3 * MINUTE)).toBe(true);
+		expect(await getStore(env.DB, store.id)).toMatchObject({ ...REFERENCE, status: 'open', nextCheckAt: null });
+	});
+
+	it('a home nova troca a referência inteira, mesmo sem título', async () => {
+		const { store } = await seed(env.DB);
+		await confirmStoreOpen(env.DB, store.id, HOME, NOW);
+		await confirmStoreOpen(env.DB, store.id, { ...HOME, title: null, linkCount: 20 }, NOW + MINUTE);
+		expect(await getStore(env.DB, store.id)).toMatchObject({ homeTitle: null, homeLinkCount: 20, homeCheckedAt: NOW + MINUTE });
+	});
+});
+
+describe('listWatchedSources e markSuspectsUnknown', () => {
 	it('só a fonte que ainda está em store_closed muda', async () => {
 		const { store, source } = await seed(env.DB);
 		await env.DB.prepare("UPDATE sources SET last_outcome = 'store_closed', fail_count = 1 WHERE id = ?").bind(source.id).run();
-		expect(await listClosedSuspects(env.DB, store.id)).toMatchObject([{ id: source.id, failCount: 1 }]);
+		expect(await listWatchedSources(env.DB, store.id)).toMatchObject([{ id: source.id, lastOutcome: 'store_closed', failCount: 1 }]);
 
 		// Entre a leitura e a gravação, outra checagem achou o produto.
 		await env.DB.prepare("UPDATE sources SET last_outcome = 'ok', fail_count = 0 WHERE id = ?").bind(source.id).run();
@@ -102,10 +128,17 @@ describe('listClosedSuspects e markSuspectsUnknown', () => {
 		expect(await getSource(env.DB, source.id)).toMatchObject({ lastOutcome: 'ok', failCount: 0 });
 	});
 
-	it('ignora a fonte pausada', async () => {
-		const { store, source } = await seed(env.DB);
-		await env.DB.prepare("UPDATE sources SET last_outcome = 'store_closed', active = 0 WHERE id = ?").bind(source.id).run();
-		expect(await listClosedSuspects(env.DB, store.id)).toEqual([]);
+	it('ignora a fonte pausada, a de produto pausado e a de outra loja', async () => {
+		const { store, product, source } = await seed(env.DB);
+		await storeDueAt('outra.com.br', null);
+		expect((await listWatchedSources(env.DB, store.id)).map((s) => s.id)).toEqual([source.id]);
+
+		await env.DB.prepare('UPDATE sources SET active = 0 WHERE id = ?').bind(source.id).run();
+		expect(await listWatchedSources(env.DB, store.id)).toEqual([]);
+
+		await env.DB.prepare('UPDATE sources SET active = 1 WHERE id = ?').bind(source.id).run();
+		await setProductActive(env.DB, product.id, false, NOW);
+		expect(await listWatchedSources(env.DB, store.id)).toEqual([]);
 	});
 });
 

@@ -16,8 +16,9 @@ import { sameSizeLabel, splitSizeLabel } from '../lib/size-label';
 import { jumpRecheckAt, nextCheckAt, nextStoreCheckAt, notifyRetryAt } from '../scheduler/next-check';
 import { getAdapter } from '../stores/registry';
 import type { ProductSnapshot, StoreAdapter } from '../stores/types';
-import { type ClassifiedFailure, classify } from './classify';
-import { type CheckDeps, fetchResult, loggedHeaders, resolveDeps } from './deps';
+import type { ClassifiedFailure } from './classify';
+import { type CheckDeps, loggedHeaders, resolveDeps } from './deps';
+import { readProduct } from './read-product';
 import { type ValueJump, jumpValue, suspectReading, valueJump } from './reading-checks';
 import { availableSizeLabels, missingSizeLabels, mySizeReadings, shouldRecordSnapshot, toSourceState } from './source-state';
 import { type StoreBlock, holdStore, recordStoreRead } from './store-block';
@@ -91,8 +92,7 @@ async function runCheck(db: D1Database, sourceId: number, now: number, deps: Che
 	if (!adapter) throw new Error(`módulo de loja "${store.adapterId}" não registrado`);
 	const ctx: CheckContext = { source, store, adapter, deps, now };
 
-	const target = adapter.dataUrl?.(source.url) ?? source.url;
-	const result = classify(await fetchResult(deps.fetcher, target), target, adapter);
+	const result = await readProduct(source.url, adapter, deps.fetcher);
 	if (result.outcome === 'blocked') return saveBlocked(db, ctx, result);
 	// Qualquer outra resposta mostra que a loja atende o robô. O erro de rede não diz nada sobre isso.
 	const released = result.outcome !== 'network_error' && (await recordStoreRead(db, store, now));

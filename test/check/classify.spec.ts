@@ -118,6 +118,14 @@ describe('classify: blocked', () => {
 		expect(c.outcome).toBe('blocked');
 	});
 
+	it.each([
+		['desafio', 202, 'challenge'],
+		['captcha', 405, 'captcha'],
+	])('%s do AWS WAF pelo header x-amzn-waf-action, com HTTP %i', (_name, status, action) => {
+		const c = run(page({ status, html: '', headers: new Headers({ 'x-amzn-waf-action': action }) }));
+		expect(c).toMatchObject({ outcome: 'blocked', error: { message: 'página anti-robô', status } });
+	});
+
 	it('guarda o Retry-After do bloqueio, quando vem', () => {
 		const comHeader = run(page({ status: 429, html: '', headers: new Headers({ 'retry-after': '600' }) }));
 		expect(comHeader).toMatchObject({ outcome: 'blocked', retryAfter: '600' });

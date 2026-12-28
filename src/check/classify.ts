@@ -45,7 +45,7 @@ export function classify(result: FetchResult, productUrl: string, adapter: Store
 		const retryAfter = page.headers.get('retry-after');
 		return retryAfter ? { ...fail('blocked', message), retryAfter } : fail('blocked', message);
 	};
-	// Antes do 5xx: o desafio da Cloudflare costuma vir com 403 ou 503.
+	// Antes do status: o desafio da Cloudflare costuma vir com 403 ou 503, e o do AWS WAF, com 202 ou 405.
 	if (isBotChallenge(page)) return blocked('página anti-robô');
 	if (page.status >= 500) return fail('network_error', `HTTP ${page.status}`);
 	if (page.status === 404 || page.status === 410) return fail('product_removed', `HTTP ${page.status}`);
@@ -69,9 +69,22 @@ export function classify(result: FetchResult, productUrl: string, adapter: Store
 	}
 }
 
-/** Desafio anti-robô da Cloudflare: header `cf-mitigated` ou marcadores da página "Just a moment...". */
+/**
+ * O resultado prova que a loja está aberta: a página é mesmo a de um produto,
+ * ainda que o módulo não consiga ler algum dado. Loja fechada não mostra peça.
+ */
+export function showsStoreOpen(outcome: Outcome | null): boolean {
+	return outcome === 'ok' || outcome === 'module_broken';
+}
+
+/**
+ * Desafio anti-robô da Cloudflare (header `cf-mitigated` ou marcadores da página
+ * "Just a moment...") ou do AWS WAF, que manda o header `x-amzn-waf-action` com
+ * status 202 (`challenge`) ou 405 (`captcha`).
+ */
 export function isBotChallenge(page: FetchedPage): boolean {
 	if (page.headers.get('cf-mitigated') === 'challenge') return true;
+	if (page.headers.has('x-amzn-waf-action')) return true;
 	return (
 		page.html.includes('window._cf_chl_opt') ||
 		/<title>\s*(?:Just a moment\.\.\.|Attention Required! \| Cloudflare)\s*<\/title>/i.test(page.html)

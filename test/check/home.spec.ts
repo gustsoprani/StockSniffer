@@ -19,6 +19,12 @@ function decide(p: FetchedPage, store: HomeContext = COM_REFERENCIA, adapter: St
 	return decideHome({ page: p }, store, adapter);
 }
 
+it('homeUrl usa o host do link da peça, com ou sem www; sem peça, o domínio', () => {
+	expect(homeUrl(DOMAIN, `https://www.${DOMAIN}/produto/calca-teste?cor=1`)).toBe(`https://www.${DOMAIN}/`);
+	expect(homeUrl(DOMAIN, `https://${DOMAIN}/produto/calca-teste`)).toBe(`https://${DOMAIN}/`);
+	expect(homeUrl(DOMAIN)).toBe(`https://${DOMAIN}/`);
+});
+
 describe('decideHome: aberta', () => {
 	it('devolve a referência nova: URL final, título e links internos', () => {
 		expect(decide(page())).toEqual({ verdict: 'open', home: { finalUrl: HOME, title: 'Loja Exemplo', linkCount: 40 } });
@@ -37,6 +43,11 @@ describe('decideHome: aberta', () => {
 		expect(decide(page({ html: homeHtml(15) }), SEM_REFERENCIA).verdict).toBe('open');
 	});
 
+	it('sem referência, redirecionar para uma página com cara de home é loja aberta', () => {
+		const verdict = decide(page({ finalUrl: `https://${DOMAIN}/pt-br` }), SEM_REFERENCIA);
+		expect(verdict).toMatchObject({ verdict: 'open', home: { finalUrl: `https://${DOMAIN}/pt-br`, linkCount: 40 } });
+	});
+
 	it('com a referência e o mesmo título, 30% dos links ainda é loja aberta', () => {
 		expect(decide(page({ html: homeHtml(12) })).verdict).toBe('open');
 	});
@@ -50,7 +61,7 @@ describe('decideHome: fechada', () => {
 	it('detectClosed do módulo vale antes de tudo', () => {
 		const adapter: StoreAdapter = { ...uoou, detectClosed: (p) => p.html.includes('drop fechado') };
 		const verdict = decide(page({ status: 503, html: '<p>drop fechado</p>' }), COM_REFERENCIA, adapter);
-		expect(verdict).toEqual({ verdict: 'closed', reason: 'o módulo da loja detectou a loja fechada', finalUrl: HOME });
+		expect(verdict).toEqual({ verdict: 'closed', reason: 'o módulo da loja detectou a loja fechada', finalUrl: HOME, confirmed: true });
 	});
 
 	it('a home redirecionou para outra página, mesmo com conteúdo de loja', () => {
@@ -60,6 +71,21 @@ describe('decideHome: fechada', () => {
 
 	it('401 ou 403 depois de redirecionar é a página de senha', () => {
 		expect(decide(page({ status: 401, finalUrl: `https://${DOMAIN}/senha`, html: '<title>Senha</title>' })).verdict).toBe('closed');
+	});
+
+	it('sem referência, redirecionar para uma página sem links ou fora do ar', () => {
+		const reason = `a home redirecionou para https://${DOMAIN}/senha`;
+		const senha = page({ finalUrl: `https://${DOMAIN}/senha`, html: homeHtml(14) });
+		expect(decide(senha, SEM_REFERENCIA)).toMatchObject({ verdict: 'closed', reason });
+		expect(decide({ ...senha, status: 404, html: homeHtml(40) }, SEM_REFERENCIA)).toMatchObject({ verdict: 'closed', reason });
+	});
+
+	it('leva a home junto quando ela tem o mínimo de links, para virar a referência se uma peça mostrar a loja aberta', () => {
+		const store = { ...COM_REFERENCIA, homeLinkCount: 100 };
+		const home = { finalUrl: HOME, title: 'Loja Exemplo', linkCount: 15 };
+		expect(decide(page({ html: homeHtml(15) }), store)).toMatchObject({ verdict: 'closed', home });
+		expect(decide(page({ html: homeHtml(14) }), store)).not.toHaveProperty('home');
+		expect(decide(page({ status: 404 }), store)).not.toHaveProperty('home');
 	});
 
 	it('status fora de 2xx sem redirecionar, como 404', () => {
@@ -96,6 +122,14 @@ describe('decideHome: não deu para avaliar', () => {
 	it('desafio anti-robô, mesmo com redirecionamento', () => {
 		const desafio = page({ status: 403, finalUrl: `https://${DOMAIN}/cdn-cgi/challenge`, html: '<title>Just a moment...</title>' });
 		expect(decide(desafio)).toEqual({ verdict: 'blocked', reason: 'página anti-robô' });
+	});
+
+	it.each([
+		['desafio', 202, 'challenge'],
+		['captcha', 405, 'captcha'],
+	])('%s do AWS WAF, com HTTP %i', (_name, status, action) => {
+		const headers = new Headers({ 'x-amzn-waf-action': action });
+		expect(decide(page({ status, headers, html: '' }))).toEqual({ verdict: 'blocked', reason: 'página anti-robô' });
 	});
 
 	it('401, 403 ou 429 sem redirecionar é bloqueio de robô, não loja fechada', () => {
