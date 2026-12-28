@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { getLatestSnapshot, getPriceHistory, insertSnapshot } from '../../src/db/snapshots';
-import { createSource, getSource, getSourceByUrl, listSourcesByProduct, saveCheckSuccess } from '../../src/db/sources';
+import { createSource, getSource, getSourceByUrl, saveCheckSuccess } from '../../src/db/sources';
 import { NOW, seed } from './helpers';
 
 describe('sources', () => {
@@ -48,7 +48,6 @@ describe('sources', () => {
 		});
 		expect(await getSource(env.DB, source.id)).toEqual(source);
 		expect(await getSourceByUrl(env.DB, source.url)).toEqual(source);
-		expect(await listSourcesByProduct(env.DB, product.id)).toEqual([source]);
 	});
 
 	it('exige loja existente (chave estrangeira)', async () => {

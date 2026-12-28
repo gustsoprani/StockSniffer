@@ -112,33 +112,3 @@ export function decodeEntities(text: string): string {
 		return n <= 0x10ffff ? String.fromCodePoint(n) : whole;
 	});
 }
-
-/** Todos os blocos <script type="application/ld+json"> que são JSON válido. */
-export function jsonLdBlocks(html: string): unknown[] {
-	const blocks: unknown[] = [];
-	for (const m of html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
-		try {
-			blocks.push(JSON.parse(m[1]));
-		} catch {
-			// Bloco quebrado não impede de olhar os outros.
-		}
-	}
-	return blocks;
-}
-
-/** O primeiro objeto JSON-LD com @type "Product", inclusive dentro de arrays e @graph. */
-export function findJsonLdProduct(html: string): Record<string, unknown> | null {
-	const pending = jsonLdBlocks(html);
-	while (pending.length) {
-		const item = pending.shift();
-		if (Array.isArray(item)) {
-			pending.push(...item);
-		} else if (item && typeof item === 'object') {
-			const obj = item as Record<string, unknown>;
-			const type = obj['@type'];
-			if (type === 'Product' || (Array.isArray(type) && type.includes('Product'))) return obj;
-			if (Array.isArray(obj['@graph'])) pending.push(...obj['@graph']);
-		}
-	}
-	return null;
-}

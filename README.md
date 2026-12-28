@@ -16,7 +16,7 @@ I built it for my own use, for a few Brazilian online shops. The bot messages an
 - If my size stays off the page for two days, usually because the store renamed it, the bot sends one alert with the sizes the page shows now. Tapping one switches the link to that size; "Keep" leaves it as it is.
 - A reading that doesn't match the previous one (no size in common, or the same sizes under new variant ids) sends no alert and saves nothing. On the third in a row, the new reading becomes the baseline and the bot says so, with the size buttons if my size is gone from the new grid. A big jump (the price falling by half or doubling, or the whole product selling out while my size was in stock) only counts after a second read, 2 to 3 minutes later, shows the same thing. If the second read shows a different jump, the bot waits for two reads in a row that match, for up to an hour, and then takes the current one.
 - If Telegram doesn't take an alert, the check keeps the old state, so the next check sees the same change and tries again. That next check comes early: 2, 4, 8, 16 and 32 minutes later, never past the normal interval, and never before the wait Telegram asks for when it rate-limits the bot.
-- A daily self-check at 9:00 (Brasília time) only sends a message when something is wrong: a store link the scheduler stopped checking, an alert still not sent after five tries, a store the bot hasn't been able to read for over a day, or Telegram failing to deliver to the webhook. On Mondays it sends a weekly summary instead, with the week's price and stock changes, each store's last check and any problems. The summary is silent when there are no problems. If the summary doesn't arrive, the bot has stopped.
+- A daily self-check at 9:00 (Brasília time) only sends a message when something is wrong: a store link the scheduler stopped checking, an alert still not sent after five tries, a store the bot hasn't been able to read for over a day, or Telegram failing to deliver to the webhook. On Mondays it sends a weekly summary instead, with the week's price and stock changes, each store's last check and any problems. The summary is silent when there are no problems. If the summary doesn't arrive, either the bot has stopped or Telegram didn't take the message.
 - `/lista` opens a single message that works as a panel: one page of products at a time, and tapping one turns the same message into its card, with check, history, pause and remove buttons.
 - Other commands: `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
 
@@ -78,7 +78,7 @@ A store that is not in any module's domain list is recognized from its page (`de
 | Store links   |                              | about 90 at one check every 30 minutes             |
 | D1 reads      | 5 million rows a day         | grows with price history; the first limit to watch |
 | D1 writes     | 100,000 rows a day           | low, because of the snapshot rule above            |
-| Worker bundle | 3 MB compressed              | about 180 KB, 48 KB compressed                     |
+| Worker bundle | 64 MiB uncompressed          | about 180 KB, 48 KB compressed                     |
 
 ## Running locally
 
@@ -102,7 +102,7 @@ npm run format:check
 
 ## CI/CD
 
-[`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) runs on every pull request and on every push to `main`: typecheck, Prettier, tests, and a `wrangler deploy --dry-run` that catches build errors and prints the bundle size. The 3 MB limit itself is only enforced by Cloudflare on the real deploy.
+[`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) runs on every pull request and on every push to `main`: typecheck, Prettier, tests, and a `wrangler deploy --dry-run` that catches build errors and prints the bundle size. The 64 MiB limit itself is only enforced by Cloudflare on the real deploy.
 
 A push to `main` also deploys, in the `production` environment, which holds the Cloudflare secrets and only accepts `main`. Before deploying, it lists the migrations already applied to the remote D1 and runs [`scripts/check-migrations.mjs`](scripts/check-migrations.mjs). A pending migration with `DROP`, `DELETE`, `TRUNCATE`, `RENAME`, `UPDATE` or `REPLACE` stops the deploy; those are applied by hand. For safe ones, the job prints a D1 Time Travel bookmark first, then applies the migrations, then deploys the Worker.
 

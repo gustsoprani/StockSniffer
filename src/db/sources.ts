@@ -100,11 +100,6 @@ export async function getSourceByUrl(db: D1Database, url: string): Promise<Sourc
 	return row ? toSource(row) : null;
 }
 
-export async function listSourcesByProduct(db: D1Database, productId: number): Promise<Source[]> {
-	const { results } = await db.prepare('SELECT * FROM sources WHERE product_id = ? ORDER BY id').bind(productId).all<SourceRow>();
-	return results.map(toSource);
-}
-
 /** O que as respostas do bot mostram da loja de cada fonte. */
 export type SourceStore = Pick<Store, 'id' | 'name' | 'domain' | 'status' | 'statusSince' | 'blockStreak' | 'blockedUntil' | 'lastReadAt'>;
 

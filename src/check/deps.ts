@@ -34,7 +34,8 @@ export async function fetchResult(fetcher: PageFetcher, url: string): Promise<Fe
  * Headers da resposta que vão para o log da checagem. Medem o cache da loja
  * (`age`, `cache-control`, `cf-cache-status`, `x-cache`) e mostram se ela está
  * atrás da Cloudflare (`server`, `cf-ray`), onde todos os Workers saem pelo
- * mesmo IP (decisão de 15/12/2026, uma semana de medição).
+ * mesmo IP. A medição de 21 a 28/12/2026 não mostrou se a CDN limpa o cache
+ * quando o estoque muda, então eles continuam no log.
  */
 export const LOGGED_HEADERS = ['age', 'cache-control', 'cf-cache-status', 'x-cache', 'server', 'cf-ray'] as const;
 

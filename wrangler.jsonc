@@ -13,7 +13,8 @@
 	"workers_dev": true,
 	"preview_urls": false,
 	"vars": {
-		// Rotas /dev/*: desligadas. Para um teste, DEV_ROUTES=1 no .dev.vars ou wrangler deploy --var DEV_ROUTES:1.
+		// Rotas /dev/*: desligadas. Para um teste local, DEV_ROUTES=1 no .dev.vars. Em produção,
+		// wrangler deploy --var DEV_ROUTES:1, que vale até o próximo deploy.
 		"DEV_ROUTES": "0",
 	},
 	"d1_databases": [

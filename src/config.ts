@@ -102,7 +102,10 @@ export const HOME_TITLE_CHANGED_LINK_RATIO = 0.7;
 
 // Alertas (seção 7.2).
 
-/** Queda mínima do preço de referência, em % da checagem anterior, para sair o alerta de queda. Inteiro, para a conta ser exata. */
+/**
+ * Queda mínima do preço de referência, em % da âncora (o preço do último aviso
+ * que saiu), para sair o alerta de queda. Inteiro, para a conta ser exata.
+ */
 export const PRICE_DROP_MIN_PERCENT = 3;
 
 /** Meu tamanho com até estas unidades gera o alerta de estoque baixo. */
