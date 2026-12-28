@@ -48,6 +48,8 @@ export function source(overrides: Partial<SourceWithStore> = {}): SourceWithStor
 			blockStreak: 0,
 			blockedUntil: null,
 			lastReadAt: null,
+			lastCheckedAt: null,
+			homeCheckedAt: null,
 		},
 		...overrides,
 	};

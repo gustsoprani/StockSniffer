@@ -100,8 +100,11 @@ export async function getSourceByUrl(db: D1Database, url: string): Promise<Sourc
 	return row ? toSource(row) : null;
 }
 
-/** O que as respostas do bot mostram da loja de cada fonte. */
-export type SourceStore = Pick<Store, 'id' | 'name' | 'domain' | 'status' | 'statusSince' | 'blockStreak' | 'blockedUntil' | 'lastReadAt'>;
+/** O que as respostas do bot e a conferência diária usam da loja de cada fonte. */
+export type SourceStore = Pick<
+	Store,
+	'id' | 'name' | 'domain' | 'status' | 'statusSince' | 'blockStreak' | 'blockedUntil' | 'lastReadAt' | 'lastCheckedAt' | 'homeCheckedAt'
+>;
 
 export interface SourceWithStore extends Source {
 	store: SourceStore;
@@ -112,7 +115,8 @@ export async function listSourcesWithStore(db: D1Database, productId?: number): 
 	const { results } = await db
 		.prepare(
 			`SELECT s.*, st.name AS store_name, st.domain AS store_domain, st.status AS store_status, st.status_since AS store_status_since,
-			   st.block_streak AS store_block_streak, st.blocked_until AS store_blocked_until, st.last_read_at AS store_last_read_at
+			   st.block_streak AS store_block_streak, st.blocked_until AS store_blocked_until, st.last_read_at AS store_last_read_at,
+			   st.last_checked_at AS store_last_checked_at, st.home_checked_at AS store_home_checked_at
 			 FROM sources s JOIN stores st ON st.id = s.store_id
 			 WHERE ?1 IS NULL OR s.product_id = ?1
 			 ORDER BY s.product_id, s.id`,
@@ -127,6 +131,8 @@ export async function listSourcesWithStore(db: D1Database, productId?: number): 
 				store_block_streak: number;
 				store_blocked_until: number | null;
 				store_last_read_at: number | null;
+				store_last_checked_at: number | null;
+				store_home_checked_at: number | null;
 			}
 		>();
 	return results.map((row) => ({
@@ -140,6 +146,8 @@ export async function listSourcesWithStore(db: D1Database, productId?: number): 
 			blockStreak: row.store_block_streak,
 			blockedUntil: row.store_blocked_until,
 			lastReadAt: row.store_last_read_at,
+			lastCheckedAt: row.store_last_checked_at,
+			homeCheckedAt: row.store_home_checked_at,
 		},
 	}));
 }
@@ -347,13 +355,16 @@ export async function countWatchedSources(db: D1Database, storeId: number): Prom
 	return row?.n ?? 0;
 }
 
-/** Fontes ativas da loja cuja última checagem deu `store_closed`. */
-export async function listClosedSuspects(db: D1Database, storeId: number): Promise<Array<{ id: number; failCount: number }>> {
+/** Fontes ativas da loja, de produto ativo, cuja última checagem deu `store_closed`. */
+export async function listClosedSuspects(db: D1Database, storeId: number): Promise<Source[]> {
 	const { results } = await db
-		.prepare(`SELECT id, fail_count FROM sources WHERE store_id = ? AND active = 1 AND last_outcome = 'store_closed' ORDER BY id`)
+		.prepare(
+			`SELECT s.* FROM sources s JOIN products p ON p.id = s.product_id
+			 WHERE s.store_id = ? AND s.active = 1 AND p.active = 1 AND s.last_outcome = 'store_closed' ORDER BY s.id`,
+		)
 		.bind(storeId)
-		.all<{ id: number; fail_count: number }>();
-	return results.map((row) => ({ id: row.id, failCount: row.fail_count }));
+		.all<SourceRow>();
+	return results.map(toSource);
 }
 
 /**

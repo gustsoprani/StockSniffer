@@ -108,6 +108,8 @@ function problemLine(problem: HealthProblem): string {
 			const advice = problem.closed ? 'Para o robô, ela segue fechada; confira se já reabriu.' : 'Confira as peças dela na loja.';
 			return `${escapeHtml(problem.storeName)}: sem leitura da loja desde ${formatDateTime(problem.lastReadAt)}${reason}. ${advice}`;
 		}
+		case 'closure_unconfirmed':
+			return `${productRef(problem.product)} (${escapeHtml(problem.storeName)}): o link redireciona, e não consegui confirmar pela página inicial se a loja fechou. Confira na loja.`;
 		case 'webhook_missing':
 			return 'O webhook do Telegram não está configurado: os comandos do bot não chegam.';
 		case 'webhook_error': {

@@ -81,6 +81,8 @@ describe('weeklySummaryMessage', () => {
 			blockStreak: 0,
 			blockedUntil: null,
 			lastReadAt: null,
+			lastCheckedAt: null,
+			homeCheckedAt: null,
 		};
 		const sources = [
 			source({ id: 1, failCount: 2, lastOutcome: 'blocked' }),
@@ -102,6 +104,8 @@ describe('weeklySummaryMessage', () => {
 			blockStreak: 3,
 			blockedUntil: NOW + 2 * HOUR,
 			lastReadAt: null,
+			lastCheckedAt: null,
+			homeCheckedAt: null,
 		};
 		const sources = [source({ lastOutcome: 'blocked', store: blocked })];
 		const { html } = weeklySummaryMessage({ products: [product()], sources, weekStart: new Map(), problems: [], since: SINCE }, NOW);
@@ -133,6 +137,8 @@ describe('weeklySummaryMessage', () => {
 					blockStreak: 0,
 					blockedUntil: null,
 					lastReadAt: null,
+					lastCheckedAt: null,
+					homeCheckedAt: null,
 				},
 			}),
 		];
@@ -161,6 +167,7 @@ describe('healthAlertMessage', () => {
 			{ kind: 'store_unread', storeName: 'Loja D', lastReadAt: NOW - 30 * HOUR, blocked: true, closed: false },
 			{ kind: 'store_unread', storeName: 'Loja E', lastReadAt: NOW - 26 * HOUR, blocked: false, closed: false },
 			{ kind: 'store_unread', storeName: 'Loja F', lastReadAt: NOW - 26 * HOUR, blocked: true, closed: true },
+			{ kind: 'closure_unconfirmed', product: { id: 6, name: 'Bermuda' }, storeName: 'Loja G' },
 		]);
 		expect(message.silent).toBeUndefined();
 		expect(message.html.split('\n')).toEqual([
@@ -173,6 +180,7 @@ describe('healthAlertMessage', () => {
 			'Loja D: sem leitura da loja desde 29/11 às 03:00, bloqueando o robô. Confira as peças dela na loja.',
 			'Loja E: sem leitura da loja desde 29/11 às 07:00. Confira as peças dela na loja.',
 			'Loja F: sem leitura da loja desde 29/11 às 07:00, bloqueando o robô. Para o robô, ela segue fechada; confira se já reabriu.',
+			'#6 Bermuda (Loja G): o link redireciona, e não consegui confirmar pela página inicial se a loja fechou. Confira na loja.',
 			'',
 			'A conferência roda de novo amanhã.',
 		]);

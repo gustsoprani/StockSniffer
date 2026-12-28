@@ -94,7 +94,7 @@ describe('listClosedSuspects e markSuspectsUnknown', () => {
 	it('só a fonte que ainda está em store_closed muda', async () => {
 		const { store, source } = await seed(env.DB);
 		await env.DB.prepare("UPDATE sources SET last_outcome = 'store_closed', fail_count = 1 WHERE id = ?").bind(source.id).run();
-		expect(await listClosedSuspects(env.DB, store.id)).toEqual([{ id: source.id, failCount: 1 }]);
+		expect(await listClosedSuspects(env.DB, store.id)).toMatchObject([{ id: source.id, failCount: 1 }]);
 
 		// Entre a leitura e a gravação, outra checagem achou o produto.
 		await env.DB.prepare("UPDATE sources SET last_outcome = 'ok', fail_count = 0 WHERE id = ?").bind(source.id).run();

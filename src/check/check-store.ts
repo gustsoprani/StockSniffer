@@ -1,4 +1,10 @@
-import { type AlertReport, sendStoreBlockedAlert, sendStoreClosedAlert, sendStoreReopenedAlert } from '../alerts/send';
+import {
+	type AlertReport,
+	sendSourceFailingAlert,
+	sendStoreBlockedAlert,
+	sendStoreClosedAlert,
+	sendStoreReopenedAlert,
+} from '../alerts/send';
 import { listClosedSuspects, markSuspectsUnknown } from '../db/sources';
 import { closeStore, confirmStoreOpen, getStore, rescheduleStoreCheck, reopenStore } from '../db/stores';
 import { nextCheckAt, nextStoreCheckAt, retryAfterMs, storeBlockedUntil } from '../scheduler/next-check';
@@ -28,6 +34,8 @@ export interface StoreCheckReport {
 	nextCheckAt: number | null;
 	/** Alerta de loja fechada, reaberta ou bloqueando o robô mandado, ou que tentou sair. */
 	alerts?: AlertReport;
+	/** Links que redirecionam e chegaram às falhas seguidas do alerta: o que saiu, ou tentou sair, de cada um. */
+	failingAlerts?: Array<{ sourceId: number; alerts: AlertReport }>;
 	/** A home da loja fechada bloqueou o robô: a loja fica em espera. */
 	storeBlock?: StoreBlock;
 	/** A home respondeu sem bloquear, e a loja saiu da espera. */
@@ -38,8 +46,8 @@ export interface StoreCheckReport {
  * Checa a home de uma loja e aplica o resultado (seção 7.4): fecha, reabre,
  * confirma aberta ou só reagenda. Na loja fechada, home que bloqueia o robô
  * segue a regra de bloqueio da loja (v2.7); na aberta, só a home é adiada. Com
- * `deps.notify`, avisa quando a loja fecha, quando reabre e quando a home da
- * loja fechada segue bloqueando.
+ * `deps.notify`, avisa quando a loja fecha, quando reabre, quando a home da
+ * loja fechada segue bloqueando e quando um link que redireciona junta falhas.
  */
 export async function checkStore(db: D1Database, storeId: number, now: number, deps: Partial<CheckDeps> = {}): Promise<StoreCheckReport> {
 	const { fetcher, random, notify } = resolveDeps(deps);
@@ -110,13 +118,25 @@ export async function checkStore(db: D1Database, storeId: number, now: number, d
 	}
 
 	await confirmStoreOpen(db, storeId, home.home, now);
-	const suspects = await listClosedSuspects(db, storeId);
+	const suspects = (await listClosedSuspects(db, storeId)).map((source) => ({ source, failCount: source.failCount + 1 }));
 	await markSuspectsUnknown(
 		db,
-		suspects.map(({ id, failCount }) => {
-			const fails = failCount + 1;
-			return { id, failCount: fails, nextCheckAt: nextCheckAt({ outcome: 'unknown_page', failCount: fails }, now, random) };
-		}),
+		suspects.map(({ source, failCount }) => ({
+			id: source.id,
+			failCount,
+			nextCheckAt: nextCheckAt({ outcome: 'unknown_page', failCount }, now, random),
+		})),
 	);
-	return { ...opened, change: suspects.length > 0 ? 'suspicion_cleared' : 'none' };
+	// A falha de um link que redireciona só é contada aqui, então o alerta dela também sai daqui.
+	const failingAlerts = [];
+	for (const { source, failCount } of notify ? suspects : []) {
+		const failure = { outcome: 'unknown_page', error: source.lastError ?? { message: 'o link redirecionou' }, failCount } as const;
+		const alerts = await sendSourceFailingAlert(db, source, store, failure, notify!, now);
+		if (alerts) failingAlerts.push({ sourceId: source.id, alerts });
+	}
+	return {
+		...opened,
+		change: suspects.length > 0 ? 'suspicion_cleared' : 'none',
+		...(failingAlerts.length > 0 && { failingAlerts }),
+	};
 }

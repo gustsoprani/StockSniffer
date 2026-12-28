@@ -60,6 +60,8 @@ describe('assessHealth: fontes paradas', () => {
 					blockStreak: 0,
 					blockedUntil: null,
 					lastReadAt: null,
+					lastCheckedAt: null,
+					homeCheckedAt: null,
 				},
 			}),
 		];
@@ -79,6 +81,8 @@ describe('assessHealth: loja bloqueando o robô', () => {
 			blockStreak: 8,
 			blockedUntil: NOW + HOUR,
 			lastReadAt: null,
+			lastCheckedAt: null,
+			homeCheckedAt: null,
 		};
 		const late = source({ nextCheckAt: NOW - 2 * HOUR, lastCheckedAt: NOW - 13 * HOUR, store: blocked });
 		expect(assessHealth({ products: [product()], sources: [late], webhook: WEBHOOK_OK }, NOW)).toEqual([]);
@@ -116,6 +120,28 @@ describe('assessHealth: loja sem leitura', () => {
 			source({ id: 2, productId: 2, store: store({ id: 2, ...old }) }),
 		];
 		expect(assessHealth({ products: [product(), product({ id: 2, active: false })], sources, webhook: WEBHOOK_OK }, NOW)).toEqual([]);
+	});
+});
+
+describe('assessHealth: link que redireciona', () => {
+	const redirecting = (store: Partial<ReturnType<typeof source>['store']>) =>
+		source({ lastOutcome: 'store_closed', store: { ...source().store, ...store } });
+	const assess = (s: ReturnType<typeof source>) => assessHealth({ products: [product()], sources: [s], webhook: WEBHOOK_OK }, NOW);
+
+	it('a home foi visitada e não respondeu: avisa', () => {
+		const problem = { kind: 'closure_unconfirmed', product: { id: 1, name: 'Calça' }, storeName: 'Loja A' };
+		expect(assess(redirecting({ lastCheckedAt: NOW - 10 * MINUTE }))).toEqual([problem]);
+		expect(assess(redirecting({ lastCheckedAt: NOW - 10 * MINUTE, homeCheckedAt: NOW - DAY }))).toEqual([problem]);
+	});
+
+	it('suspeita que ainda espera a visita à home: não avisa', () => {
+		expect(assess(redirecting({}))).toEqual([]);
+		expect(assess(redirecting({ lastCheckedAt: NOW - DAY, homeCheckedAt: NOW - DAY }))).toEqual([]);
+	});
+
+	it('loja já fechada tem alerta próprio, e link que voltou a responder não é problema', () => {
+		expect(assess(redirecting({ status: 'closed', lastCheckedAt: NOW - 10 * MINUTE }))).toEqual([]);
+		expect(assess(source({ store: { ...source().store, lastCheckedAt: NOW - 10 * MINUTE } }))).toEqual([]);
 	});
 });
 

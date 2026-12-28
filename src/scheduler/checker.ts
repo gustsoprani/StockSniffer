@@ -26,6 +26,7 @@ export class Checker extends DurableObject<Env> {
 		for (const store of report.stores) {
 			console.log(storeLog(store, now));
 			logAlerts({ storeId: store.storeId }, store.alerts);
+			for (const { sourceId, alerts } of store.failingAlerts ?? []) logAlerts({ sourceId }, alerts);
 		}
 		for (const check of report.checked) {
 			console.log(checkLog(check, now));

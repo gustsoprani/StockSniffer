@@ -67,6 +67,8 @@ function sampleView(now: number, id: number, name: string, photo: string | null,
 			blockStreak: 0,
 			blockedUntil: null,
 			lastReadAt: now,
+			lastCheckedAt: null,
+			homeCheckedAt: null,
 		},
 	};
 	return { product, sources: [source] };

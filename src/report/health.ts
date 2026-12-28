@@ -7,7 +7,8 @@
  * silêncio: fonte que o agendador deixou de checar, alerta que o Telegram recusa
  * toda vez, webhook do Telegram com erro e loja, aberta ou fechada, que o robô
  * não consegue ler há mais de um dia (o alerta de loja bloqueada sai uma vez por
- * episódio; este lembra todo dia).
+ * episódio; este lembra todo dia). Também o link que redireciona quando a home
+ * não responde: sem ela, a suspeita de loja fechada não vira falha nem alerta.
  */
 import { HEALTH_OVERDUE_MS, HEALTH_STALE_MS, HEALTH_WEBHOOK_ERROR_WINDOW_MS, NOTIFY_RETRY_MAX, STORE_UNREAD_ALERT_MS } from '../config';
 import type { SourceWithStore } from '../db/sources';
@@ -38,6 +39,12 @@ export type HealthProblem =
 			blocked: boolean;
 			/** A loja está dada como fechada, e o robô não consegue ver se reabriu. */
 			closed: boolean;
+	  }
+	| {
+			/** O link redireciona, e a home não deixou confirmar se a loja fechou. */
+			kind: 'closure_unconfirmed';
+			product: Pick<Product, 'id' | 'name'>;
+			storeName: string;
 	  }
 	| { kind: 'webhook_missing' }
 	| { kind: 'webhook_error'; message: string; at: number; pendingUpdateCount: number }
@@ -77,10 +84,22 @@ export function assessHealth({ products, sources, webhook }: HealthInput, now: n
 				attempts: s.notifyAttempts,
 			});
 		}
+		if (s.lastOutcome === 'store_closed' && homeUnanswered(s.store)) {
+			problems.push({ kind: 'closure_unconfirmed', product: { id: product.id, name: product.name }, storeName: s.store.name });
+		}
 	}
 	problems.push(...unreadStores(sources, activeProducts, now));
 	problems.push(...webhookProblems(webhook, now));
 	return problems;
+}
+
+/**
+ * A última visita à home não disse se a loja está aberta (bloqueio, rede ou
+ * 5xx). Suspeita que ainda espera a primeira visita não conta: ela costuma se
+ * resolver no minuto seguinte.
+ */
+function homeUnanswered({ lastCheckedAt, homeCheckedAt }: SourceWithStore['store']): boolean {
+	return lastCheckedAt !== null && (homeCheckedAt === null || lastCheckedAt > homeCheckedAt);
 }
 
 /**
