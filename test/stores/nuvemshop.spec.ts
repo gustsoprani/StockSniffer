@@ -77,6 +77,11 @@ describe('parseNuvemshop', () => {
 		expectParseError(outraOpcao, 'desgaste');
 	});
 
+	it('aceita a opção de tamanho com o nome Medida', () => {
+		const medida = mutate(produto, '>Tamanho</label>', '>Medida</label>');
+		expect(parseNuvemshop(medida)).toEqual(parseNuvemshop(produto));
+	});
+
 	it('sem a opção de tamanho dá ParseError', () => {
 		expectParseError(mutate(produto, '>Tamanho<', '>Modelo<'), 'tamanhos');
 	});

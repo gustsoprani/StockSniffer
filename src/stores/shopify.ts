@@ -17,6 +17,7 @@
  * como nos outros módulos.
  */
 import { SHOPIFY_CHECK_INTERVAL_MS, SHOPIFY_SOLD_OUT_INTERVAL_MS } from '../config';
+import { isSizeOption } from '../lib/size-label';
 import { ParseError, type FetchedPage, type ProductSnapshot, type SizeState, type StoreAdapter } from './types';
 
 interface Variant {
@@ -26,8 +27,6 @@ interface Variant {
 	priceCents: number;
 	listPriceCents?: number;
 }
-
-const SIZE_OPTION = /^(tamanho|tam\.?|size|numera[cç][aã]o)$/i;
 
 function invalid(path: string, expected: string): never {
 	throw new Error(`${path}: esperava ${expected}`);
@@ -81,7 +80,7 @@ function toProduct(raw: unknown): Product {
 }
 
 function buildSizes({ optionNames, variants }: Product): SizeState[] {
-	const sizeIndex = optionNames.findIndex((name) => SIZE_OPTION.test(name.trim()));
+	const sizeIndex = optionNames.findIndex(isSizeOption);
 	if (sizeIndex < 0) throw new ParseError('tamanhos', 'opção de tamanho não encontrada');
 
 	for (let i = 0; i < optionNames.length; i++) {

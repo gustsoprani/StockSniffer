@@ -26,6 +26,7 @@
 import { NUVEMSHOP_SOLD_OUT_INTERVAL_MS } from '../config';
 import { decodeEntities, metaContent, ogImageUrl } from '../lib/html';
 import { parseBrl } from '../lib/money';
+import { isSizeOption } from '../lib/size-label';
 import { ParseError, type ProductSnapshot, type SizeState, type StoreAdapter } from './types';
 
 interface Variant {
@@ -40,7 +41,6 @@ interface Variant {
 
 const PRODUCT_TYPE = 'nuvemshop:product';
 const VARIANTS_ATTR = 'data-variants="';
-const SIZE_OPTION = /^(tamanho|tam\.?|size|numera[cç][aã]o)$/i;
 
 function invalid(path: string, expected: string): never {
 	throw new Error(`${path}: esperava ${expected}`);
@@ -118,7 +118,7 @@ function readOptionNames(html: string): string[] {
 }
 
 function buildSizes(variants: Variant[], optionNames: string[]): SizeState[] {
-	const sizeIndex = optionNames.findIndex((name) => name !== undefined && SIZE_OPTION.test(name));
+	const sizeIndex = optionNames.findIndex((name) => name !== undefined && isSizeOption(name));
 	if (sizeIndex < 0) throw new ParseError('tamanhos', 'opção de tamanho não encontrada');
 
 	for (let i = 0; i < optionNames.length; i++) {
