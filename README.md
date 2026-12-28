@@ -62,7 +62,7 @@ The Worker is thin. It answers `/health`, receives the Telegram webhook (checked
 
 A store that is not in any module's domain list is recognized from its page (`detect`) during `/add` and saved with the module it matched.
 
-**Parsing is a pure function.** Each module turns a page body into a snapshot. The tests feed it reduced copies of real pages (`test/fixtures/`), with product and store names replaced by test names. Every request to a store goes through `fetchPage` (`src/fetcher.ts`), which handles timeouts, redirects and the user agent. The bot names itself in that user agent (`StockSniffer/1.0` plus a link to this repository) and doesn't pose as a browser. In a test run from Cloudflare, every platform accepted it, and one of them rejected a regular Chrome user agent with a 403.
+**Parsing is a pure function.** Each module turns a page body into a snapshot. The tests feed it reduced copies of real pages (`test/fixtures/`), with names, ids, prices and dates replaced by made-up values. Every request to a store goes through `fetchPage` (`src/fetcher.ts`), which handles timeouts, redirects and the user agent. The bot names itself in that user agent (`StockSniffer/1.0` plus a link to this repository) and doesn't pose as a browser. In a test run from Cloudflare, every platform accepted it, and one of them rejected a regular Chrome user agent with a 403.
 
 **No validation library.** Zod was in the first version. Profiling showed it cost about 1.7 ms of CPU per check, a large share of the 10 ms budget, so the parsers and the webhook now read only the fields they use, by hand. A missing or odd field throws a `ParseError` that names it.
 
@@ -109,7 +109,7 @@ A push to `main` also deploys, in the `production` environment, which holds the 
 ## Adding a store module
 
 1. Save the page of a product you don't track (or the store's product JSON) to `test/fixtures/raw/`, which Git ignores.
-2. Reduce it to a small fixture with only what the parser reads, and replace product and store names (see `scripts/reduce-*-fixture.mjs` and `scripts/anonymize-fixture.mjs`).
+2. Reduce it to a small fixture with only what the parser reads, and replace names, ids, prices and dates (see `scripts/reduce-*-fixture.mjs` and `scripts/fixture-rules.mjs`). A test fails if a fixture still has a value that looks real.
 3. Write `src/stores/<platform>.ts` implementing `StoreAdapter` from [`src/stores/types.ts`](src/stores/types.ts): `isProductPage`, `parse`, and optionally `detect`, `dataUrl`, `detectClosed`, `soldOutIntervalMs` and `checkIntervalMs`.
 4. Add it to `ADAPTERS` in [`src/stores/registry.ts`](src/stores/registry.ts) and write the tests in `test/stores/`.
 

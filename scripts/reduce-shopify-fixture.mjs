@@ -4,11 +4,14 @@
 // Uso: node scripts/reduce-shopify-fixture.mjs <arquivo-bruto> <saida>
 //
 // JSON: tira a descrição, as fotos extras e as tags, troca título, link, SKU e
-// foto por valores de teste, e mantém a estrutura que o parser lê. HTML: monta uma página só com os marcadores da plataforma (`Shopify.shop`
-// e um link do cdn.shopify.com) e as metas og, com loja e peça anônimas. O bruto fica em
-// test/fixtures/raw/, que o Git ignora.
+// foto por valores de teste, e mantém a estrutura que o parser lê. HTML: monta
+// uma página só com os marcadores da plataforma (`Shopify.shop` e um link do
+// cdn.shopify.com) e as metas og, com loja e peça anônimas. Ids, preços e datas
+// viram valores fictícios (fixture-rules.mjs). O bruto fica em test/fixtures/raw/,
+// que o Git ignora.
 
 import { readFileSync, writeFileSync } from 'node:fs';
+import { sealFixture } from './fixture-rules.mjs';
 
 const [input, output] = process.argv.slice(2);
 if (!input || !output) {
@@ -63,5 +66,6 @@ ${cdn[0]}
 }
 
 if (/review|avalia/i.test(reduced)) throw new Error('a fixture reduzida ainda tem trecho de avaliação');
-writeFileSync(output, reduced);
-console.log(`${output}: ${reduced.length} bytes (de ${raw.length})`);
+const sealed = sealFixture(reduced);
+writeFileSync(output, sealed);
+console.log(`${output}: ${sealed.length} bytes (de ${raw.length})`);

@@ -3,12 +3,16 @@
 // Uso: node scripts/reduce-nuvemshop-fixture.mjs <html-completo> <saida>
 //
 // Monta uma página nova só com o que o parser lê: as metas og:type, og:title,
-// og:image e og:image:secure_url, os rótulos `variation_N` e o atributo `data-variants` como veio da
-// loja (do produto e, se houver, da primeira vitrine antes dele). Todo o resto (avaliações com nomes de clientes, outros produtos, scripts)
-// fica de fora. A peça e a loja saem anônimas: título, fotos e SKU viram valores
-// de teste, e a estrutura (opções, preços, estoque) fica como veio. O HTML completo fica em test/fixtures/raw/, que o Git ignora.
+// og:image e og:image:secure_url, os rótulos `variation_N` e o atributo
+// `data-variants` (do produto e, se houver, da primeira vitrine antes dele).
+// Todo o resto (avaliações com nomes de clientes, outros produtos, scripts) fica
+// de fora. A peça e a loja saem anônimas: título, fotos e SKU viram valores de
+// teste, ids e preços viram fictícios (fixture-rules.mjs), e a estrutura
+// (opções, disponibilidade, estoque) fica como veio. O HTML completo fica em
+// test/fixtures/raw/, que o Git ignora.
 
 import { readFileSync, writeFileSync } from 'node:fs';
+import { sealFixture } from './fixture-rules.mjs';
 
 const [input, output] = process.argv.slice(2);
 if (!input || !output) {
@@ -86,5 +90,6 @@ ${labelsOf(product)}
 `;
 
 if (/review|avalia/i.test(reduced)) throw new Error('a fixture reduzida ainda tem trecho de avaliação');
-writeFileSync(output, reduced);
-console.log(`${output}: ${reduced.length} bytes (de ${html.length})`);
+const sealed = sealFixture(reduced);
+writeFileSync(output, sealed);
+console.log(`${output}: ${sealed.length} bytes (de ${html.length})`);

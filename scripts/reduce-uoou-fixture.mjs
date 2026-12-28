@@ -4,10 +4,12 @@
 //
 // Mantém só os blocos que o parser lê, mais um card de outro produto (com o
 // próprio preço "De:"), para os testes provarem que o parser não lê preço fora
-// do produto. Tira as avaliações (têm nomes de clientes) e encurta a descrição.
-// O HTML completo fica em test/fixtures/raw/, que o Git ignora.
+// do produto. Tira as avaliações (têm nomes de clientes) e troca nomes, ids,
+// preços, SKU, foto e domínio por valores fictícios (fixture-rules.mjs). O HTML
+// completo fica em test/fixtures/raw/, que o Git ignora.
 
 import { readFileSync, writeFileSync } from 'node:fs';
+import { sealFixture } from './fixture-rules.mjs';
 
 const [input, output] = process.argv.slice(2);
 if (!input || !output) {
@@ -59,13 +61,12 @@ parts.push(/<title>[\s\S]*?<\/title>/.exec(html)[0]);
 const ogImage = /<meta\b[^>]*property="og:image"[^>]*>/.exec(html);
 if (ogImage) parts.push(ogImage[0]);
 
-// JSON-LD Product, sem avaliações e com descrição curta.
+// JSON-LD Product, sem avaliações.
 for (const m of html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/g)) {
 	const data = JSON.parse(m[1]);
 	if (data['@type'] !== 'Product') continue;
 	for (const r of data.review ?? []) if (r?.author?.name) reviewAuthors.add(r.author.name);
 	delete data.review;
-	if (typeof data.description === 'string') data.description = data.description.slice(0, 80);
 	parts.push(`<script type="application/ld+json">\n${JSON.stringify(data, null, 2)}\n</script>`);
 }
 
@@ -102,7 +103,9 @@ parts.push(
 // Nomes que aparecem nas avaliações em HTML.
 for (const m of html.matchAll(/class="review-item-user"[\s\S]{0,600}?<strong[^>]*>([^<]{2,60})<\/strong>/g)) reviewAuthors.add(m[1].trim());
 
-const out = `<!doctype html>\n<!-- Fixture reduzida gerada por scripts/reduce-uoou-fixture.mjs a partir de ${input.split(/[\\/]/).pop()} -->\n<html><head>\n${parts.join('\n')}\n</head><body></body></html>\n`;
+const out = sealFixture(
+	`<!doctype html>\n<!-- Fixture reduzida gerada por scripts/reduce-uoou-fixture.mjs -->\n<html><head>\n${parts.join('\n')}\n</head><body></body></html>\n`,
+);
 
 const leaked = [...reviewAuthors].filter((name) => out.includes(name));
 if (leaked.length) {

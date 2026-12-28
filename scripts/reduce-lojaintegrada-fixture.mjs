@@ -6,12 +6,13 @@
 // og:image, as variáveis do script (PRODUTO_ID, grades, produto_preco), os links
 // `atributo-item` da grade e os blocos `acoes-produto` como vieram (inclusive os
 // repetidos para o celular). A loja e a peça saem anônimas: título, foto, nome
-// da grade, domínio, link, ids de produto e SKU viram valores de teste, e a estrutura
-// (disponibilidade e preços) fica como veio. Avaliações, outros produtos e o
-// resto dos scripts ficam de fora. O HTML completo fica em test/fixtures/raw/,
-// que o Git ignora.
+// da grade, domínio, link, ids de produto e SKU viram valores de teste, os ids
+// da grade e os preços viram fictícios (fixture-rules.mjs), e a disponibilidade
+// fica como veio. Avaliações, outros produtos e o resto dos scripts ficam de
+// fora. O HTML completo fica em test/fixtures/raw/, que o Git ignora.
 
 import { readFileSync, writeFileSync } from 'node:fs';
+import { sealFixture } from './fixture-rules.mjs';
 
 const [input, output] = process.argv.slice(2);
 if (!input || !output) {
@@ -96,5 +97,6 @@ var produto_preco = ${price};
 if (/review|avalia/i.test(reduced)) throw new Error('a fixture reduzida ainda tem trecho de avaliação');
 if (reduced.includes(pageUrl.hostname)) throw new Error('a fixture reduzida ainda tem o domínio da loja');
 if (reduced.includes(pageUrl.pathname)) throw new Error('a fixture reduzida ainda tem o link da peça');
-writeFileSync(output, reduced);
-console.log(`${output}: ${reduced.length} bytes (de ${html.length})`);
+const sealed = sealFixture(reduced);
+writeFileSync(output, sealed);
+console.log(`${output}: ${sealed.length} bytes (de ${html.length})`);

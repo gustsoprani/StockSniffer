@@ -62,7 +62,7 @@ O Worker faz pouco. Responde o `/health`, recebe o webhook do Telegram (conferin
 
 Uma loja que não está na lista de domínios de nenhum módulo é reconhecida pela página (`detect`) durante o `/add` e fica gravada com o módulo que a reconheceu.
 
-**O parse é uma função pura.** Cada módulo transforma o corpo da página num snapshot. Os testes usam cópias reduzidas de páginas reais (`test/fixtures/`), com os nomes de produtos e lojas trocados por nomes de teste. Toda requisição às lojas passa pelo `fetchPage` (`src/fetcher.ts`), que cuida do tempo limite, dos redirecionamentos e do user agent. Nesse user agent o robô se identifica (`StockSniffer/1.0` e o link deste repositório) e não se passa por navegador. Num teste saindo da Cloudflare, todas as plataformas aceitaram, e uma delas recusou com 403 o user agent de um Chrome comum.
+**O parse é uma função pura.** Cada módulo transforma o corpo da página num snapshot. Os testes usam cópias reduzidas de páginas reais (`test/fixtures/`), com nomes, ids, preços e datas trocados por valores inventados. Toda requisição às lojas passa pelo `fetchPage` (`src/fetcher.ts`), que cuida do tempo limite, dos redirecionamentos e do user agent. Nesse user agent o robô se identifica (`StockSniffer/1.0` e o link deste repositório) e não se passa por navegador. Num teste saindo da Cloudflare, todas as plataformas aceitaram, e uma delas recusou com 403 o user agent de um Chrome comum.
 
 **Sem biblioteca de validação.** O Zod estava na primeira versão. O perfil mostrou que ele custava cerca de 1,7 ms de CPU por checagem, uma fatia grande dos 10 ms, então os parsers e o webhook passaram a ler à mão só os campos que usam. Um campo ausente ou estranho lança um `ParseError` com o nome dele.
 
@@ -109,7 +109,7 @@ O push na `main` também publica, no ambiente `production`, que guarda os secret
 ## Como criar um módulo de loja
 
 1. Salve a página de um produto que você não monitora (ou o JSON de produto da loja) em `test/fixtures/raw/`, que o Git ignora.
-2. Reduza para uma fixture pequena, só com o que o parser lê, e troque os nomes de produtos e lojas (veja `scripts/reduce-*-fixture.mjs` e `scripts/anonymize-fixture.mjs`).
+2. Reduza para uma fixture pequena, só com o que o parser lê, e troque nomes, ids, preços e datas (veja `scripts/reduce-*-fixture.mjs` e `scripts/fixture-rules.mjs`). Um teste falha se a fixture ainda tiver um valor que pareça real.
 3. Escreva `src/stores/<plataforma>.ts` implementando o `StoreAdapter` de [`src/stores/types.ts`](src/stores/types.ts): `isProductPage`, `parse` e, se precisar, `detect`, `dataUrl`, `detectClosed`, `soldOutIntervalMs` e `checkIntervalMs`.
 4. Acrescente o módulo ao `ADAPTERS` em [`src/stores/registry.ts`](src/stores/registry.ts) e escreva os testes em `test/stores/`.
 

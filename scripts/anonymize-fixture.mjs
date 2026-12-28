@@ -1,5 +1,6 @@
 // Troca nomes reais (peças, lojas, domínios) por valores de teste em fixtures e
-// testes, e confere que nenhum sobrou.
+// testes, e confere que nenhum sobrou. Nas fixtures, troca também ids, preços,
+// datas e SKU (fixture-rules.mjs).
 //
 // Uso: node scripts/anonymize-fixture.mjs <mapa.json> <arquivo>...
 //
@@ -10,6 +11,7 @@
 // texto fixo, porque repetem o nome e a marca da peça.
 
 import { readFileSync, writeFileSync } from 'node:fs';
+import { sealFixture } from './fixture-rules.mjs';
 
 const [mapFile, ...files] = process.argv.slice(2);
 if (!mapFile || files.length === 0) {
@@ -31,6 +33,7 @@ for (const file of files) {
 			);
 	}
 	for (const [real, fake] of map) text = text.replaceAll(real, fake);
+	if (/fixtures[\\/][^\\/]+$/.test(file)) text = sealFixture(text);
 	const left = map.filter(([real]) => text.toLowerCase().includes(real.toLowerCase())).map(([real]) => real);
 	if (left.length > 0) {
 		console.error(`${file}: ainda tem ${left.length} nome(s) do mapa (diferença de maiúsculas?)`);
