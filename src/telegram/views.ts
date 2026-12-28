@@ -7,7 +7,7 @@ import type { ClassifiedFailure } from '../check/classify';
 import type { AddDraft } from '../db/pending';
 import type { PriceHistory } from '../db/snapshots';
 import type { SourceWithStore } from '../db/sources';
-import type { AlertType, Outcome, Product, SizeReading, Snapshot, SourceState } from '../db/types';
+import type { AlertType, Outcome, Product, SizeReading, Snapshot, SourceState, Store } from '../db/types';
 import { formatBrl } from '../lib/money';
 import { sizeLabelText, splitSizeLabel } from '../lib/size-label';
 import { formatDateTime } from '../lib/time';
@@ -93,7 +93,7 @@ export function listPage(total: number, page: number): { page: number; pages: nu
  * Uma página do painel do /lista: o estado de cada produto, um botão por
  * produto e a navegação. Tudo o que se toca nele edita a mesma mensagem.
  */
-export function listPageMessage(views: readonly ProductView[], requestedPage: number): TelegramMessage {
+export function listPageMessage(views: readonly ProductView[], requestedPage: number, now: number): TelegramMessage {
 	if (views.length === 0) return { html: 'Nenhum produto cadastrado.', buttons: [[panelListButton('Atualizar', 0)]] };
 	const { page, pages } = listPage(views.length, requestedPage);
 	const shown = views.slice(page * LIST_PAGE_SIZE, (page + 1) * LIST_PAGE_SIZE);
@@ -102,7 +102,7 @@ export function listPageMessage(views: readonly ProductView[], requestedPage: nu
 	const blocks = shown.map(({ product, sources }) =>
 		[
 			`${productTitle(product)}${product.active ? '' : ' · pausado'}`,
-			...sources.map((s) => `${escapeHtml(s.store.name)}: ${sourceSummary(s)}`),
+			...sources.map((s) => `${escapeHtml(s.store.name)}: ${sourceSummary(s, now)}`),
 		].join('\n'),
 	);
 	const nav = [
@@ -118,11 +118,9 @@ export function listPageMessage(views: readonly ProductView[], requestedPage: nu
 
 /**
  * O cartão do produto no painel: o texto do /status, a foto como prévia de
- * link (para a mensagem continuar editável) e as ações.
- */
-/**
- * O cartão do produto no painel. Com `checks` (depois do Checar), o resultado
- * da checagem vem no topo, para o toque ter resposta mesmo quando nada muda.
+ * link (para a mensagem continuar editável) e as ações. Com `checks` (depois
+ * do Checar), o resultado da checagem vem no topo, para o toque ter resposta
+ * mesmo quando nada muda.
  */
 export function panelCardMessage(
 	view: ProductView,
@@ -176,13 +174,14 @@ function statusHtml(view: ProductView, activeAlerts: ReadonlyMap<number, Readonl
 	for (const s of sources) {
 		lines.push('', `<b>${escapeHtml(s.store.name)}</b> · ${escapeHtml(sizeLabelText(s.sizeLabel))}${s.active ? '' : ' · fonte pausada'}`);
 		if (s.store.status === 'closed') lines.push(`Loja fechada desde ${formatDateTime(s.store.statusSince)}`);
-		if (s.store.blockedUntil !== null) lines.push(storeBlockedLine(s.store.blockedUntil, s.store.blockStreak, s.store.lastReadAt));
+		const blockedUntil = activeBlock(s.store, now);
+		if (blockedUntil !== null) lines.push(storeBlockedLine(blockedUntil, s.store.blockStreak, s.store.lastReadAt));
 		if (s.priceCents !== null) {
 			if (s.pixPriceCents !== null) lines.push(`Pix: ${formatBrl(s.pixPriceCents)}`);
 			lines.push(`Cartão: ${formatBrl(s.priceCents)}`);
 			if (s.listPriceCents !== null) lines.push(`De: ${formatBrl(s.listPriceCents)}`);
-			const anchor = lastNotifiedPrice(s);
-			if (anchor) lines.push(`Último preço avisado: ${anchor}`);
+			const anchor = anchorPrice(s);
+			if (anchor) lines.push(`Preço de referência: ${anchor}`);
 			lines.push(
 				s.mySizes ? `Meus tamanhos: ${escapeHtml(sizeReadingsText(s.mySizes))}` : `Meu tamanho: ${sizeText(s.available ?? false, s.stock)}`,
 			);
@@ -344,7 +343,7 @@ function rows<T>(items: readonly T[], perRow: number): T[][] {
 }
 
 function productBlock(view: ProductView, now: number): string {
-	const sourceLines = view.sources.map((s) => `${escapeHtml(s.store.name)}: ${sourceSummary(s)}`);
+	const sourceLines = view.sources.map((s) => `${escapeHtml(s.store.name)}: ${sourceSummary(s, now)}`);
 	const next = nextCheckAt(view);
 	return [
 		productTitle(view.product),
@@ -381,7 +380,7 @@ function productLine(product: Product): string {
 }
 
 /** O último estado conhecido da fonte numa linha, mais o problema, se houver. */
-function sourceSummary(s: SourceWithStore): string {
+function sourceSummary(s: SourceWithStore, now: number): string {
 	if (s.store.status === 'closed') return `loja fechada desde ${formatDateTime(s.store.statusSince)}`;
 	const parts: string[] = [];
 	if (s.priceCents !== null) {
@@ -390,7 +389,7 @@ function sourceSummary(s: SourceWithStore): string {
 			pricesText({ priceCents: s.priceCents, pixPriceCents: s.pixPriceCents }),
 		);
 	}
-	const { blockedUntil } = s.store;
+	const blockedUntil = activeBlock(s.store, now);
 	if (s.lastOutcome === null) parts.push('ainda não checada');
 	// Com a loja em espera, o bloqueio aparece uma vez só, com o fim da espera.
 	else if (s.lastOutcome !== 'ok' && !(s.lastOutcome === 'blocked' && blockedUntil !== null)) {
@@ -413,9 +412,17 @@ function reportSummary(report: CheckReport): string {
 }
 
 /** A âncora da queda de preço, do mesmo tipo do preço de referência. Nula antes da primeira checagem depois da v2.8. */
-function lastNotifiedPrice(s: SourceWithStore): string | null {
+function anchorPrice(s: SourceWithStore): string | null {
 	if (s.pixPriceCents !== null) return s.anchorPixCents === null ? null : `${formatBrl(s.anchorPixCents)} no Pix`;
 	return s.anchorCardCents === null ? null : `${formatBrl(s.anchorCardCents)} no cartão`;
+}
+
+/**
+ * Até quando a loja está em espera por bloquear o robô, ou null. O fim da espera
+ * só sai do banco na visita seguinte, que não vem com a peça pausada (v2.20).
+ */
+export function activeBlock(store: Pick<Store, 'blockedUntil'>, now: number): number | null {
+	return store.blockedUntil !== null && store.blockedUntil > now ? store.blockedUntil : null;
 }
 
 function storeBlockedLine(until: number, streak: number, lastReadAt: number | null): string {

@@ -31,11 +31,14 @@ export async function loadStatus(
 	return { view: { product, sources }, alerts: new Map(alerts) };
 }
 
-export async function loadHistories(db: D1Database, product: Product): Promise<SourceHistory[]> {
+export async function loadHistories(db: D1Database, product: Product, now: number): Promise<SourceHistory[]> {
 	const sources = await listSourcesWithStore(db, product.id);
 	return Promise.all(
 		sources.map(async (source) => {
-			const [snapshots, lowest] = await Promise.all([listRecentSnapshots(db, source.id, HISTORY_LIMIT), getPriceHistory(db, source.id)]);
+			const [snapshots, lowest] = await Promise.all([
+				listRecentSnapshots(db, source.id, HISTORY_LIMIT),
+				getPriceHistory(db, source.id, now),
+			]);
 			return { source, snapshots, lowest };
 		}),
 	);

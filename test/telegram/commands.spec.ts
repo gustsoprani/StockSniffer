@@ -165,6 +165,24 @@ describe('/lista: painel', () => {
 		expect(lines).toContain('Próxima checagem: 30/11 às 09:40');
 	});
 
+	it('peça pausada com a espera da loja já vencida: não diz que ela está bloqueando (v2.20)', async () => {
+		const { product, source } = await seed(env.DB);
+		await checkAtNow(source.id);
+		await checkSource(env.DB, source.id, NOW + 10 * MINUTE, { fetcher: BLOCKED, random: () => 0.5 });
+		await setProductActive(env.DB, product.id, false, NOW + 11 * MINUTE);
+
+		const { run, click, sent, texts, ctx } = setup();
+		ctx.now = NOW + 24 * HOUR;
+		await run('/lista');
+		await run(`/status ${product.id}`);
+		await click('ls:0');
+		expect(sent[0].html.split('\n').at(-1)).toBe(
+			'Loja Exemplo: 2 unidades · Pix R$ 190,00 · cartão R$ 200,00 · última checagem: robô bloqueado',
+		);
+		expect(sent[1].html).toContain('Última checagem: 30/11 às 09:10 (robô bloqueado)');
+		for (const html of [sent[0].html, sent[1].html, texts[0].message.html]) expect(html).not.toContain('bloqueando o robô até');
+	});
+
 	it('loja em espera: a outra fonte vencida mostra o fim da espera, não "na fila agora"', async () => {
 		const { product, store, source } = await seed(env.DB);
 		const other = await createSource(
@@ -364,7 +382,7 @@ describe('/status', () => {
 				'Pix: R$ 190,00',
 				'Cartão: R$ 200,00',
 				'De: R$ 235,30',
-				'Último preço avisado: R$ 190,00 no Pix',
+				'Preço de referência: R$ 190,00 no Pix',
 				'Meu tamanho: 2 unidades',
 				'Última checagem: 30/11 às 09:00 (ok)',
 				'Próxima checagem: 30/11 às 09:10',

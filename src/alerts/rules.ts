@@ -9,8 +9,9 @@
  *   ou com a âncora, então só valem uma vez por natureza.
  *
  * A queda de preço compara com a âncora (`PriceAnchor`): os preços da última
- * mensagem que saiu. Assim a queda que vem aos poucos soma, e a subida sem
- * mensagem não muda a conta.
+ * mensagem que saiu. Assim a queda que vem aos poucos soma, e uma subida curta
+ * não muda a conta. Preço que passa PRICE_ANCHOR_WINDOW_MS acima dela vira a
+ * âncora nova, para uma promoção antiga não calar as seguintes.
  */
 import { LOW_STOCK_ALERT_THRESHOLD, PRICE_DROP_MIN_PERCENT, SIZE_MISSING_ALERT_MS } from '../config';
 import type { AlertChanges } from '../db/alerts';
@@ -44,8 +45,15 @@ export type SourceTrigger =
 	  }
 	/** `labels`: os meus tamanhos que sumiram; `onPage`: os que a página mostra agora, para os botões. */
 	| { type: 'size_missing'; labels: string[]; since: number; onPage: string[] }
-	/** A leitura que não batia com a anterior virou a base. `reason`: o que não bateu. */
-	| { type: 'new_baseline'; reason: string };
+	/** A leitura que não batia com a anterior virou a base. */
+	| ({ type: 'new_baseline' } & NewBaseline);
+
+export interface NewBaseline {
+	/** `new_ids`: os mesmos tamanhos com outros ids. `other_grid`: nenhum tamanho em comum. */
+	kind: 'new_ids' | 'other_grid';
+	/** O que não bateu, por extenso. */
+	reason: string;
+}
 
 /** Os meus tamanhos que não aparecem na página e desde quando. Sem `missing`, todos aparecem. */
 export interface MissingSizes {
@@ -73,11 +81,11 @@ export interface SourceAlertInput {
 	sizes?: MissingSizes;
 	now?: number;
 	/**
-	 * A leitura virou a base depois de SUSPECT_ACCEPT_AT leituras que não
-	 * batiam com a anterior, com o motivo. Vem com `previous` nulo: vale como a
-	 * primeira checagem.
+	 * A leitura virou a base depois de repetir que não bate com a anterior. O
+	 * meu tamanho ainda se compara com o de antes, mas o preço não: a peça da
+	 * página pode ser outra.
 	 */
-	newBaseline?: string;
+	newBaseline?: NewBaseline;
 }
 
 export interface SourceAlertPlan extends AlertChanges {
@@ -90,12 +98,14 @@ export interface SourceAlertPlan extends AlertChanges {
 /**
  * A âncora que vale nesta checagem: a gravada ou, sem ela, o preço da checagem
  * anterior (fontes de antes da v2.8 e Pix que apareceu agora). Sem checagem
- * anterior, nula: não há com o que comparar.
+ * anterior, nula: não há com o que comparar. Se o menor preço dos últimos
+ * PRICE_ANCHOR_WINDOW_MS está acima dela, vale esse.
  */
-function effectiveAnchor(stored: PriceAnchor | undefined, previous: SourceState | null): PriceAnchor {
+function effectiveAnchor(stored: PriceAnchor | undefined, previous: SourceState | null, history: PriceHistory): PriceAnchor {
+	const raise = (anchor: number | null, recent: number | null) => (anchor === null ? null : Math.max(anchor, recent ?? anchor));
 	return {
-		pixCents: stored?.pixCents ?? previous?.pixPriceCents ?? null,
-		cardCents: stored?.cardCents ?? previous?.priceCents ?? null,
+		pixCents: raise(stored?.pixCents ?? previous?.pixPriceCents ?? null, history.recentPixCents),
+		cardCents: raise(stored?.cardCents ?? previous?.priceCents ?? null, history.recentCardCents),
 	};
 }
 
@@ -109,13 +119,13 @@ function nextPriceAnchor(anchor: PriceAnchor, current: SourceState, notified: bo
 	return { pixCents: anchor.pixCents ?? current.pixPriceCents, cardCents: anchor.cardCents ?? current.priceCents };
 }
 
-/** O que muda a decisão de comprar vem primeiro. A leitura nova vem antes de tudo, porque explica o resto. */
+/** O que muda a decisão de comprar vem primeiro. */
 const TRIGGER_ORDER: Record<SourceTrigger['type'], number> = {
-	new_baseline: 0,
-	restock: 1,
-	low_stock: 2,
-	target_price: 3,
-	price_drop: 4,
+	restock: 0,
+	low_stock: 1,
+	target_price: 2,
+	price_drop: 3,
+	new_baseline: 4,
 	size_missing: 5,
 };
 
@@ -132,11 +142,11 @@ export function planSourceAlerts({
 	newBaseline,
 }: SourceAlertInput): SourceAlertPlan {
 	const plan: Omit<SourceAlertPlan, 'anchor'> = { notify: [], open: [], clear: [] };
-	if (newBaseline !== undefined) plan.notify.push({ type: 'new_baseline', reason: newBaseline });
+	if (newBaseline) plan.notify.push({ type: 'new_baseline', ...newBaseline });
 	// Na primeira checagem só se grava a linha de base. A exceção é o preço-alvo.
 	const firstCheck = previous === null;
 	const price = referencePrice(current);
-	const anchor = effectiveAnchor(storedAnchor, previous);
+	const anchor = effectiveAnchor(storedAnchor, previous, history);
 
 	const onTarget = current.available && targetPriceCents !== null && price.cents <= targetPriceCents;
 	if (onTarget && !active.has('target_price')) {
@@ -163,7 +173,7 @@ export function planSourceAlerts({
 			plan.notify.push(current.availableSizes ? { type: 'restock', sizes: current.availableSizes } : { type: 'restock' });
 		} else if (previousAvailableSizes && returned.length > 0) {
 			plan.notify.push({ type: 'restock', sizes: returned });
-		} else {
+		} else if (!newBaseline) {
 			// Pix com Pix, cartão com cartão: numa loja Uoou o Pix some quando o produto esgota inteiro.
 			// Conta em inteiros: com 0,97 em ponto flutuante, 28500 * 0,97 dá 27644,999...
 			const from = price.kind === 'pix' ? anchor.pixCents : anchor.cardCents;
@@ -187,7 +197,7 @@ export function planSourceAlerts({
 	// Com a leitura nova virando a base, a troca de grade já foi confirmada, e o aviso sai junto.
 	if (sizes && now !== undefined) {
 		const missing = sizes.missing.length > 0;
-		const due = newBaseline !== undefined || now - sizes.since >= SIZE_MISSING_ALERT_MS;
+		const due = newBaseline || now - sizes.since >= SIZE_MISSING_ALERT_MS;
 		if (missing && due && !active.has('size_missing')) {
 			plan.notify.push({ type: 'size_missing', labels: [...sizes.missing], since: sizes.since, onPage: [...sizes.onPage] });
 			// O botão de troca lê daqui quais tamanhos tirar.

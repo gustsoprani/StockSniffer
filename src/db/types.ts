@@ -85,6 +85,8 @@ export interface LastError {
 	status?: number;
 	finalUrl?: string;
 	title?: string;
+	/** Leitura com ids novos: os ids que ela mostrou. A seguinte só vale logo se mostrar os mesmos. */
+	variantIds?: string;
 }
 
 export interface Source {
@@ -116,9 +118,9 @@ export interface Source {
 	jumpSeenAt: number | null;
 	/** O que essa leitura mostrou (`jumpValue`); a seguinte só confirma o salto se mostrar o mesmo. */
 	jumpSeenValue: string | null;
-	/** Preço no Pix da última mensagem de preço e estoque; nulo antes da primeira checagem depois da v2.8. */
+	/** Âncora da queda de preço (`PriceAnchor`), no Pix; nula antes da primeira checagem depois da v2.8. */
 	anchorPixCents: number | null;
-	/** Preço no cartão da última mensagem de preço e estoque. A queda de preço compara com os dois. */
+	/** A mesma âncora, no cartão. */
 	anchorCardCents: number | null;
 	/** Fonte com mais de um tamanho: cada um, da última checagem ok. Nulo com um tamanho só ou antes da v2.12. */
 	mySizes: SizeReading[] | null;
@@ -133,8 +135,10 @@ export interface SizeReading {
 }
 
 /**
- * Âncora da queda de preço: os preços da última mensagem de preço e estoque.
- * A queda compara com ela, sempre Pix com Pix e cartão com cartão.
+ * Âncora da queda de preço, o "Preço de referência" do /status: os preços da
+ * última mensagem de preço e estoque ou, se o preço passou 7 dias acima deles,
+ * o menor desses dias (v2.20). Sem mensagem ainda, os da primeira leitura. A
+ * queda compara com ela, sempre Pix com Pix e cartão com cartão.
  */
 export interface PriceAnchor {
 	pixCents: number | null;

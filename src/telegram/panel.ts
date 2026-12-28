@@ -16,7 +16,7 @@ type PanelAction = Extract<CallbackAction, { action: 'panel' | 'panel_list' }>;
 
 export async function handlePanelCallback(update: CallbackUpdate, action: PanelAction, ctx: BotContext, answer: Answer): Promise<void> {
 	const { db, bot, now } = ctx;
-	const show = async (page: number) => editTextOrSend(bot, update.messageId, listPageMessage(await loadProductViews(db), page));
+	const show = async (page: number) => editTextOrSend(bot, update.messageId, listPageMessage(await loadProductViews(db), page, now));
 	if (action.action === 'panel_list') {
 		await show(action.page);
 		return answer();
@@ -44,7 +44,7 @@ export async function handlePanelCallback(update: CallbackUpdate, action: PanelA
 			return card(await checkProduct(product, ctx));
 		}
 		case 'history':
-			await editTextOrSend(bot, update.messageId, panelHistoryMessage(product, await loadHistories(db, product), page));
+			await editTextOrSend(bot, update.messageId, panelHistoryMessage(product, await loadHistories(db, product, now), page));
 			return answer();
 		case 'toggle':
 			await setProductActive(db, product.id, !product.active, now);

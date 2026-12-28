@@ -103,11 +103,16 @@ export const HOME_TITLE_CHANGED_LINK_RATIO = 0.7;
 
 // Alertas (seção 7.2).
 
-/**
- * Queda mínima do preço de referência, em % da âncora (o preço do último aviso
- * que saiu), para sair o alerta de queda. Inteiro, para a conta ser exata.
- */
+/** Queda mínima do preço, em % da âncora (`PriceAnchor`), para sair o alerta de queda. Inteiro, para a conta ser exata. */
 export const PRICE_DROP_MIN_PERCENT = 3;
+
+/**
+ * Preço que fica acima da âncora por este tempo vira a âncora nova (v2.20): o
+ * menor dele no período. Sem isso, uma promoção de semanas atrás deixava as
+ * quedas seguintes sem aviso. Um pico mais curto não conta, para a mesma
+ * promoção indo e voltando não avisar toda vez.
+ */
+export const PRICE_ANCHOR_WINDOW_MS = 7 * 24 * 60 * MINUTE;
 
 /** Meu tamanho com até estas unidades gera o alerta de estoque baixo. */
 export const LOW_STOCK_ALERT_THRESHOLD = 2;
@@ -134,10 +139,12 @@ export const SIZE_MISSING_ALERT_MS = 2 * 24 * 60 * MINUTE;
 // Checagem suspeita (v2.6).
 
 /**
- * Leituras seguidas que não batem com a anterior (nenhum tamanho em comum, ou
- * os mesmos tamanhos com outros ids) até a nova virar a base, com um aviso.
- * Antes disso, elas contam como falha e não geram alerta nem gravam estado. Ler
- * de novo logo não adianta: um módulo que lê errado erra igual.
+ * Leituras seguidas que não batem com a anterior até a nova virar a base, com
+ * um aviso. Antes disso, elas contam como falha e não geram alerta nem gravam
+ * estado. Para nenhum tamanho em comum, ler de novo logo não adianta: um módulo
+ * que lê errado erra igual. Os mesmos tamanhos com outros ids não esperam tanto
+ * (v2.20): é assim que aparece a reposição da loja que recadastra a peça, então
+ * a segunda leitura vem em JUMP_RECHECK_MS e, igual à primeira, já vale.
  */
 export const SUSPECT_ACCEPT_AT = 3;
 
@@ -149,7 +156,7 @@ export const SUSPECT_ACCEPT_AT = 3;
 export const PRICE_JUMP_DROP_PERCENT = 50;
 export const PRICE_JUMP_RISE_PERCENT = 100;
 
-/** Espera até a segunda leitura de um salto de valor. Com a variação de ±15%, fica entre 2,1 e 2,9 min. */
+/** Espera até a segunda leitura de um salto de valor ou de ids novos. Com a variação de ±15%, fica entre 2,1 e 2,9 min. */
 export const JUMP_RECHECK_MS = 2.5 * MINUTE;
 
 /**

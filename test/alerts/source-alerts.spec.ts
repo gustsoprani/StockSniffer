@@ -59,7 +59,7 @@ describe('alertas de preço e estoque', () => {
 		expect(report.alerts).toEqual({ types: ['price_drop'] });
 		expect(bot.sent).toHaveLength(1);
 		expect(bot.sent[0].html).toContain(
-			'O preço no Pix caiu 12% desde o último aviso: de R$ 190,00 para R$ 167,20, o menor desde o início do monitoramento',
+			'O preço no Pix caiu 12% em relação à referência: de R$ 190,00 para R$ 167,20, o menor desde o início do monitoramento',
 		);
 		expect(bot.sent[0].buttons).toEqual([
 			[
@@ -119,7 +119,7 @@ describe('alertas de preço e estoque', () => {
 		expect(bot.sent).toEqual([]);
 		// 183,60: 3,4% abaixo da âncora.
 		await checkSource(env.DB, source.id, NOW + 3 * HOUR, deps(pixAt('R$ 183,60'), bot.notify));
-		expect(bot.sent[0].html).toContain('O preço no Pix caiu 3% desde o último aviso: de R$ 190,00 para R$ 183,60');
+		expect(bot.sent[0].html).toContain('O preço no Pix caiu 3% em relação à referência: de R$ 190,00 para R$ 183,60');
 		expect(bot.sent[0].html).toContain('Em promoção: de R$ 235,30 por R$ 200,00 no cartão');
 		expect(await getSource(env.DB, source.id)).toMatchObject({ anchorPixCents: 18360 });
 
@@ -399,6 +399,67 @@ describe('leitura que não bate com a anterior', () => {
 		expect(await getSource(env.DB, source.id)).toMatchObject({ suspectCount: 2, failCount: 3 });
 		expect(bot.sent[0].html).toContain('3 falhas seguidas. A leitura da página não bateu com a anterior: nenhum tamanho em comum');
 	});
+
+	describe('os mesmos tamanhos com outros ids (v2.20)', () => {
+		/** O 40 na fixture, esgotado. */
+		const SOLD_OUT_40 = '"value":"40","color_hexa":"#000000","image":null,"type":"size","sort":90,"variants":[]';
+
+		/** A fixture com ids novos nos tamanhos com estoque, 42 e 48. `suffix` muda os ids a cada chamada. */
+		const recreated = (suffix: string, html = parcial) =>
+			page({ html: html.replaceAll('9000005', `90001${suffix}`).replaceAll('9000008', `90002${suffix}`) });
+
+		it('a segunda leitura vem em 2 a 3 min e, com os mesmos ids, já vira a base', async () => {
+			const { source } = await seed(env.DB);
+			const bot = telegram();
+			await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+
+			const first = await checkSource(env.DB, source.id, NOW + HOUR, deps(recreated('01'), bot.notify));
+			expect(first).toMatchObject({ outcome: 'suspect', snapshotRecorded: false, nextCheckAt: NOW + HOUR + 2.5 * MINUTE });
+			expect(bot.sent).toEqual([]);
+
+			const second = await checkSource(env.DB, source.id, first.nextCheckAt, deps(recreated('01'), bot.notify));
+			expect(second).toMatchObject({ outcome: 'ok', newBaseline: true, snapshotRecorded: true, alerts: { types: ['new_baseline'] } });
+			expect(bot.sent[0].html).toContain('Os tamanhos da página têm os mesmos nomes, mas outros ids na loja.');
+			expect(await getSource(env.DB, source.id)).toMatchObject({ suspectCount: 0, failCount: 0, lastError: null });
+
+			// Daqui em diante, os ids novos são a referência.
+			expect((await checkSource(env.DB, source.id, second.nextCheckAt, deps(recreated('01'), bot.notify))).outcome).toBe('ok');
+			expect(bot.sent).toHaveLength(1);
+		});
+
+		it('reposição: a mensagem abre com "Voltou ao estoque", mesmo com o Telegram falhando na primeira vez', async () => {
+			const { source } = await seed(env.DB);
+			// Vigia dois tamanhos: o 42 já estava disponível, e o 40 volta com a grade recadastrada.
+			await env.DB.prepare(`UPDATE sources SET size_label = '40|42' WHERE id = ?`).bind(source.id).run();
+			const bot = telegram();
+			await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+			const back = parcial.replace(SOLD_OUT_40, SOLD_OUT_40.replace('"variants":[]', '"variants":[9000005]'));
+			expect(back).not.toBe(parcial);
+
+			const first = await checkSource(env.DB, source.id, NOW + HOUR, deps(recreated('01', back), bot.notify));
+			bot.setFail(true);
+			const failed = await checkSource(env.DB, source.id, first.nextCheckAt, deps(recreated('01', back), bot.notify));
+			expect(failed).toMatchObject({ outcome: 'ok', notifyAttempts: 1, snapshotRecorded: false });
+			bot.setFail(false);
+			const sent = await checkSource(env.DB, source.id, failed.nextCheckAt, deps(recreated('01', back), bot.notify));
+			expect(sent.alerts?.types).toEqual(['restock', 'new_baseline']);
+			expect(bot.sent).toHaveLength(1);
+			expect(bot.sent[0].html.split('\n')[1]).toBe('Voltou ao estoque: 40');
+		});
+
+		it('página que troca de id a cada leitura: sem visita a mais, e só a 3ª seguida vale', async () => {
+			const { source } = await seed(env.DB);
+			const bot = telegram();
+			await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+
+			const first = await checkSource(env.DB, source.id, NOW + HOUR, deps(recreated('01'), bot.notify));
+			const second = await checkSource(env.DB, source.id, first.nextCheckAt, deps(recreated('02'), bot.notify));
+			expect(second).toMatchObject({ outcome: 'suspect', nextCheckAt: first.nextCheckAt + 30 * MINUTE });
+			const third = await checkSource(env.DB, source.id, second.nextCheckAt, deps(recreated('03'), bot.notify));
+			expect(third).toMatchObject({ outcome: 'ok', newBaseline: true });
+			expect(bot.sent).toHaveLength(1);
+		});
+	});
 });
 
 describe('salto de valor', () => {
@@ -428,7 +489,7 @@ describe('salto de valor', () => {
 			alerts: { types: ['price_drop'] },
 			snapshotRecorded: true,
 		});
-		expect(bot.sent[0].html).toContain('O preço no Pix caiu 65% desde o último aviso: de R$ 190,00 para R$ 66,90');
+		expect(bot.sent[0].html).toContain('O preço no Pix caiu 65% em relação à referência: de R$ 190,00 para R$ 66,90');
 		expect(await getSource(env.DB, source.id)).toMatchObject({ pixPriceCents: 6690, jumpSeenAt: null });
 	});
 

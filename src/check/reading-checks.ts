@@ -3,7 +3,7 @@
  * a leitura anterior, e um salto grande de valor se repete numa segunda
  * leitura. Funções puras.
  */
-import { referencePrice } from '../alerts/rules';
+import { type NewBaseline, referencePrice } from '../alerts/rules';
 import { PRICE_JUMP_DROP_PERCENT, PRICE_JUMP_RISE_PERCENT } from '../config';
 import type { SourceState } from '../db/types';
 import { sameSizeLabel } from '../lib/size-label';
@@ -13,16 +13,21 @@ function labelList(sizes: readonly SizeState[]): string {
 	return sizes.length > 0 ? sizes.map((s) => s.label).join(', ') : 'nenhum';
 }
 
+/** O que não bateu na leitura. `variantIds`: os ids dela, quando são eles que mudaram, para comparar com a leitura seguinte. */
+export interface SuspectReading extends NewBaseline {
+	variantIds?: string;
+}
+
 /**
  * Diz se a grade lida (`current`) não bate com a do último snapshot
- * (`previous`). Devolve o motivo, que vai para o `last_error` e para o aviso, ou
- * null quando bate. Sem grade anterior, não há com o que comparar.
+ * (`previous`), ou null quando bate. O motivo vai para o `last_error` e para o
+ * aviso. Sem grade anterior, não há com o que comparar.
  *
  * Rótulo trocado com o mesmo id não é suspeita: é a loja renomeando o tamanho,
  * e o aviso de tamanho sumido cuida disso. Na Uoou só o tamanho com estoque tem
  * id, então só contam os tamanhos que têm id nas duas leituras.
  */
-export function suspectReading(previous: readonly SizeState[], current: readonly SizeState[]): string | null {
+export function suspectReading(previous: readonly SizeState[], current: readonly SizeState[]): SuspectReading | null {
 	if (previous.length === 0) return null;
 	const pairs = current.flatMap((size) => {
 		const before = previous.find((p) => sameSizeLabel(p.label, size.label));
@@ -31,11 +36,13 @@ export function suspectReading(previous: readonly SizeState[], current: readonly
 	const previousIds = new Set(previous.flatMap((s) => (s.variantId === undefined ? [] : [s.variantId])));
 	const sharedId = current.some((s) => s.variantId !== undefined && previousIds.has(s.variantId));
 	if (pairs.length === 0 && !sharedId) {
-		return `nenhum tamanho em comum (antes: ${labelList(previous)}; agora: ${labelList(current)})`;
+		return { kind: 'other_grid', reason: `nenhum tamanho em comum (antes: ${labelList(previous)}; agora: ${labelList(current)})` };
 	}
 	const withIds = pairs.filter(({ before, size }) => before.variantId !== undefined && size.variantId !== undefined);
 	if (withIds.length > 0 && withIds.every(({ before, size }) => before.variantId !== size.variantId)) {
-		return `os mesmos tamanhos com outros ids na loja (${withIds.map(({ size }) => size.label).join(', ')})`;
+		const labels = withIds.map(({ size }) => size.label).join(', ');
+		const variantIds = current.map((s) => `${s.label}=${s.variantId ?? ''}`).join('|');
+		return { kind: 'new_ids', reason: `os mesmos tamanhos com outros ids na loja (${labels})`, variantIds };
 	}
 	return null;
 }
