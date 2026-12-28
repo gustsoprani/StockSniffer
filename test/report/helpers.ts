@@ -34,6 +34,7 @@ export function source(overrides: Partial<SourceWithStore> = {}): SourceWithStor
 		sizeMissingSince: null,
 		suspectCount: 0,
 		jumpSeenAt: null,
+		jumpSeenValue: null,
 		anchorPixCents: null,
 		anchorCardCents: null,
 		mySizes: null,

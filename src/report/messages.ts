@@ -55,7 +55,8 @@ export function weeklySummaryMessage(input: WeeklyInput, now: number): TelegramM
 			? ['<b>Problemas</b>', ...problems.map(problemLine)]
 			: ['Tudo em dia: nenhuma fonte parada, nenhum alerta preso e o webhook sem erro.']),
 	);
-	return { html: fit(lines.join('\n')), silent: true };
+	const html = fit(lines.join('\n'));
+	return problems.length > 0 ? { html } : { html, silent: true };
 }
 
 /** Preço de referência e meu tamanho no começo da semana e agora. Nulo sem mudança, ou sem checagem ok. */
@@ -104,7 +105,8 @@ function problemLine(problem: HealthProblem): string {
 			return `${productRef(problem.product)} (${escapeHtml(problem.storeName)}): o alerta não saiu em ${problem.attempts} checagens seguidas; o motivo está no log.`;
 		case 'store_unread': {
 			const reason = problem.blocked ? ', bloqueando o robô' : '';
-			return `${escapeHtml(problem.storeName)}: sem leitura da loja desde ${formatDateTime(problem.lastReadAt)}${reason}. Confira as peças dela na loja.`;
+			const advice = problem.closed ? 'Para o robô, ela segue fechada; confira se já reabriu.' : 'Confira as peças dela na loja.';
+			return `${escapeHtml(problem.storeName)}: sem leitura da loja desde ${formatDateTime(problem.lastReadAt)}${reason}. ${advice}`;
 		}
 		case 'webhook_missing':
 			return 'O webhook do Telegram não está configurado: os comandos do bot não chegam.';

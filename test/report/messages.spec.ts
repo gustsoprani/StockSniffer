@@ -108,12 +108,13 @@ describe('weeklySummaryMessage', () => {
 		expect(html).toContain('Loja A: 1 link, bloqueando o robô até 30/11 às 11:00, última checagem 30/11 às 08:50');
 	});
 
-	it('com problemas, lista eles no fim', () => {
+	it('com problemas, sai com som e lista eles no fim', () => {
 		const problems: HealthProblem[] = [{ kind: 'webhook_missing' }];
-		const { html } = weeklySummaryMessage(
+		const { html, silent } = weeklySummaryMessage(
 			{ products: [product()], sources: [source()], weekStart: new Map(), problems, since: SINCE },
 			NOW,
 		);
+		expect(silent).toBeUndefined();
 		expect(html.split('\n').slice(-2)).toEqual([
 			'<b>Problemas</b>',
 			'O webhook do Telegram não está configurado: os comandos do bot não chegam.',
@@ -157,8 +158,9 @@ describe('healthAlertMessage', () => {
 			{ kind: 'undelivered', product: { id: 5, name: 'Camisa' }, storeName: 'Loja C', attempts: 7 },
 			{ kind: 'webhook_error', message: 'Wrong response from the webhook: 500', at: NOW - 2 * HOUR, pendingUpdateCount: 2 },
 			{ kind: 'webhook_unknown', error: 'falha de rede ao falar com o Telegram' },
-			{ kind: 'store_unread', storeName: 'Loja D', lastReadAt: NOW - 30 * HOUR, blocked: true },
-			{ kind: 'store_unread', storeName: 'Loja E', lastReadAt: NOW - 26 * HOUR, blocked: false },
+			{ kind: 'store_unread', storeName: 'Loja D', lastReadAt: NOW - 30 * HOUR, blocked: true, closed: false },
+			{ kind: 'store_unread', storeName: 'Loja E', lastReadAt: NOW - 26 * HOUR, blocked: false, closed: false },
+			{ kind: 'store_unread', storeName: 'Loja F', lastReadAt: NOW - 26 * HOUR, blocked: true, closed: true },
 		]);
 		expect(message.silent).toBeUndefined();
 		expect(message.html.split('\n')).toEqual([
@@ -170,6 +172,7 @@ describe('healthAlertMessage', () => {
 			'Não consegui consultar o webhook do Telegram: falha de rede ao falar com o Telegram',
 			'Loja D: sem leitura da loja desde 29/11 às 03:00, bloqueando o robô. Confira as peças dela na loja.',
 			'Loja E: sem leitura da loja desde 29/11 às 07:00. Confira as peças dela na loja.',
+			'Loja F: sem leitura da loja desde 29/11 às 07:00, bloqueando o robô. Para o robô, ela segue fechada; confira se já reabriu.',
 			'',
 			'A conferência roda de novo amanhã.',
 		]);

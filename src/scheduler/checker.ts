@@ -3,6 +3,7 @@ import type { AlertReport } from '../alerts/send';
 import { type CheckDeps, type CheckReport, checkSource } from '../check/check-source';
 import { type StoreCheckReport, checkStore } from '../check/check-store';
 import { type Preview, previewPage } from '../check/preview';
+import type { StoreBlock } from '../check/store-block';
 import { TELEGRAM_UPDATE_TTL_MS } from '../config';
 import { pruneUpdates } from '../db/telegram-updates';
 import { fetchPage } from '../fetcher';
@@ -88,6 +89,10 @@ function minutesUntil(at: number, now: number): number {
 	return Number(((at - now) / 60_000).toFixed(1));
 }
 
+function blockLog(block: StoreBlock | undefined, now: number) {
+	return block && { streak: block.streak, untilInMin: minutesUntil(block.until, now) };
+}
+
 /** O Observability indexa os campos do objeto: dá para filtrar e agrupar por `outcome`, por exemplo. */
 function checkLog(check: CheckReport, now: number) {
 	const {
@@ -120,16 +125,26 @@ function checkLog(check: CheckReport, now: number) {
 		missingSizes,
 		jump,
 		newBaseline,
-		storeBlock: storeBlock && { streak: storeBlock.streak, untilInMin: minutesUntil(storeBlock.until, now) },
+		storeBlock: blockLog(storeBlock, now),
 		storeReleased,
 		headers,
 	};
 }
 
 function storeLog(check: StoreCheckReport, now: number) {
-	const { storeId, verdict, reason, linkCount, change, nextCheckAt } = check;
+	const { storeId, verdict, reason, linkCount, change, nextCheckAt, storeBlock, storeReleased } = check;
 	const nextCheckInMin = nextCheckAt === null ? null : minutesUntil(nextCheckAt, now);
-	return { message: 'loja', storeId, verdict, reason, linkCount, change, nextCheckInMin };
+	return {
+		message: 'loja',
+		storeId,
+		verdict,
+		reason,
+		linkCount,
+		change,
+		nextCheckInMin,
+		storeBlock: blockLog(storeBlock, now),
+		storeReleased,
+	};
 }
 
 /** O que as rotas HTTP e o bot usam do Checker. Os testes trocam por uma versão que roda no próprio teste. */

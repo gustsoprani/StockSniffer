@@ -171,9 +171,15 @@ export function storeBlockedMessage(
 		waiting: number;
 		/** Última resposta da loja sem bloqueio; nula quando ainda não se sabe (antes da v2.10). */
 		lastReadAt?: number | null;
+		/** Loja que já estava fechada: desde quando. */
+		closedSince?: number | null;
 	},
 ): TelegramMessage {
 	const waiting = block.waiting === 1 ? 'o link dessa loja fica' : `os ${block.waiting} links dessa loja ficam`;
+	const closed =
+		block.closedSince == null
+			? []
+			: [`Para o robô, ela está fechada desde ${formatDateTime(block.closedSince)}. Confira na loja se já reabriu.`];
 	const lastRead = block.lastReadAt == null ? [] : [`Última leitura da loja: ${formatDateTime(block.lastReadAt)}.`];
 	const html = [
 		`<b>Loja bloqueando o robô: ${escapeHtml(store.name)}</b>`,
@@ -181,6 +187,7 @@ export function storeBlockedMessage(
 			`${block.streak} tentativas seguidas bloqueadas (${block.error.message}). O robô tenta de novo em ${formatDateTime(block.until)}; até lá, ${waiting} sem checagem.`,
 		),
 		...lastRead,
+		...closed,
 	].join('\n');
 	return { html, buttons: [[{ text: 'Abrir na loja', url: `https://${store.domain}/` }]] };
 }

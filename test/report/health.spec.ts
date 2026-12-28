@@ -92,7 +92,7 @@ describe('assessHealth: loja sem leitura', () => {
 		const st = store({ blockStreak: 12, blockedUntil: NOW + HOUR, lastReadAt: NOW - 25 * HOUR });
 		const sources = [source({ id: 1, store: st }), source({ id: 2, store: st })];
 		expect(assessHealth({ products: [product()], sources, webhook: WEBHOOK_OK }, NOW)).toEqual([
-			{ kind: 'store_unread', storeName: 'Loja A', lastReadAt: NOW - 25 * HOUR, blocked: true },
+			{ kind: 'store_unread', storeName: 'Loja A', lastReadAt: NOW - 25 * HOUR, blocked: true, closed: false },
 		]);
 	});
 
@@ -102,12 +102,18 @@ describe('assessHealth: loja sem leitura', () => {
 		expect(assessHealth({ products: [product()], sources: [recent, unknown], webhook: WEBHOOK_OK }, NOW)).toEqual([]);
 	});
 
-	it('ignora loja sem fonte monitorada e loja fechada, que tem alerta próprio', () => {
+	it('loja fechada também entra: sem ler a home, o robô não veria a reabertura', () => {
+		const closed = source({ store: store({ status: 'closed', blockStreak: 9, lastReadAt: NOW - 25 * HOUR }) });
+		expect(assessHealth({ products: [product()], sources: [closed], webhook: WEBHOOK_OK }, NOW)).toEqual([
+			{ kind: 'store_unread', storeName: 'Loja A', lastReadAt: NOW - 25 * HOUR, blocked: true, closed: true },
+		]);
+	});
+
+	it('ignora loja sem fonte monitorada', () => {
 		const old = { lastReadAt: NOW - 3 * DAY };
 		const sources = [
 			source({ id: 1, active: false, store: store({ id: 1, ...old }) }),
 			source({ id: 2, productId: 2, store: store({ id: 2, ...old }) }),
-			source({ id: 3, store: store({ id: 3, ...old, status: 'closed' }) }),
 		];
 		expect(assessHealth({ products: [product(), product({ id: 2, active: false })], sources, webhook: WEBHOOK_OK }, NOW)).toEqual([]);
 	});

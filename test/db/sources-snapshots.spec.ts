@@ -44,6 +44,7 @@ describe('sources', () => {
 			available: null,
 			suspectCount: 0,
 			jumpSeenAt: null,
+			jumpSeenValue: null,
 		});
 		expect(await getSource(env.DB, source.id)).toEqual(source);
 		expect(await getSourceByUrl(env.DB, source.url)).toEqual(source);

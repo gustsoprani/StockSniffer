@@ -1,7 +1,7 @@
 /**
  * Tarefa diária, chamada pelo segundo Cron (`DAILY_CRON`). No dia do resumo,
- * manda o resumo semanal sem som, com os problemas dentro. Nos outros dias, só
- * manda mensagem, com som, se a conferência achar problema.
+ * manda o resumo semanal, com os problemas dentro; sem nenhum, ele sai sem som.
+ * Nos outros dias, só manda mensagem, com som, se a conferência achar problema.
  */
 import { WEEKLY_SUMMARY_WEEKDAY } from '../config';
 import { listProducts } from '../db/products';

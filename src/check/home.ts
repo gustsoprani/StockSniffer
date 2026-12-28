@@ -12,8 +12,10 @@ import { BLOCKED_STATUSES, type FetchResult, isBotChallenge } from './classify';
 export type HomeVerdict =
 	| { verdict: 'open'; home: HomeReference }
 	| { verdict: 'closed'; reason: string; finalUrl: string }
-	/** Não deu para avaliar (rede, 5xx, anti-robô): o estado da loja fica como está. */
-	| { verdict: 'unknown'; reason: string };
+	/** Não deu para avaliar (rede, 5xx): o estado da loja fica como está. */
+	| { verdict: 'unknown'; reason: string }
+	/** A home bloqueou o robô: o estado também fica, e a loja entra em espera. `retryAfter` é o header, como veio. */
+	| { verdict: 'blocked'; reason: string; retryAfter?: string };
 
 /** O que a decisão usa da loja: o domínio e a referência guardada. */
 export type HomeContext = Pick<Store, 'domain' | 'homeFinalUrl' | 'homeTitle' | 'homeLinkCount'>;
@@ -33,13 +35,17 @@ export function decideHome(result: FetchResult, store: HomeContext, adapter: Sto
 	const closed = (reason: string): HomeVerdict => ({ verdict: 'closed', reason, finalUrl: page.finalUrl });
 
 	if (adapter.detectClosed?.(page)) return closed('o módulo da loja detectou a loja fechada');
-	if (isBotChallenge(page)) return { verdict: 'unknown', reason: 'página anti-robô' };
+	const blocked = (reason: string): HomeVerdict => {
+		const retryAfter = page.headers.get('retry-after');
+		return retryAfter ? { verdict: 'blocked', reason, retryAfter } : { verdict: 'blocked', reason };
+	};
+	if (isBotChallenge(page)) return blocked('página anti-robô');
 	if (page.status >= 500) return { verdict: 'unknown', reason: `HTTP ${page.status}` };
 
 	// A home de algumas lojas redireciona sempre (para /pt-br, por exemplo); esse destino fica na referência.
 	const knownDestination = store.homeFinalUrl !== null && isSamePage(page.finalUrl, store.homeFinalUrl);
 	if (!isSamePage(page.finalUrl, homeUrl(store.domain)) && !knownDestination) return closed(`a home redirecionou para ${page.finalUrl}`);
-	if (BLOCKED_STATUSES.has(page.status)) return { verdict: 'unknown', reason: `HTTP ${page.status}` };
+	if (BLOCKED_STATUSES.has(page.status)) return blocked(`HTTP ${page.status}`);
 	if (page.status < 200 || page.status >= 300) return closed(`HTTP ${page.status}`);
 
 	const title = pageTitle(page.html);

@@ -114,6 +114,8 @@ export interface Source {
 	suspectCount: number;
 	/** Quando uma leitura com salto de preço ou de estoque ficou esperando a segunda; nulo sem nenhuma. */
 	jumpSeenAt: number | null;
+	/** O que essa leitura mostrou (`jumpValue`); a seguinte só confirma o salto se mostrar o mesmo. */
+	jumpSeenValue: string | null;
 	/** Preço no Pix da última mensagem de preço e estoque; nulo antes da primeira checagem depois da v2.8. */
 	anchorPixCents: number | null;
 	/** Preço no cartão da última mensagem de preço e estoque. A queda de preço compara com os dois. */

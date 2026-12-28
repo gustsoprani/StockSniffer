@@ -95,10 +95,12 @@ describe('decideHome: não deu para avaliar', () => {
 
 	it('desafio anti-robô, mesmo com redirecionamento', () => {
 		const desafio = page({ status: 403, finalUrl: `https://${DOMAIN}/cdn-cgi/challenge`, html: '<title>Just a moment...</title>' });
-		expect(decide(desafio)).toEqual({ verdict: 'unknown', reason: 'página anti-robô' });
+		expect(decide(desafio)).toEqual({ verdict: 'blocked', reason: 'página anti-robô' });
 	});
 
 	it('401, 403 ou 429 sem redirecionar é bloqueio de robô, não loja fechada', () => {
-		for (const status of [401, 403, 429]) expect(decide(page({ status })).verdict).toBe('unknown');
+		for (const status of [401, 403, 429]) expect(decide(page({ status }))).toEqual({ verdict: 'blocked', reason: `HTTP ${status}` });
+		const headers = new Headers({ 'Retry-After': '7200' });
+		expect(decide(page({ status: 429, headers }))).toEqual({ verdict: 'blocked', reason: 'HTTP 429', retryAfter: '7200' });
 	});
 });

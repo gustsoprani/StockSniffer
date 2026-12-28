@@ -31,6 +31,7 @@ interface SourceRow {
 	size_missing_since: number | null;
 	suspect_count: number;
 	jump_seen_at: number | null;
+	jump_seen_value: string | null;
 	anchor_pix_cents: number | null;
 	anchor_card_cents: number | null;
 	my_sizes_json: string | null;
@@ -60,6 +61,7 @@ function toSource(row: SourceRow): Source {
 		sizeMissingSince: row.size_missing_since,
 		suspectCount: row.suspect_count,
 		jumpSeenAt: row.jump_seen_at,
+		jumpSeenValue: row.jump_seen_value,
 		anchorPixCents: row.anchor_pix_cents,
 		anchorCardCents: row.anchor_card_cents,
 		mySizes: row.my_sizes_json === null ? null : (JSON.parse(row.my_sizes_json) as SizeReading[]),
@@ -180,7 +182,7 @@ export async function saveCheckSuccess(
 			`UPDATE sources SET
 			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, notify_attempts = 0, next_check_at = ?,
 			   price_cents = ?, pix_price_cents = ?, list_price_cents = ?, available = ?, stock = ?,
-			   image_url = COALESCE(?, image_url), size_missing_since = ?, suspect_count = 0, jump_seen_at = NULL,
+			   image_url = COALESCE(?, image_url), size_missing_since = ?, suspect_count = 0, jump_seen_at = NULL, jump_seen_value = NULL,
 			   anchor_pix_cents = COALESCE(?, anchor_pix_cents), anchor_card_cents = COALESCE(?, anchor_card_cents),
 			   my_sizes_json = ?
 			 WHERE id = ?`,
@@ -212,17 +214,26 @@ export async function saveCheckSuccess(
 export async function saveCheckOkKeepingState(
 	db: D1Database,
 	sourceId: number,
-	check: { nextCheckAt: number; notifyAttempts: number; sizeMissingSince: number | null; suspectCount: number; jumpSeenAt: number | null },
+	check: Pick<Source, 'nextCheckAt' | 'notifyAttempts' | 'sizeMissingSince' | 'suspectCount' | 'jumpSeenAt' | 'jumpSeenValue'>,
 	now: number,
 ): Promise<void> {
 	await db
 		.prepare(
 			`UPDATE sources SET
 			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, notify_attempts = ?, next_check_at = ?,
-			   size_missing_since = ?, suspect_count = ?, jump_seen_at = ?
+			   size_missing_since = ?, suspect_count = ?, jump_seen_at = ?, jump_seen_value = ?
 			 WHERE id = ?`,
 		)
-		.bind(now, check.notifyAttempts, check.nextCheckAt, check.sizeMissingSince, check.suspectCount, check.jumpSeenAt, sourceId)
+		.bind(
+			now,
+			check.notifyAttempts,
+			check.nextCheckAt,
+			check.sizeMissingSince,
+			check.suspectCount,
+			check.jumpSeenAt,
+			check.jumpSeenValue,
+			sourceId,
+		)
 		.run();
 }
 

@@ -474,6 +474,61 @@ describe('salto de valor', () => {
 		const third = await checkSource(env.DB, source.id, second.nextCheckAt, deps(pixAt('R$ 66,90'), bot.notify));
 		expect(third).toMatchObject({ jump: { type: 'price_drop', confirmed: true }, alerts: { types: ['price_drop'] } });
 	});
+
+	it('segunda leitura com outro salto não confirma: ela passa a esperar, no intervalo normal', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		const first = await checkSource(env.DB, source.id, NOW + HOUR, deps(pixAt('R$ 66,90'), bot.notify));
+
+		const at = first.nextCheckAt;
+		const second = await checkSource(env.DB, source.id, at, deps(pixAt('R$ 49,90'), bot.notify));
+		expect(second).toMatchObject({ jump: { type: 'price_drop', confirmed: false }, snapshotRecorded: false });
+		// A fixture tem 2 unidades: com estoque baixo, o intervalo normal é de 10 min.
+		expect(second.nextCheckAt).toBe(at + 10 * MINUTE);
+		expect(bot.sent).toEqual([]);
+		expect(await getSource(env.DB, source.id)).toMatchObject({ pixPriceCents: 19000, jumpSeenAt: NOW + HOUR });
+
+		const third = await checkSource(env.DB, source.id, second.nextCheckAt, deps(pixAt('R$ 49,90'), bot.notify));
+		expect(third).toMatchObject({ jump: { confirmed: true }, alerts: { types: ['price_drop'] } });
+		expect(bot.sent[0].html).toContain('para R$ 49,90');
+		expect(await getSource(env.DB, source.id)).toMatchObject({ pixPriceCents: 4990, jumpSeenAt: null, jumpSeenValue: null });
+	});
+
+	it('queda de preço seguida de peça esgotada também não confirma', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		const first = await checkSource(env.DB, source.id, NOW + HOUR, deps(pixAt('R$ 66,90'), bot.notify));
+		const second = await checkSource(env.DB, source.id, first.nextCheckAt, deps(allSoldOut, bot.notify));
+		expect(second.jump).toEqual({ type: 'sold_out', confirmed: false });
+		expect((await getSource(env.DB, source.id))?.available).toBe(true);
+	});
+
+	it('uma hora sem duas leituras iguais: vale a do momento', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		const start = NOW + HOUR;
+		await checkSource(env.DB, source.id, start, deps(pixAt('R$ 66,90'), bot.notify));
+		const before = await checkSource(env.DB, source.id, start + HOUR - 1, deps(pixAt('R$ 89,90'), bot.notify));
+		expect(before.jump?.confirmed).toBe(false);
+		const after = await checkSource(env.DB, source.id, start + HOUR, deps(pixAt('R$ 79,90'), bot.notify));
+		expect(after).toMatchObject({ jump: { confirmed: true }, alerts: { types: ['price_drop'] } });
+		expect((await getSource(env.DB, source.id))?.pixPriceCents).toBe(7990);
+	});
+
+	it('salto que já esperava antes da coluna jump_seen_value pede mais uma leitura', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		const first = await checkSource(env.DB, source.id, NOW + HOUR, deps(pixAt('R$ 66,90'), bot.notify));
+		await env.DB.prepare('UPDATE sources SET jump_seen_value = NULL WHERE id = ?').bind(source.id).run();
+		const second = await checkSource(env.DB, source.id, first.nextCheckAt, deps(pixAt('R$ 66,90'), bot.notify));
+		expect(second.jump?.confirmed).toBe(false);
+		const third = await checkSource(env.DB, source.id, second.nextCheckAt, deps(pixAt('R$ 66,90'), bot.notify));
+		expect(third.jump?.confirmed).toBe(true);
+	});
 });
 
 describe('bloqueio por loja', () => {

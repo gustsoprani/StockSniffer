@@ -62,3 +62,10 @@ export function valueJump(previous: SourceState | null, current: SourceState, si
 	if (previous.available && sizes.every((s) => !s.available)) return 'sold_out';
 	return null;
 }
+
+/** O que o salto mostrou, para comparar com a leitura seguinte: o tipo e, na mudança de preço, o preço de referência. */
+export function jumpValue(jump: ValueJump, state: SourceState): string {
+	if (jump === 'sold_out') return jump;
+	const { kind, cents } = referencePrice(state);
+	return `${jump}:${kind}:${cents}`;
+}

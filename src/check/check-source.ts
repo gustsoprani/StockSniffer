@@ -6,20 +6,21 @@ import {
 	sendStoreBlockedAlert,
 	sendStoreClosedAlert,
 } from '../alerts/send';
-import { applyAlertChanges, clearAlert } from '../db/alerts';
+import { applyAlertChanges } from '../db/alerts';
 import { insertSnapshot, getLatestSnapshot } from '../db/snapshots';
 import { getSource, saveCheckFailure, saveCheckOkKeepingState, saveCheckSuccess } from '../db/sources';
-import { blockStore, clearStoreBlock, closeStore, getStore, markStoreRead, requestClosureCheck } from '../db/stores';
+import { closeStore, getStore, requestClosureCheck } from '../db/stores';
 import type { LastError, Outcome, Snapshot, Source, SourceState, Store } from '../db/types';
-import { SUSPECT_ACCEPT_AT } from '../config';
+import { JUMP_CONFIRM_MAX_MS, SUSPECT_ACCEPT_AT } from '../config';
 import { sameSizeLabel, splitSizeLabel } from '../lib/size-label';
-import { jumpRecheckAt, nextCheckAt, nextStoreCheckAt, notifyRetryAt, retryAfterMs, storeBlockedUntil } from '../scheduler/next-check';
+import { jumpRecheckAt, nextCheckAt, nextStoreCheckAt, notifyRetryAt } from '../scheduler/next-check';
 import { getAdapter } from '../stores/registry';
 import type { ProductSnapshot, StoreAdapter } from '../stores/types';
 import { type ClassifiedFailure, classify } from './classify';
 import { type CheckDeps, fetchResult, loggedHeaders, resolveDeps } from './deps';
-import { type ValueJump, suspectReading, valueJump } from './reading-checks';
+import { type ValueJump, jumpValue, suspectReading, valueJump } from './reading-checks';
 import { availableSizeLabels, missingSizeLabels, mySizeReadings, shouldRecordSnapshot, toSourceState } from './source-state';
+import { type StoreBlock, holdStore, recordStoreRead } from './store-block';
 
 export type { CheckDeps };
 
@@ -47,8 +48,8 @@ export interface CheckReport {
 	jump?: { type: ValueJump; confirmed: boolean };
 	/** A leitura virou a base depois de SUSPECT_ACCEPT_AT leituras seguidas que não batiam com a anterior. */
 	newBaseline?: boolean;
-	/** A loja bloqueou o robô: tentativas seguidas, já contando esta, e até quando ela fica em espera. */
-	storeBlock?: { streak: number; until: number };
+	/** A loja bloqueou o robô: a loja inteira fica em espera. */
+	storeBlock?: StoreBlock;
 	/** A loja respondeu sem bloquear e saiu da espera. */
 	storeReleased?: boolean;
 }
@@ -94,9 +95,7 @@ async function runCheck(db: D1Database, sourceId: number, now: number, deps: Che
 	const result = classify(await fetchResult(deps.fetcher, target), target, adapter);
 	if (result.outcome === 'blocked') return saveBlocked(db, ctx, result);
 	// Qualquer outra resposta mostra que a loja atende o robô. O erro de rede não diz nada sobre isso.
-	const read = result.outcome !== 'network_error';
-	if (read) await markStoreRead(db, store.id, now);
-	const released = read && (await releaseStoreBlock(db, store, now));
+	const released = result.outcome !== 'network_error' && (await recordStoreRead(db, store, now));
 	const report =
 		result.outcome === 'ok'
 			? await checkReading(db, ctx, result.snapshot)
@@ -117,6 +116,16 @@ async function checkReading(db: D1Database, ctx: CheckContext, snapshot: Product
 		return saveFailure(db, ctx, { outcome: 'suspect', error }, suspectCount);
 	}
 	return saveReading(db, ctx, snapshot, latest, { reason: suspect, suspectCount });
+}
+
+/**
+ * O salto vale quando uma leitura mostra o mesmo que a anterior. Depois de
+ * JUMP_CONFIRM_MAX_MS sem duas iguais, vale a de agora, para a fonte não ficar
+ * presa ao estado antigo.
+ */
+function jumpConfirmed(source: Source, seen: string | null, now: number): boolean {
+	if (source.jumpSeenAt === null) return false;
+	return source.jumpSeenValue === seen || now - source.jumpSeenAt >= JUMP_CONFIRM_MAX_MS;
 }
 
 /** A leitura que virou a base depois de leituras suspeitas seguidas: o motivo e quantas foram. */
@@ -149,11 +158,14 @@ async function saveReading(
 
 	// A leitura que virou a base vale como a primeira checagem: não se compara com o estado anterior.
 	const jumpType = baseline ? null : valueJump(previousState(source), state, snapshot.sizes);
-	if (jumpType && source.jumpSeenAt === null) {
-		// Salto de valor: só vale se a segunda leitura, daqui a 2 ou 3 min, mostrar o mesmo.
-		const recheckAt = jumpRecheckAt(now, random);
+	const jumpSeen = jumpType && jumpValue(jumpType, state);
+	if (jumpType && !jumpConfirmed(source, jumpSeen, now)) {
+		// Salto de valor: só vale se a segunda leitura, daqui a 2 ou 3 min, mostrar o mesmo. A que mostra outro salto
+		// passa a ser a que espera, no intervalo normal: página que muda a cada leitura não ganha visita a mais.
+		const recheckAt = source.jumpSeenAt === null ? jumpRecheckAt(now, random) : next;
 		const keep = { notifyAttempts: source.notifyAttempts, sizeMissingSince: source.sizeMissingSince, suspectCount: 0 };
-		await saveCheckOkKeepingState(db, sourceId, { ...keep, nextCheckAt: recheckAt, jumpSeenAt: now }, now);
+		const waiting = { jumpSeenAt: source.jumpSeenAt ?? now, jumpSeenValue: jumpSeen };
+		await saveCheckOkKeepingState(db, sourceId, { ...keep, ...waiting, nextCheckAt: recheckAt }, now);
 		return { ...report, nextCheckAt: recheckAt, snapshotRecorded: false, jump: { type: jumpType, confirmed: false } };
 	}
 	const jump = jumpType ? { jump: { type: jumpType, confirmed: true } } : {};
@@ -189,6 +201,7 @@ async function saveReading(
 				sizeMissingSince,
 				suspectCount: baseline?.suspectCount ?? 0,
 				jumpSeenAt: jumpType ? source.jumpSeenAt : null,
+				jumpSeenValue: jumpSeen,
 			},
 			now,
 		);
@@ -218,28 +231,23 @@ async function saveBlocked(
 	{ source, store, adapter, deps, now }: CheckContext,
 	failure: ClassifiedFailure,
 ): Promise<CheckReport> {
-	const streak = store.blockStreak + 1;
-	const until = storeBlockedUntil(streak, now, deps.random, adapter.checkIntervalMs, retryAfterMs(failure.retryAfter, now));
-	await blockStore(db, store.id, { streak, until });
-	await saveCheckFailure(db, source.id, { outcome: 'blocked', error: failure.error, failCount: source.failCount, nextCheckAt: until }, now);
+	const block = await holdStore(db, store, adapter, failure.retryAfter, deps.random, now);
+	await saveCheckFailure(
+		db,
+		source.id,
+		{ outcome: 'blocked', error: failure.error, failCount: source.failCount, nextCheckAt: block.until },
+		now,
+	);
 	const report: CheckReport = {
 		sourceId: source.id,
 		outcome: 'blocked',
 		error: failure.error,
 		snapshotRecorded: false,
-		nextCheckAt: until,
-		storeBlock: { streak, until },
+		nextCheckAt: block.until,
+		storeBlock: block,
 	};
-	const alerts = deps.notify && (await sendStoreBlockedAlert(db, store, { streak, until, error: failure.error }, deps.notify, now));
+	const alerts = deps.notify && (await sendStoreBlockedAlert(db, store, { ...block, error: failure.error }, deps.notify, now));
 	return alerts ? { ...report, alerts } : report;
-}
-
-/** Tira a loja da espera, se ela estava bloqueando, e encerra o alerta de bloqueio. Sem bloqueio, nem grava. */
-async function releaseStoreBlock(db: D1Database, store: Store, now: number): Promise<boolean> {
-	if (store.blockStreak === 0 && store.blockedUntil === null) return false;
-	const released = await clearStoreBlock(db, store.id);
-	if (released) await clearAlert(db, { subjectType: 'store', subjectId: store.id, type: 'store_blocked' }, now);
-	return released;
 }
 
 /** Uma falha da página, ou a leitura suspeita, que só se descobre depois do parse. O bloqueio tem caminho próprio. */

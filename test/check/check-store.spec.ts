@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { checkSource } from '../../src/check/check-source';
 import { checkStore } from '../../src/check/check-store';
 import type { CheckDeps } from '../../src/check/deps';
-import { createSource, getSource } from '../../src/db/sources';
-import { closeStore, getStore } from '../../src/db/stores';
+import { listActiveAlertTypes } from '../../src/db/alerts';
+import { createSource, getSource, listDueSources } from '../../src/db/sources';
+import { closeStore, getStore, listDueStores } from '../../src/db/stores';
 import { FetchError, type PageFetcher } from '../../src/fetcher';
 import type { FetchedPage } from '../../src/stores/types';
+import type { Notifier, TelegramMessage } from '../../src/telegram/client';
 import { NOW, seed } from '../db/helpers';
 import { homeHtml } from './home-html';
 
@@ -183,9 +185,87 @@ describe('checkStore: loja fechada', () => {
 
 	it('home sem como avaliar: continua fechada', async () => {
 		const { store } = await seedClosed();
-		const report = await checkStore(env.DB, store.id, NOW + 15 * MINUTE, deps(homeFetcher({ status: 429 }).fetcher));
+		const report = await checkStore(env.DB, store.id, NOW + 15 * MINUTE, deps(homeFetcher({ status: 503 }).fetcher));
 		expect(report).toMatchObject({ verdict: 'unknown', change: 'none' });
+		expect(await getStore(env.DB, store.id)).toMatchObject({ status: 'closed', blockStreak: 0, lastReadAt: null });
+	});
+});
+
+describe('checkStore: home bloqueando o robô', () => {
+	const bloqueada = (headers = new Headers()) => homeFetcher({ status: 429, html: '', headers }).fetcher;
+
+	function telegram() {
+		const sent: TelegramMessage[] = [];
+		const notify: Notifier = async (message) => {
+			sent.push(message);
+		};
+		return { sent, notify };
+	}
+
+	it('põe a loja em espera, e a home só volta no fim dela', async () => {
+		const { store, source } = await seedSuspect();
+		const t = NOW + MINUTE;
+		const until = t + 30 * MINUTE;
+		const report = await checkStore(env.DB, store.id, t, deps(bloqueada()));
+
+		expect(report).toEqual({
+			storeId: store.id,
+			verdict: 'blocked',
+			reason: 'HTTP 429',
+			change: 'none',
+			nextCheckAt: until,
+			storeBlock: { streak: 1, until },
+		});
+		expect(await getStore(env.DB, store.id)).toMatchObject({ status: 'open', blockStreak: 1, blockedUntil: until, nextCheckAt: until });
+		// A suspeita continua: o bloqueio não diz se a loja fechou.
+		expect((await getSource(env.DB, source.id))?.lastOutcome).toBe('store_closed');
+		expect(await listDueStores(env.DB, until - 1, 10)).toEqual([]);
+		expect(await listDueStores(env.DB, until, 10)).toEqual([store.id]);
+	});
+
+	it('espera pelo menos o que o Retry-After pede', async () => {
+		const { store } = await seedClosed();
+		const report = await checkStore(env.DB, store.id, NOW, deps(bloqueada(new Headers({ 'Retry-After': '7200' }))));
+		expect(report.nextCheckAt).toBe(NOW + 120 * MINUTE);
+	});
+
+	it('loja fechada: na 6ª tentativa seguida sai um alerta só, que diz que o robô não vê a reabertura', async () => {
+		const { store } = await seedClosed();
+		const bot = telegram();
+		let at = NOW + 15 * MINUTE;
+		for (let i = 1; i <= 7; i++) {
+			const report = await checkStore(env.DB, store.id, at, { ...deps(bloqueada()), notify: bot.notify });
+			expect(report.storeBlock?.streak).toBe(i);
+			expect(report.alerts).toEqual(i === 6 ? { types: ['store_blocked'] } : undefined);
+			at = report.nextCheckAt!;
+		}
+		expect(bot.sent).toHaveLength(1);
+		expect(bot.sent[0].html).toContain('Para o robô, ela está fechada desde 30/11 às 09:00. Confira na loja se já reabriu.');
 		expect((await getStore(env.DB, store.id))?.status).toBe('closed');
+
+		// A home responde, ainda fechada: a loja sai da espera, e o alerta encerra em silêncio.
+		const report = await checkStore(env.DB, store.id, at, fechada());
+		expect(report).toMatchObject({ verdict: 'closed', change: 'none', storeReleased: true, nextCheckAt: at + 15 * MINUTE });
+		expect(await getStore(env.DB, store.id)).toMatchObject({ blockStreak: 0, blockedUntil: null, lastReadAt: at });
+		expect(await listActiveAlertTypes(env.DB, 'store', store.id)).not.toContain('store_blocked');
+		expect(bot.sent.filter((m) => m.html.includes('bloqueando'))).toHaveLength(1);
+	});
+
+	it('home aberta depois do bloqueio: reabre, sai da espera e as fontes vencem agora', async () => {
+		const { store, source } = await seedClosed();
+		const blocked = await checkStore(env.DB, store.id, NOW, deps(bloqueada()));
+		const at = blocked.nextCheckAt!;
+
+		expect(await checkStore(env.DB, store.id, at, aberta())).toMatchObject({ change: 'reopened', storeReleased: true });
+		expect(await getStore(env.DB, store.id)).toMatchObject({ status: 'open', blockStreak: 0, blockedUntil: null, lastReadAt: at });
+		expect((await listDueSources(env.DB, at, 10)).map((s) => s.id)).toEqual([source.id]);
+	});
+
+	it('home e página da peça somam na mesma sequência de bloqueios', async () => {
+		const { store, source } = await seed(env.DB);
+		await checkSource(env.DB, source.id, NOW, deps(bloqueada()));
+		const report = await checkStore(env.DB, store.id, NOW + 30 * MINUTE, deps(bloqueada()));
+		expect(report.storeBlock).toEqual({ streak: 2, until: NOW + 90 * MINUTE });
 	});
 });
 

@@ -165,6 +165,14 @@ describe('mensagens de loja', () => {
 		expect(unknown.html).not.toContain('Última leitura');
 	});
 
+	it('loja bloqueando o robô com ela fechada: diz desde quando e pede para conferir a reabertura', () => {
+		const until = Date.UTC(2026, 11, 9, 3, 15);
+		const block = { streak: 6, until, error: { message: 'HTTP 429' }, waiting: 2 };
+		const message = storeBlockedMessage(store, { ...block, closedSince: Date.UTC(2026, 11, 8, 21, 39) });
+		expect(message.html.split('\n').at(-1)).toBe('Para o robô, ela está fechada desde 08/12 às 18:39. Confira na loja se já reabriu.');
+		expect(storeBlockedMessage(store, { ...block, closedSince: null }).html).not.toContain('fechada');
+	});
+
 	it('loja reabriu: quanto tempo ficou fechada', () => {
 		const { html } = storeReopenedMessage(store, 200 * 60 * 1000);
 		expect(html).toBe(

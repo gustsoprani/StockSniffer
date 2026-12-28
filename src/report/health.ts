@@ -3,10 +3,11 @@
  * banco e o webhook e decide o que fazer com os problemas.
  *
  * Não repete o que já tem alerta próprio: fonte falhando (na 3ª falha
- * seguida), loja fechada e loja bloqueando o robô. Pega o que hoje passaria em silêncio: fonte que o
- * agendador deixou de checar, alerta que o Telegram recusa toda vez, webhook do
- * Telegram com erro e loja que o robô não consegue ler há mais de um dia (o
- * alerta de loja bloqueada sai uma vez por episódio; este lembra todo dia).
+ * seguida), loja fechada e loja bloqueando o robô. Pega o que hoje passaria em
+ * silêncio: fonte que o agendador deixou de checar, alerta que o Telegram recusa
+ * toda vez, webhook do Telegram com erro e loja, aberta ou fechada, que o robô
+ * não consegue ler há mais de um dia (o alerta de loja bloqueada sai uma vez por
+ * episódio; este lembra todo dia).
  */
 import { HEALTH_OVERDUE_MS, HEALTH_STALE_MS, HEALTH_WEBHOOK_ERROR_WINDOW_MS, NOTIFY_RETRY_MAX, STORE_UNREAD_ALERT_MS } from '../config';
 import type { SourceWithStore } from '../db/sources';
@@ -35,6 +36,8 @@ export type HealthProblem =
 			lastReadAt: number;
 			/** A loja está bloqueando o robô agora. */
 			blocked: boolean;
+			/** A loja está dada como fechada, e o robô não consegue ver se reabriu. */
+			closed: boolean;
 	  }
 	| { kind: 'webhook_missing' }
 	| { kind: 'webhook_error'; message: string; at: number; pendingUpdateCount: number }
@@ -81,18 +84,26 @@ export function assessHealth({ products, sources, webhook }: HealthInput, now: n
 }
 
 /**
- * Lojas abertas, com pelo menos uma fonte monitorada, que não respondem ao
- * robô há mais de STORE_UNREAD_ALERT_MS. Loja sem `lastReadAt` fica de fora:
- * antes da primeira leitura depois da v2.10 não dá para saber desde quando.
+ * Lojas com pelo menos uma fonte monitorada que não respondem ao robô há mais
+ * de STORE_UNREAD_ALERT_MS. Na loja fechada, quem responde é a home, checada a
+ * cada 15 min; sem resposta, o robô não veria a reabertura. Loja sem
+ * `lastReadAt` fica de fora: antes da primeira leitura depois da v2.10 não dá
+ * para saber desde quando.
  */
 function unreadStores(sources: readonly SourceWithStore[], activeProducts: ReadonlyMap<number, Product>, now: number): HealthProblem[] {
 	const stores = new Map<number, SourceWithStore['store']>();
 	for (const s of sources) {
-		if (s.active && activeProducts.has(s.productId) && s.store.status === 'open') stores.set(s.store.id, s.store);
+		if (s.active && activeProducts.has(s.productId)) stores.set(s.store.id, s.store);
 	}
 	return [...stores.values()]
 		.filter((st) => st.lastReadAt !== null && st.lastReadAt < now - STORE_UNREAD_ALERT_MS)
-		.map((st) => ({ kind: 'store_unread', storeName: st.name, lastReadAt: st.lastReadAt!, blocked: st.blockStreak > 0 }));
+		.map((st) => ({
+			kind: 'store_unread',
+			storeName: st.name,
+			lastReadAt: st.lastReadAt!,
+			blocked: st.blockStreak > 0,
+			closed: st.status === 'closed',
+		}));
 }
 
 function webhookProblems(webhook: WebhookStatus, now: number): HealthProblem[] {

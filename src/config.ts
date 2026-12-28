@@ -148,6 +148,12 @@ export const PRICE_JUMP_RISE_PERCENT = 100;
 /** Espera até a segunda leitura de um salto de valor. Com a variação de ±15%, fica entre 2,1 e 2,9 min. */
 export const JUMP_RECHECK_MS = 2.5 * MINUTE;
 
+/**
+ * Tempo, desde o primeiro salto, para duas leituras seguidas mostrarem o mesmo.
+ * Depois dele, vale a leitura do momento.
+ */
+export const JUMP_CONFIRM_MAX_MS = 60 * MINUTE;
+
 // Saúde do robô e resumo semanal.
 
 /**

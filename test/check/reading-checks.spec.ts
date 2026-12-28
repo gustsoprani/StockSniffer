@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { suspectReading, valueJump } from '../../src/check/reading-checks';
+import { jumpValue, suspectReading, valueJump } from '../../src/check/reading-checks';
 import type { SizeState, SourceState } from '../../src/db/types';
 
 function sizes(...specs: Array<string | [label: string, variantId: string]>): SizeState[] {
@@ -101,5 +101,22 @@ describe('valueJump', () => {
 	it('o meu tamanho já estava esgotado: nada', () => {
 		const soldOut = state({ available: false, stock: 0 });
 		expect(valueJump(soldOut, soldOut, [{ label: 'P', available: false }])).toBeNull();
+	});
+});
+
+describe('jumpValue', () => {
+	const STATE: SourceState = { priceCents: 30000, pixPriceCents: 9990, listPriceCents: null, available: true, stock: 5 };
+
+	it('mudança de preço: o tipo, a forma de pagamento e o preço de referência', () => {
+		const pix = jumpValue('price_drop', STATE);
+		expect(jumpValue('price_drop', { ...STATE, stock: 1, listPriceCents: 40000 })).toBe(pix);
+		expect(jumpValue('price_drop', { ...STATE, pixPriceCents: 9900 })).not.toBe(pix);
+		expect(jumpValue('price_rise', STATE)).not.toBe(pix);
+		expect(jumpValue('price_drop', { ...STATE, priceCents: 9990, pixPriceCents: null })).not.toBe(pix);
+	});
+
+	it('peça esgotada: o preço não entra', () => {
+		const soldOut = { ...STATE, available: false, stock: 0 };
+		expect(jumpValue('sold_out', soldOut)).toBe(jumpValue('sold_out', { ...soldOut, pixPriceCents: 5000 }));
 	});
 });
