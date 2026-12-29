@@ -1,17 +1,18 @@
 /**
- * Saúde do robô: o que a tarefa diária confere. Função pura; quem chama lê o
- * banco e o webhook e decide o que fazer com os problemas.
+ * Saúde do robô: o que a tarefa diária e o sinal de vida conferem. Funções
+ * puras; quem chama lê o banco e o webhook e decide o que fazer com os problemas.
  *
  * Não repete o que já tem alerta próprio: fonte falhando (na 3ª falha
  * seguida), loja fechada e loja bloqueando o robô. Pega o que hoje passaria em
- * silêncio: fonte que o agendador deixou de checar, alerta que o Telegram recusa
- * toda vez, webhook do Telegram com erro e loja, aberta ou fechada, que o robô
- * não consegue ler há mais de um dia (o alerta de loja bloqueada sai uma vez por
- * episódio; este lembra todo dia). Também o link que redireciona quando a home
- * não responde: sem ela, a suspeita de loja fechada não vira falha nem alerta.
+ * silêncio: fonte que o agendador deixou de checar, loja fechada que ele deixou
+ * de visitar, alerta que o Telegram recusa toda vez, webhook do Telegram com
+ * erro e loja, aberta ou fechada, que o robô não consegue ler há mais de um dia
+ * (o alerta de loja bloqueada sai uma vez por episódio; este lembra todo dia).
+ * Também o link que redireciona quando a home não responde: sem ela, a suspeita
+ * de loja fechada não vira falha nem alerta.
  */
 import { HEALTH_OVERDUE_MS, HEALTH_STALE_MS, HEALTH_WEBHOOK_ERROR_WINDOW_MS, NOTIFY_RETRY_MAX, STORE_UNREAD_ALERT_MS } from '../config';
-import type { SourceWithStore } from '../db/sources';
+import type { SourceStore, SourceWithStore } from '../db/sources';
 import type { Product } from '../db/types';
 import type { WebhookInfo } from '../telegram/client';
 
@@ -41,6 +42,12 @@ export type HealthProblem =
 			closed: boolean;
 	  }
 	| {
+			/** Loja fechada com a visita à home vencida há mais de HEALTH_OVERDUE_MS: o robô não veria a reabertura. */
+			kind: 'store_overdue';
+			storeName: string;
+			dueAt: number;
+	  }
+	| {
 			/** O link redireciona, e a home não deixou confirmar se a loja fechou. */
 			kind: 'closure_unconfirmed';
 			product: Pick<Product, 'id' | 'name'>;
@@ -60,6 +67,11 @@ export interface HealthInput {
 }
 
 export function assessHealth({ products, sources, webhook }: HealthInput, now: number): HealthProblem[] {
+	return [...assessChecks({ products, sources }, now), ...webhookProblems(webhook, now)];
+}
+
+/** Só o que o banco mostra: as checagens e os alertas, sem consultar o Telegram. */
+export function assessChecks({ products, sources }: Pick<HealthInput, 'products' | 'sources'>, now: number): HealthProblem[] {
 	const problems: HealthProblem[] = [];
 	const activeProducts = new Map(products.filter((p) => p.active).map((p) => [p.id, p]));
 	for (const s of sources) {
@@ -88,9 +100,27 @@ export function assessHealth({ products, sources, webhook }: HealthInput, now: n
 			problems.push({ kind: 'closure_unconfirmed', product: { id: product.id, name: product.name }, storeName: s.store.name });
 		}
 	}
-	problems.push(...unreadStores(sources, activeProducts, now));
-	problems.push(...webhookProblems(webhook, now));
+	const stores = watchedStores(sources, activeProducts);
+	problems.push(...overdueStores(stores, now), ...unreadStores(stores, now));
 	return problems;
+}
+
+/** Lojas com pelo menos uma fonte monitorada, uma vez cada. */
+function watchedStores(sources: readonly SourceWithStore[], activeProducts: ReadonlyMap<number, Product>): SourceStore[] {
+	const stores = new Map<number, SourceStore>();
+	for (const s of sources) {
+		if (s.active && activeProducts.has(s.productId)) stores.set(s.store.id, s.store);
+	}
+	return [...stores.values()];
+}
+
+/** Lojas fechadas que o agendador deixou de visitar. A que bloqueia o robô só vence no fim da espera. */
+function overdueStores(stores: readonly SourceStore[], now: number): HealthProblem[] {
+	return stores.flatMap(({ name, status, nextCheckAt, blockedUntil }) => {
+		if (status !== 'closed' || nextCheckAt === null) return [];
+		const dueAt = Math.max(nextCheckAt, blockedUntil ?? 0);
+		return dueAt < now - HEALTH_OVERDUE_MS ? [{ kind: 'store_overdue' as const, storeName: name, dueAt }] : [];
+	});
 }
 
 /**
@@ -103,18 +133,14 @@ function homeUnanswered({ lastCheckedAt, homeCheckedAt }: SourceWithStore['store
 }
 
 /**
- * Lojas com pelo menos uma fonte monitorada que não respondem ao robô há mais
- * de STORE_UNREAD_ALERT_MS. Na loja fechada, quem responde é a home, checada a
+ * Lojas monitoradas que não respondem ao robô há mais de
+ * STORE_UNREAD_ALERT_MS. Na loja fechada, quem responde é a home, checada a
  * cada 15 min; sem resposta, o robô não veria a reabertura. Loja sem
  * `lastReadAt` fica de fora: antes da primeira leitura depois da v2.10 não dá
  * para saber desde quando.
  */
-function unreadStores(sources: readonly SourceWithStore[], activeProducts: ReadonlyMap<number, Product>, now: number): HealthProblem[] {
-	const stores = new Map<number, SourceWithStore['store']>();
-	for (const s of sources) {
-		if (s.active && activeProducts.has(s.productId)) stores.set(s.store.id, s.store);
-	}
-	return [...stores.values()]
+function unreadStores(stores: readonly SourceStore[], now: number): HealthProblem[] {
+	return stores
 		.filter((st) => st.lastReadAt !== null && st.lastReadAt < now - STORE_UNREAD_ALERT_MS)
 		.map((st) => ({
 			kind: 'store_unread',

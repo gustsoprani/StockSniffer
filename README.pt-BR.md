@@ -11,12 +11,13 @@ Fiz para uso próprio, para algumas lojas online brasileiras. As mensagens do bo
 ## O que ele faz
 
 - `/add <link>` no Telegram, ou só colar o link, mostra uma prévia do produto (foto, preços e tamanhos) e pergunta quais tamanhos monitorar. Um link de loja pode monitorar vários tamanhos, e o bot mostra cada um com o próprio estoque.
-- Cada link é checado mais ou menos a cada 30 minutos. Com estoque baixo, o intervalo cai para 10 minutos. Um tamanho esgotado é checado a cada 2 horas por padrão (a cada 30 minutos na Uoou e na Nuvemshop). As lojas Shopify são checadas a cada hora, porque algumas respondem checagens frequentes com uma página anti-robô. As falhas vão espaçando as tentativas até 6 horas. Um bloqueio põe a loja inteira em espera, e o agendador não checa nenhum link dela até a espera acabar. O `/checar` e o botão de checar do painel visitam a loja mesmo assim, e uma resposta tira a loja da espera. A espera começa no intervalo normal da loja e dobra a cada bloqueio seguido, até 2 horas. Um 429 com `Retry-After` espera pelo menos o tempo que a loja pede, até 6 horas. O robô também checa a página inicial da loja quando suspeita que ela fechou e enquanto ela está fechada. Se essa página não parece a de uma loja aberta, ele lê também uma peça da loja, e a peça que abre basta para dar a loja como aberta. Se a página inicial bloqueia o robô e a peça não abre, a loja fechada entra em espera do mesmo jeito. Na loja aberta, só a próxima checagem da página inicial espera, e os links seguem no horário deles.
+- Cada link é checado mais ou menos a cada 30 minutos. Com estoque baixo, o intervalo cai para 10 minutos. Um tamanho esgotado é checado a cada 2 horas por padrão (a cada 30 minutos na Uoou, na Nuvemshop e na Shopify). As falhas vão espaçando as tentativas até 6 horas. Um bloqueio põe a loja inteira em espera, e o agendador não checa nenhum link dela até a espera acabar. O `/checar` e o botão de checar do painel visitam a loja mesmo assim, e uma resposta tira a loja da espera. A espera começa em 30 minutos (uma hora na Shopify, em que algumas lojas respondem com uma página anti-robô) e dobra a cada bloqueio seguido, até 2 horas. Um 429 com `Retry-After` espera pelo menos o tempo que a loja pede, até 6 horas. O robô também checa a página inicial da loja quando suspeita que ela fechou e enquanto ela está fechada. Se essa página não parece a de uma loja aberta, ele lê também uma peça da loja, e a peça que abre basta para dar a loja como aberta. Se a página inicial bloqueia o robô e a peça não abre, a loja fechada entra em espera do mesmo jeito. Na loja aberta, só a próxima checagem da página inicial espera, e os links seguem no horário deles.
 - Alertas: preço-alvo atingido, queda de pelo menos 3% em relação ao preço do último aviso (quedas pequenas somam, a promoção aparece junto, e um preço que fica uma semana acima dele vira a nova referência), tamanho de volta ao estoque, estoque baixo, link falhando três vezes seguidas, loja bloqueando o robô seis vezes seguidas (um alerta por loja, porque esses bloqueios vão e voltam ao longo do dia), e loja que fecha ou reabre.
 - Se o meu tamanho fica dois dias fora da página, quase sempre porque a loja trocou o nome dele, o bot manda um aviso só, com os tamanhos que a página mostra agora. Tocar num deles troca o tamanho do link; "Manter" deixa como está.
 - Uma leitura que não bate com a anterior (nenhum tamanho em comum, ou os mesmos tamanhos com outros ids de variante) não gera alerta nem grava nada. Na terceira seguida, a leitura nova vira a base e o bot avisa, com os botões de tamanho se o meu tamanho saiu da grade nova. Com ids novos, a segunda leitura vem dois a três minutos depois e já basta se mostrar os mesmos, porque algumas lojas recriam o produto na reposição. Um salto grande (o preço caindo pela metade ou dobrando, ou a peça inteira esgotando com o meu tamanho disponível) só vale se uma segunda leitura, 2 a 3 minutos depois, mostrar o mesmo. Se ela mostrar outro salto, o robô espera duas leituras seguidas iguais, por até uma hora, e depois fica com a do momento.
 - Se o Telegram não aceita um alerta, a checagem mantém o estado antigo, e a próxima vê a mesma mudança e tenta de novo. Essa próxima vem mais cedo: 2, 4, 8, 16 e 32 minutos depois, nunca depois do intervalo normal e nunca antes da espera que o Telegram pede quando limita o envio do bot.
-- Uma conferência diária às 9h (horário de Brasília) só manda mensagem quando algo está errado: um link que o agendador parou de checar, um alerta que não saiu depois de cinco tentativas, uma loja que o robô não consegue ler há mais de um dia, um link que redireciona enquanto a página inicial da loja não responde (aí o robô não sabe se a loja fechou), ou o Telegram sem conseguir entregar ao webhook. Na segunda, ela manda no lugar um resumo semanal, com as mudanças de preço e estoque da semana, a última checagem de cada loja e os problemas, se houver. Sem problema nenhum, o resumo sai sem som. Se o resumo não chegar, o robô parou ou o Telegram não aceitou a mensagem.
+- Uma conferência diária às 9h (horário de Brasília) só manda mensagem quando algo está errado: um link que o agendador parou de checar, uma loja fechada que ele parou de visitar, um alerta que não saiu depois de cinco tentativas, uma loja que o robô não consegue ler há mais de um dia, um link que redireciona enquanto a página inicial da loja não responde (aí o robô não sabe se a loja fechou), ou o Telegram sem conseguir entregar ao webhook. Na segunda, ela manda no lugar um resumo semanal, com as mudanças de preço e estoque da semana, a última checagem de cada loja e os problemas, se houver. Sem problema nenhum, o resumo sai sem som. O primeiro resumo de cada mês lembra de fazer o backup do banco.
+- A cada 10 minutos o robô chama um vigia externo ([healthchecks.io](https://healthchecks.io)), que me manda e-mail se as chamadas pararem por uma hora. A chamada vai como falha quando duas conferências seguidas acham um link que ninguém visita ou um alerta que não sai, então fico sabendo mesmo que o problema seja o Telegram. Ela leva só contagens, nunca o nome de uma loja ou peça.
 - O `/lista` abre uma mensagem só, que funciona como painel: uma página de produtos por vez, e o toque num deles transforma a mesma mensagem no cartão da peça, com os botões de checar, histórico, pausar e remover.
 - Outros comandos: `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
 
@@ -43,6 +44,7 @@ flowchart LR
     DO --> D1[(D1)]
     W --> D1
     DO -- alertas --> TG
+    DO -- sinal a cada 10 min --> HC[healthchecks.io]
 ```
 
 O Worker faz pouco. Responde o `/health`, recebe o webhook do Telegram (conferindo um cabeçalho secreto e o id do meu chat) e repassa o cron para o Durable Object `Checker`. O Telegram manda o mesmo update de novo quando a resposta demora, o que pode acontecer no `/add`, então o webhook guarda o id de cada update no D1 e roda o comando uma vez só. O checker pega até três links que estão na hora, busca as páginas, lê cada uma com o módulo da loja, grava o snapshot e decide quais alertas mandar.
@@ -78,7 +80,7 @@ Uma loja que não está na lista de domínios de nenhum módulo é reconhecida p
 | Links de loja    |                              | cerca de 90 com uma checagem a cada 30 minutos                  |
 | Leituras no D1   | 5 milhões de linhas por dia  | crescem com o histórico de preços; é o primeiro limite a vigiar |
 | Gravações no D1  | 100 mil linhas por dia       | baixas, por causa da regra do snapshot                          |
-| Pacote do Worker | 64 MiB sem compressão        | cerca de 180 KB, 48 KB comprimido                               |
+| Pacote do Worker | 64 MiB sem compressão        | cerca de 195 KB, 51 KB comprimido                               |
 
 ## Como rodar localmente
 
@@ -100,17 +102,25 @@ npm run typecheck
 npm run format:check
 ```
 
+## Vigia e backup
+
+Os dois são opcionais e só fazem sentido em produção.
+
+Para o vigia externo, crie um check no healthchecks.io com período de 10 minutos e tolerância de 1 hora, e grave a URL dele como secret com `npx wrangler secret put HEALTHCHECK_URL`. Sem o secret, o robô não chama nada.
+
+O `npm run db:backup` exporta o D1 de produção para `local/`, que o Git ignora, restaura o arquivo num banco local vazio e mostra quantas linhas voltaram. O Time Travel do próprio D1 só volta 7 dias no plano grátis.
+
 ## CI/CD
 
 O [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) roda em todo PR e em todo push na `main`: typecheck, Prettier, testes e um `wrangler deploy --dry-run`, que pega erro de build e mostra o tamanho do pacote. O limite de 64 MiB só é cobrado pela Cloudflare no deploy de verdade.
 
-O push na `main` também publica, no ambiente `production`, que guarda os secrets da Cloudflare e só aceita a `main`. Antes do deploy, o job lista as migrações já aplicadas no D1 remoto e roda o [`scripts/check-migrations.mjs`](scripts/check-migrations.mjs). Uma migração pendente com `DROP`, `DELETE`, `TRUNCATE`, `RENAME`, `UPDATE` ou `REPLACE` trava o deploy e é aplicada na mão. Nas outras, o job mostra um marcador do Time Travel do D1, aplica as migrações e só então publica o Worker.
+O push na `main` também publica, no ambiente `production`, que guarda os secrets da Cloudflare e só aceita a `main`. Antes do deploy, o job lista as migrações já aplicadas no D1 remoto e roda o [`scripts/check-migrations.mjs`](scripts/check-migrations.mjs). Uma migração pendente com `DROP`, `DELETE`, `TRUNCATE`, `RENAME`, `UPDATE` ou `REPLACE` trava o deploy e é aplicada na mão. Nas outras, o job mostra um marcador do Time Travel do D1, aplica as migrações e só então publica o Worker, com o commit na tag da versão.
 
 ## Como criar um módulo de loja
 
 1. Salve a página de um produto que você não monitora (ou o JSON de produto da loja) em `test/fixtures/raw/`, que o Git ignora.
 2. Reduza para uma fixture pequena, só com o que o parser lê, e troque nomes, ids, preços e datas (veja `scripts/reduce-*-fixture.mjs` e `scripts/fixture-rules.mjs`). Um teste falha se a fixture ainda tiver um valor que pareça real.
-3. Escreva `src/stores/<plataforma>.ts` implementando o `StoreAdapter` de [`src/stores/types.ts`](src/stores/types.ts): `isProductPage`, `parse` e, se precisar, `detect`, `dataUrl`, `detectClosed`, `soldOutIntervalMs` e `checkIntervalMs`.
+3. Escreva `src/stores/<plataforma>.ts` implementando o `StoreAdapter` de [`src/stores/types.ts`](src/stores/types.ts): `isProductPage`, `parse` e, se precisar, `detect`, `dataUrl`, `detectClosed`, `soldOutIntervalMs`, `checkIntervalMs` e `blockWaitMs`.
 4. Acrescente o módulo ao `ADAPTERS` em [`src/stores/registry.ts`](src/stores/registry.ts) e escreva os testes em `test/stores/`.
 
 O bot só vê o que um visitante anônimo vê. Os módulos nunca usam conta, token ou convite de loja.

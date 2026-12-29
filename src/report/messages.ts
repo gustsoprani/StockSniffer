@@ -4,7 +4,7 @@ import { referencePrice } from '../alerts/rules';
 import type { SourceWithStore } from '../db/sources';
 import type { Product, Snapshot } from '../db/types';
 import { formatBrl } from '../lib/money';
-import { formatDate, formatDateTime } from '../lib/time';
+import { dayOfMonthInSaoPaulo, formatDate, formatDateTime } from '../lib/time';
 import type { TelegramMessage } from '../telegram/client';
 import { MESSAGE_MAX_LENGTH, OUTCOME_LABELS, activeBlock } from '../telegram/views';
 import type { HealthProblem } from './health';
@@ -25,7 +25,7 @@ export interface WeeklyInput {
 	since: number;
 }
 
-/** Resumo silencioso da semana. Também é o sinal de vida: se ele não chegar, o robô parou. */
+/** Resumo da semana, silencioso quando não há problema. O primeiro de cada mês lembra do backup do banco. */
 export function weeklySummaryMessage(input: WeeklyInput, now: number): TelegramMessage {
 	const { products, sources, weekStart, problems, since } = input;
 	const active = new Map(products.filter((p) => p.active).map((p) => [p.id, p]));
@@ -56,6 +56,8 @@ export function weeklySummaryMessage(input: WeeklyInput, now: number): TelegramM
 			? ['<b>Problemas</b>', ...problems.map(problemLine)]
 			: [allGoodLine(stores.filter((s) => !s.ok).map((s) => s.name))]),
 	);
+	// O primeiro resumo do mês. O D1 grátis só volta 7 dias atrás, então o backup fica com o dono.
+	if (dayOfMonthInSaoPaulo(now) <= 7) lines.push('', 'Backup do mês: rode <code>npm run db:backup</code> na pasta do projeto.');
 	const html = fit(lines.join('\n'));
 	return problems.length > 0 ? { html } : { html, silent: true };
 }
@@ -124,6 +126,8 @@ function problemLine(problem: HealthProblem): string {
 			const advice = problem.closed ? 'Para o robô, ela segue fechada; confira se já reabriu.' : 'Confira as peças dela na loja.';
 			return `${escapeHtml(problem.storeName)}: sem leitura da loja desde ${formatDateTime(problem.lastReadAt)}${reason}. ${advice}`;
 		}
+		case 'store_overdue':
+			return `${escapeHtml(problem.storeName)}: fechada, com a visita à página inicial atrasada desde ${formatDateTime(problem.dueAt)}. Confira se já reabriu.`;
 		case 'closure_unconfirmed':
 			return `${productRef(problem.product)} (${escapeHtml(problem.storeName)}): o link redireciona, e não consegui confirmar pela página inicial se a loja fechou. Confira na loja.`;
 		case 'webhook_missing':

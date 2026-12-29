@@ -1,4 +1,4 @@
-import { createScheduledController } from 'cloudflare:test';
+import { createScheduledController, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DAILY_CRON } from '../../src/config';
@@ -7,8 +7,9 @@ import { createSource, getSource } from '../../src/db/sources';
 import { createStore } from '../../src/db/stores';
 import type { Source } from '../../src/db/types';
 import worker from '../../src/index';
-import { getChecker } from '../../src/scheduler/checker';
+import { Checker, getChecker } from '../../src/scheduler/checker';
 import { NOW } from '../db/helpers';
+import { HOUR, MINUTE } from '../report/helpers';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
 // Domínio reservado (RFC 2606): se o fetch falso falhar, a busca não chega a loja nenhuma.
@@ -30,17 +31,47 @@ afterEach(() => {
 });
 
 describe('Checker (Durable Object)', () => {
-	it('checkOne checa a fonte e devolve o resultado', async () => {
-		const report = await getChecker(env).checkOne(source.id, NOW);
+	it('checkOne checa a fonte, devolve o resultado e registra no log quem pediu', async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		const report = await getChecker(env).checkOne(source.id, NOW, 'bot');
 		expect(report).toMatchObject({ sourceId: source.id, outcome: 'ok', state: { priceCents: 20000 } });
 		expect(fetchSpy).toHaveBeenCalledOnce();
+		expect(log).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ message: 'checagem', origin: 'bot', sourceId: source.id, outcome: 'ok' }),
+		);
+	});
+
+	it('o alerta que sai pelo Checar também vai para o log, com a origem', async () => {
+		await env.DB.prepare('UPDATE products SET target_price_cents = 30000').run();
+		fetchSpy.mockImplementation(async (input) =>
+			String(input instanceof Request ? input.url : input).startsWith('https://api.telegram.org/')
+				? Response.json({ ok: true, result: {} })
+				: new Response(parcial),
+		);
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		await getChecker(env).checkOne(source.id, NOW, 'bot');
+		expect(log).toHaveBeenCalledWith(
+			expect.objectContaining({ message: 'alerta', origin: 'bot', sourceId: source.id, types: ['target_price'] }),
+		);
+	});
+
+	it('checkStoreOne registra a visita à home no log', async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		await getChecker(env).checkStoreOne(source.storeId, NOW, 'dev');
+		expect(log).toHaveBeenCalledWith(expect.objectContaining({ message: 'loja', origin: 'dev', storeId: source.storeId }));
 	});
 
 	it('runDue registra cada checagem no log', async () => {
 		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 		await getChecker(env).runDue(NOW);
 		expect(log).toHaveBeenCalledWith(
-			expect.objectContaining({ message: 'checagem', sourceId: source.id, outcome: 'ok', nextCheckInMin: expect.any(Number) }),
+			expect.objectContaining({
+				message: 'checagem',
+				origin: 'cron',
+				sourceId: source.id,
+				outcome: 'ok',
+				nextCheckInMin: expect.any(Number),
+			}),
 		);
 	});
 
@@ -76,6 +107,27 @@ describe('Checker (Durable Object)', () => {
 		expect(await getChecker(env).preview('https://loja-nova.example/produto/calca')).toMatchObject({ outcome: 'ok', adapterId: 'uoou' });
 		expect(fetchSpy).toHaveBeenCalledTimes(2);
 		expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM sources').first('n')).toBe(1);
+	});
+
+	it('runDue dá o sinal de vida só nos minutos múltiplos de 10, e a falha espera a segunda conferência', async () => {
+		const watcher = 'https://vigia.example/uuid-de-teste';
+		const watchedEnv = { ...env, HEALTHCHECK_URL: watcher };
+		fetchSpy.mockImplementation(async (input) => new Response(String(input).startsWith(watcher) ? 'OK' : parcial));
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		// O alerta preso não se resolve com a checagem, então a falha continua lá nas conferências seguintes.
+		await env.DB.prepare('UPDATE sources SET notify_attempts = 5, next_check_at = ?')
+			.bind(NOW + 9 * HOUR)
+			.run();
+
+		// Uma instância nova por minuto, como em produção: entre um Cron e outro, o objeto sai da memória.
+		await runInDurableObject(getChecker(env), async (_, state) => {
+			for (let minute = 0; minute <= 20; minute++) {
+				await new Checker(state, watchedEnv).runDue(NOW + minute * MINUTE);
+			}
+		});
+
+		expect(fetchSpy.mock.calls.map(([input]) => String(input))).toEqual([watcher, `${watcher}/fail`, `${watcher}/fail`]);
 	});
 
 	it('runDue sem fonte vencida não checa nada', async () => {

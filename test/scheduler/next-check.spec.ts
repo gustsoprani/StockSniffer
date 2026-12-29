@@ -43,7 +43,6 @@ describe('baseInterval: checagem ok', () => {
 		expect(baseInterval(ok({ stock: null }), undefined, HOUR)).toBe(HOUR);
 		expect(baseInterval(ok({ available: false, stock: 0 }), undefined, HOUR)).toBe(120 * MINUTE);
 		expect(baseInterval(ok({ stock: 1 }), undefined, HOUR)).toBe(10 * MINUTE);
-		expect(baseInterval({ outcome: 'blocked', failCount: 1 }, undefined, HOUR)).toBe(HOUR);
 	});
 });
 
@@ -72,16 +71,6 @@ describe('baseInterval: falhas', () => {
 
 	it.each([['module_broken'], ['unknown_page'], ['suspect']] as const)('%s segue a mesma espera', (outcome) => {
 		expect(baseInterval({ outcome, failCount: 3 })).toBe(HOUR);
-	});
-
-	it('bloqueado começa no intervalo normal e dobra até 2 h', () => {
-		const waits = [1, 2, 3, 4, 5].map((failCount) => baseInterval({ outcome: 'blocked', failCount }));
-		expect(waits).toEqual([30 * MINUTE, HOUR, 2 * HOUR, 2 * HOUR, 2 * HOUR]);
-	});
-
-	it('bloqueado no módulo de 1 h (Shopify) nunca volta antes de 1 h', () => {
-		const waits = [1, 2, 3, 4].map((failCount) => baseInterval({ outcome: 'blocked', failCount }, HOUR, HOUR));
-		expect(waits).toEqual([HOUR, 2 * HOUR, 2 * HOUR, 2 * HOUR]);
 	});
 
 	it('o intervalo do módulo não muda a espera das outras falhas', () => {
@@ -159,8 +148,13 @@ describe('storeBlockedUntil', () => {
 		expect(waits).toEqual([30 * MINUTE, HOUR, 2 * HOUR, 2 * HOUR, 2 * HOUR, 2 * HOUR]);
 	});
 
-	it('no módulo de 1 h, a primeira espera já é de 1 h', () => {
-		expect(storeBlockedUntil(1, NOW, noJitter, HOUR) - NOW).toBe(HOUR);
+	it('o módulo pode começar de uma espera maior, com o mesmo teto', () => {
+		const waits = [1, 2, 3, 9].map((streak) => storeBlockedUntil(streak, NOW, noJitter, HOUR) - NOW);
+		expect(waits).toEqual([HOUR, 2 * HOUR, 2 * HOUR, 2 * HOUR]);
+	});
+
+	it('a espera varia até 15% para cada lado', () => {
+		expect(storeBlockedUntil(1, NOW, () => 0, HOUR) - NOW).toBe(51 * MINUTE);
 	});
 
 	it('o Retry-After vale quando pede mais que a espera, até o teto de 6 h', () => {

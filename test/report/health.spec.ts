@@ -57,6 +57,7 @@ describe('assessHealth: fontes paradas', () => {
 					domain: 'b.example',
 					status: 'closed',
 					statusSince: NOW - 3 * DAY,
+					nextCheckAt: null,
 					blockStreak: 0,
 					blockedUntil: null,
 					lastReadAt: null,
@@ -78,6 +79,7 @@ describe('assessHealth: loja bloqueando o robô', () => {
 			domain: 'a.example',
 			status: 'open' as const,
 			statusSince: NOW,
+			nextCheckAt: null,
 			blockStreak: 8,
 			blockedUntil: NOW + HOUR,
 			lastReadAt: null,
@@ -120,6 +122,31 @@ describe('assessHealth: loja sem leitura', () => {
 			source({ id: 2, productId: 2, store: store({ id: 2, ...old }) }),
 		];
 		expect(assessHealth({ products: [product(), product({ id: 2, active: false })], sources, webhook: WEBHOOK_OK }, NOW)).toEqual([]);
+	});
+});
+
+describe('assessHealth: loja fechada que ninguém visita', () => {
+	const closed = (overrides: Partial<ReturnType<typeof source>['store']>) =>
+		source({ store: { ...source().store, status: 'closed', ...overrides } });
+	const assess = (...sources: ReturnType<typeof source>[]) => assessHealth({ products: [product()], sources, webhook: WEBHOOK_OK }, NOW);
+
+	it('visita à home vencida há mais de 1 h: avisa uma vez por loja', () => {
+		const late = { nextCheckAt: NOW - 61 * MINUTE };
+		expect(assess(closed(late), { ...closed(late), id: 2 })).toEqual([
+			{ kind: 'store_overdue', storeName: 'Loja A', dueAt: NOW - 61 * MINUTE },
+		]);
+		expect(assess(closed({ nextCheckAt: NOW - 59 * MINUTE }))).toEqual([]);
+	});
+
+	it('a que bloqueia o robô só vence no fim da espera', () => {
+		const blocked = { nextCheckAt: NOW - 3 * HOUR, blockStreak: 4 };
+		expect(assess(closed({ ...blocked, blockedUntil: NOW - 30 * MINUTE }))).toEqual([]);
+		expect(assess(closed({ ...blocked, blockedUntil: NOW - 2 * HOUR }))).toMatchObject([{ kind: 'store_overdue', dueAt: NOW - 2 * HOUR }]);
+	});
+
+	it('loja aberta e loja sem fonte monitorada ficam de fora', () => {
+		expect(assess(closed({ status: 'open', nextCheckAt: NOW - DAY }))).toEqual([]);
+		expect(assess({ ...closed({ nextCheckAt: NOW - DAY }), active: false })).toEqual([]);
 	});
 });
 

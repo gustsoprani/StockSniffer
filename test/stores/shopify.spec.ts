@@ -132,8 +132,9 @@ describe('shopify (módulo)', () => {
 		});
 	});
 
-	it('disponível ou esgotado, é checado a cada 1 h', () => {
-		expect(shopify.checkIntervalMs).toBe(60 * 60 * 1000);
-		expect(shopify.soldOutIntervalMs).toBe(60 * 60 * 1000);
+	it('disponível ou esgotado, é checado a cada 30 min; depois de um bloqueio, espera 1 h', () => {
+		expect(shopify.checkIntervalMs).toBe(30 * 60 * 1000);
+		expect(shopify.soldOutIntervalMs).toBe(30 * 60 * 1000);
+		expect(shopify.blockWaitMs).toBe(60 * 60 * 1000);
 	});
 });

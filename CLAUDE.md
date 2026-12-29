@@ -10,10 +10,11 @@ O contexto completo, as decisões e o plano em etapas estão em `docs/PROJETO.md
 - Siga as preferências de trabalho e de explicação da seção 2 do docs/PROJETO.md.
 - Antes de entregar uma etapa, `npm run typecheck`, `npm test` e `npm run format:check` precisam passar. O CI roda os três em todo PR e na `main`.
 - No fim de cada etapa, entregue o resumo do que mudou, como testar e uma mensagem de commit (Conventional Commits, em português). Não faça o commit.
-- Comandos que publicam ou mexem em produção ficam com o dono: `git push`, `wrangler deploy`, `wrangler secret put`, `wrangler d1 create`, `setWebhook` e qualquer comando do Wrangler com `--remote` (como `d1 execute` e `d1 migrations apply`). Mostre o comando, não rode. O deploy normal é do CD: push na `main` aplica as migrações (menos as destrutivas, que rodam na mão) e publica.
+- Comandos que publicam ou mexem em produção ficam com o dono: `git push`, `wrangler deploy`, `wrangler secret put`, `wrangler d1 create`, `setWebhook` e qualquer comando do Wrangler com `--remote` (como `d1 execute`, `d1 migrations apply` e o `npm run db:backup`). Mostre o comando, não rode. O deploy normal é do CD: push na `main` aplica as migrações (menos as destrutivas, que rodam na mão) e publica.
 - Segredos ficam no `.dev.vars` (local) e nos secrets do Worker. Nunca em código, teste, log ou commit.
 - Fixtures commitadas são versões reduzidas e anônimas do HTML (ou do JSON de dados da loja), sempre de uma peça que o dono não monitora. O `scripts/reduce-<módulo>-fixture.mjs` de cada módulo reduz e troca peça ("Produto de teste"), domínio (`loja.example`), foto, ids, preços, datas, SKU e nome da loja, pelas regras do `scripts/fixture-rules.mjs`; o `test/scripts/fixture-rules.spec.ts` falha se sobrar valor que pareça real; o `scripts/anonymize-fixture.mjs`, com mapa local em `test/fixtures/raw/`, cobre o que sobrar. Sem nomes de clientes. O original completo fica em `test/fixtures/raw/`, que é ignorada.
 - Código e identificadores em inglês. Mensagens do bot, commits e documentação em português, exceto o README.md, que é em inglês. O README.pt-BR.md é a tradução, e os dois mudam juntos.
+- Comentário no código traz o motivo escrito ali. Não cita o `docs/PROJETO.md`, seção, etapa nem versão ("v2.x"), que quem lê o repositório não tem como consultar. Os antigos saem na v3.5.
 - Textos em português passam pela skill `humanizers:humanizer-ptbr`. O README.md passa pela `humanizers:humanizer`.
 - Nunca commite dados reais do monitoramento (produtos cadastrados, preços-alvo, SQL de cadastro manual). Exemplos em código, comentário, teste e print usam valores inventados, nunca o preço, os tamanhos ou o estoque de uma peça monitorada. Fixtures e testes podem usar qualquer produto da loja, não precisa ser um monitorado.
 
@@ -34,6 +35,7 @@ npm test                  # vitest run (Workers runtime local)
 npm run typecheck         # tsc em src/ e test/
 npm run format            # Prettier em tudo (format:check só confere)
 npm run db:migrate:local  # aplica migrações no D1 local
+npm run db:backup         # exporta o D1 de produção para local/ e testa a restauração (só o dono roda)
 npm run cf-typegen        # regenera worker-configuration.d.ts
 ```
 

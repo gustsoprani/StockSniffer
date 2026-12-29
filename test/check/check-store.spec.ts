@@ -275,6 +275,13 @@ describe('checkStore: home bloqueando o robô', () => {
 		expect((await listDueSources(env.DB, at, 10)).map((s) => s.id)).toEqual([source.id]);
 	});
 
+	it('loja Shopify aberta, com suspeita: a home só é tentada de novo em 1 h', async () => {
+		const { store } = await seedSuspect();
+		await env.DB.prepare("UPDATE stores SET adapter_id = 'shopify' WHERE id = ?").bind(store.id).run();
+		const report = await checkStore(env.DB, store.id, NOW, deps(bloqueada()));
+		expect(report).toMatchObject({ verdict: 'blocked', change: 'none', nextCheckAt: NOW + 60 * MINUTE });
+	});
+
 	it('loja aberta já em espera por uma peça: a home não soma na sequência', async () => {
 		const { store, source } = await seed(env.DB);
 		const block = (await checkSource(env.DB, source.id, NOW, deps(bloqueada()))).storeBlock!;

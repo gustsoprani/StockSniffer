@@ -67,6 +67,8 @@ export interface StoreAdapter {
 	soldOutIntervalMs?: number;
 	/** Intervalo com o meu tamanho disponível, se for diferente do padrão (CHECK_INTERVAL_MS). */
 	checkIntervalMs?: number;
+	/** Primeira espera depois de a loja bloquear o robô, se for diferente do padrão (CHECK_INTERVAL_MS). */
+	blockWaitMs?: number;
 }
 
 /** O HTML é de um produto, mas falta ou está estranho algum dado. */

@@ -38,6 +38,13 @@ export function weekdayInSaoPaulo(ms: number): number {
 	return WEEKDAYS.indexOf(WEEKDAY.format(ms));
 }
 
+const DAY_OF_MONTH = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', day: 'numeric' });
+
+/** Dia do mês em America/Sao_Paulo, de 1 a 31. */
+export function dayOfMonthInSaoPaulo(ms: number): number {
+	return Number(DAY_OF_MONTH.format(ms));
+}
+
 /**
  * Duração arredondada para minutos, com no máximo duas unidades.
  *

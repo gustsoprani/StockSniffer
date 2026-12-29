@@ -82,7 +82,7 @@ async function checkNow(
 	if (source.store.status === 'closed') return { source, skipped: 'store_closed' };
 	if (blockedUntil !== undefined) return { source, skipped: 'store_blocked', until: blockedUntil };
 	try {
-		return { source, report: await checker.checkOne(source.id, now) };
+		return { source, report: await checker.checkOne(source.id, now, 'bot') };
 	} catch (e) {
 		return { source, error: errorMessage(e) };
 	}

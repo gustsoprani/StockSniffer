@@ -4,6 +4,8 @@ TELEGRAM_CHAT_ID=your_chat_id_here
 # Secret do webhook, o mesmo do setWebhook (pelo menos 32 caracteres; letras, números, _ e -). Gere como o DEV_TOKEN, abaixo.
 TELEGRAM_WEBHOOK_SECRET=change_me
 
+# O HEALTHCHECK_URL (vigia externo) fica só em produção: com ele aqui, o robô local diria ao vigia que o de produção está vivo.
+
 # Rotas /dev/* (só para teste). O token tem pelo menos 32 caracteres; gere com:
 # node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 DEV_ROUTES=1

@@ -231,7 +231,7 @@ describe('/add: prévia', () => {
 		expect(source).toMatchObject({ sizeLabel: '42', available: true, stock: null, priceCents: 20000 });
 
 		s.fetched.length = 0;
-		expect(await s.ctx.checker.checkOne(source!.id, NOW + 30 * MINUTE)).toMatchObject({ outcome: 'ok' });
+		expect(await s.ctx.checker.checkOne(source!.id, NOW + 30 * MINUTE, 'bot')).toMatchObject({ outcome: 'ok' });
 		expect(s.fetched).toEqual([`${url}.js`]);
 	});
 

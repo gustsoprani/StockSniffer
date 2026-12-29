@@ -78,6 +78,7 @@ describe('weeklySummaryMessage', () => {
 			domain: 'b.example',
 			status: 'closed' as const,
 			statusSince: NOW - 2 * DAY,
+			nextCheckAt: null,
 			blockStreak: 0,
 			blockedUntil: null,
 			lastReadAt: null,
@@ -116,6 +117,7 @@ describe('weeklySummaryMessage', () => {
 			domain: 'a.example',
 			status: 'open' as const,
 			statusSince: NOW,
+			nextCheckAt: null,
 			blockStreak: 3,
 			blockedUntil: NOW + 2 * HOUR,
 			lastReadAt: null,
@@ -158,6 +160,7 @@ describe('weeklySummaryMessage', () => {
 					domain: 'ab.example',
 					status: 'open',
 					statusSince: NOW,
+					nextCheckAt: null,
 					blockStreak: 0,
 					blockedUntil: null,
 					lastReadAt: null,
@@ -168,6 +171,17 @@ describe('weeklySummaryMessage', () => {
 		];
 		const { html } = weeklySummaryMessage({ products: [product()], sources, weekStart: new Map(), problems: [], since: SINCE }, NOW);
 		expect(html).toContain('A &amp; B: 1 link');
+	});
+
+	it('o primeiro resumo do mês lembra do backup, e os outros não', () => {
+		const summary = (now: number) =>
+			weeklySummaryMessage({ products: [product()], sources: [source()], weekStart: new Map(), problems: [], since: now - 7 * DAY }, now);
+		const reminder = 'Backup do mês: rode <code>npm run db:backup</code> na pasta do projeto.';
+		// 07/12 é a primeira segunda de dezembro; 14/12, a segunda.
+		const first = summary(NOW + 7 * DAY);
+		expect(first.html.split('\n').at(-1)).toBe(reminder);
+		expect(first.silent).toBe(true);
+		expect(summary(NOW + 14 * DAY).html).not.toContain(reminder);
 	});
 
 	it('mensagem grande demais é cortada para caber', () => {
@@ -192,6 +206,7 @@ describe('healthAlertMessage', () => {
 			{ kind: 'store_unread', storeName: 'Loja E', lastReadAt: NOW - 26 * HOUR, blocked: false, closed: false },
 			{ kind: 'store_unread', storeName: 'Loja F', lastReadAt: NOW - 26 * HOUR, blocked: true, closed: true },
 			{ kind: 'closure_unconfirmed', product: { id: 6, name: 'Bermuda' }, storeName: 'Loja G' },
+			{ kind: 'store_overdue', storeName: 'Loja H', dueAt: NOW - 3 * HOUR },
 		]);
 		expect(message.silent).toBeUndefined();
 		expect(message.html.split('\n')).toEqual([
@@ -205,6 +220,7 @@ describe('healthAlertMessage', () => {
 			'Loja E: sem leitura da loja desde 29/11 às 07:00. Confira as peças dela na loja.',
 			'Loja F: sem leitura da loja desde 29/11 às 07:00, bloqueando o robô. Para o robô, ela segue fechada; confira se já reabriu.',
 			'#6 Bermuda (Loja G): o link redireciona, e não consegui confirmar pela página inicial se a loja fechou. Confira na loja.',
+			'Loja H: fechada, com a visita à página inicial atrasada desde 30/11 às 06:00. Confira se já reabriu.',
 			'',
 			'A conferência roda de novo amanhã.',
 		]);
