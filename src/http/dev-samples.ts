@@ -6,10 +6,10 @@ import { sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReop
 import type { NewBaseline } from '../alerts/rules';
 import { suspectReading } from '../check/reading-checks';
 import type { SourceWithStore } from '../db/sources';
-import type { Product } from '../db/types';
+import type { Product, Snapshot } from '../db/types';
 import type { TelegramMessage } from '../telegram/client';
 import type { ProductView } from '../telegram/views/common';
-import { listPageMessage, panelCardMessage } from '../telegram/views/panel';
+import { listPageMessage, panelCardMessage, panelHistoryMessage } from '../telegram/views/panel';
 
 const HOUR = 60 * 60 * 1000;
 
@@ -73,6 +73,39 @@ function sampleView(now: number, id: number, name: string, photo: string | null,
 	return { product, sources: [source] };
 }
 
+/** Uma peça de cada estado, com nome curto e comprido, para ver no celular onde o botão corta. */
+function sampleList(now: number): ProductView[] {
+	const soldOut = sampleView(now, 0, 'Camisa de linho manga curta com bolso', null);
+	soldOut.sources[0].available = false;
+	const failing = sampleView(now, 0, 'Jaqueta de exemplo', null);
+	failing.sources[0].lastOutcome = 'network_error';
+	return [
+		sampleView(now, 0, 'Calça de exemplo', null),
+		// O maior nome que cabe inteiro, e um que encolhe.
+		sampleView(now, 0, 'Camiseta oversized preta listra', null),
+		sampleView(now, 0, 'Camiseta de algodão com estampa nas costas', null),
+		soldOut,
+		failing,
+		sampleView(now, 0, 'Boné de exemplo', null, false),
+	];
+}
+
+/** Quatro dias iguais, que viram uma linha, e duas mudanças no mesmo dia. */
+function sampleHistory(now: number): Snapshot[] {
+	const snapshot = (hoursAgo: number, stock: number): Snapshot => ({
+		id: 0,
+		sourceId: 0,
+		checkedAt: now - hoursAgo * HOUR,
+		priceCents: 21000,
+		pixPriceCents: 19950,
+		listPriceCents: null,
+		available: stock > 0,
+		stock: stock > 0 ? stock : null,
+		sizes: [{ label: '42', available: stock > 0, ...(stock > 0 && { stock }) }],
+	});
+	return [snapshot(0, 2), snapshot(24, 2), snapshot(48, 2), snapshot(72, 2), snapshot(96, 0), snapshot(97, 1), snapshot(120, 0)];
+}
+
 /**
  * Com `photo`, o cartão do painel usa essa foto no lugar da de exemplo: dá
  * para ver, antes do deploy, como o Telegram mostra a prévia de uma foto de
@@ -86,6 +119,7 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 		store,
 		source: { id: 0, url: 'https://example.com/produto/calca', sizeLabel: '42' },
 	};
+	const card = sampleView(now, 0, 'Calça de exemplo', photo);
 	return [
 		{
 			html: [
@@ -152,8 +186,20 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 			},
 			[{ type: 'restock', sizes: ['M'] }],
 		),
-		// O painel do /lista: a página da lista e o cartão, com a foto como prévia de link.
-		listPageMessage([sampleView(now, 0, 'Calça de exemplo', photo), sampleView(now, 0, 'Camisa de exemplo', null, false)], 0, now),
-		panelCardMessage(sampleView(now, 0, 'Calça de exemplo', photo), new Map(), 0, now),
+		// O painel do /lista: a página da lista, o histórico e o cartão, com a foto como prévia de link.
+		listPageMessage(sampleList(now), 0, now),
+		panelHistoryMessage(
+			card.product,
+			[
+				{
+					source: card.sources[0],
+					snapshots: sampleHistory(now),
+					truncated: false,
+					lowest: { lowestPixCents: 19950, lowestCardCents: 21000, recentPixCents: 19950, recentCardCents: 21000 },
+				},
+			],
+			0,
+		),
+		panelCardMessage(card, new Map(), 0, now),
 	];
 }

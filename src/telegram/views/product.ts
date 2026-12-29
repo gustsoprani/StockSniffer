@@ -7,7 +7,7 @@ import type { SourceWithStore } from '../../db/sources';
 import type { AlertType, Product, Snapshot } from '../../db/types';
 import { formatBrl } from '../../lib/money';
 import { sizeLabelText, splitSizeLabel } from '../../lib/size-label';
-import { formatDateTime } from '../../lib/time';
+import { formatDate, formatDateTime } from '../../lib/time';
 import { type PickableCommand, cancelRemoveButton, pickButton, removeButton } from '../callbacks';
 import type { TelegramMessage } from '../client';
 import {
@@ -48,7 +48,8 @@ export function helpMessage(): TelegramMessage {
 /** "Qual produto?", com um botão por produto que roda o comando. */
 export function pickProductMessage(command: PickableCommand, products: readonly Product[], omitted: number): TelegramMessage {
 	const lines = [`Qual produto para o /${command}?`];
-	if (omitted > 0) lines.push(`Mais ${omitted} ficaram de fora; para eles, use /${command} &lt;id&gt; (o /lista mostra os ids).`);
+	if (omitted > 0)
+		lines.push(`Mais ${omitted} ficaram de fora; para eles, use /${command} &lt;id&gt; (o id aparece ao abrir a peça no /lista).`);
 	return { html: lines.join('\n'), buttons: products.map((p) => [pickButton(command, p)]) };
 }
 
@@ -121,26 +122,58 @@ export interface SourceHistory {
 	source: SourceWithStore;
 	/** Do mais novo para o mais antigo. */
 	snapshots: Snapshot[];
+	/** Há registros mais antigos que ficaram de fora de `snapshots`. */
+	truncated: boolean;
 	lowest: PriceHistory;
 }
 
+/** Períodos por fonte no histórico. */
+const HISTORY_MAX_PERIODS = 10;
+
+interface HistoryPeriod {
+	/** Tamanhos e preços, como aparecem na tela. */
+	state: string;
+	from: number;
+	to: number;
+}
+
+/**
+ * Junta os registros seguidos que mostram a mesma coisa. Compara o texto da
+ * tela, e não o registro: a mudança num tamanho que não é meu não abre período.
+ */
+function historyPeriods(snapshots: readonly Snapshot[], sizeLabel: string): HistoryPeriod[] {
+	const periods: HistoryPeriod[] = [];
+	for (const snap of snapshots) {
+		const seen = snapshotForSizes(snap, sizeLabel);
+		const state = `${snapshotSizesText(seen, sizeLabel)} · ${pricesText(seen)}`;
+		const last = periods.at(-1);
+		if (last?.state === state) last.from = snap.checkedAt;
+		else periods.push({ state, from: snap.checkedAt, to: snap.checkedAt });
+	}
+	return periods;
+}
+
+/** `26/12 a 29/12`, ou a data com a hora em que começou, quando acabou no mesmo dia. */
+function periodText({ from, to }: HistoryPeriod, startUnknown: boolean): string {
+	if (startUnknown) return `até ${formatDate(to)}`;
+	return formatDate(from) === formatDate(to) ? formatDateTime(from) : `${formatDate(from)} a ${formatDate(to)}`;
+}
+
 export function historyMessage(product: Product, histories: readonly SourceHistory[]): TelegramMessage {
-	const lines = [
-		`<b>Histórico: #${product.id} ${escapeHtml(product.name)}</b>`,
-		'Entram as mudanças de preço e do meu tamanho, e um registro por dia.',
-	];
-	for (const { source, snapshots, lowest } of histories) {
+	const lines = [`<b>Histórico: #${product.id} ${escapeHtml(product.name)}</b>`];
+	for (const { source, snapshots, truncated, lowest } of histories) {
 		lines.push('', `<b>${escapeHtml(source.store.name)}</b> · ${escapeHtml(sizeLabelText(source.sizeLabel))}`);
 		if (snapshots.length === 0) lines.push('Sem registros ainda.');
-		for (const snap of snapshots) {
-			const seen = snapshotForSizes(snap, source.sizeLabel);
-			lines.push(`${formatDateTime(snap.checkedAt)} · ${snapshotSizesText(seen, source.sizeLabel)} · ${pricesText(seen)}`);
+		const periods = historyPeriods(snapshots, source.sizeLabel);
+		for (const [i, period] of periods.slice(0, HISTORY_MAX_PERIODS).entries()) {
+			// O período mais antigo da leitura pode ter começado antes dela.
+			lines.push(`${periodText(period, truncated && i === periods.length - 1)} · ${period.state}`);
 		}
 		const lowestParts = [
 			...(lowest.lowestPixCents !== null ? [`Pix ${formatBrl(lowest.lowestPixCents)}`] : []),
 			...(lowest.lowestCardCents !== null ? [`cartão ${formatBrl(lowest.lowestCardCents)}`] : []),
 		];
-		if (lowestParts.length > 0) lines.push(`Menor preço desde o início: ${lowestParts.join(' · ')}`);
+		if (lowestParts.length > 0) lines.push('', `Menor preço desde o início: ${lowestParts.join(' · ')}`);
 	}
 	if (histories.length === 0) lines.push('', 'Nenhuma fonte cadastrada.');
 	return { html: lines.join('\n') };

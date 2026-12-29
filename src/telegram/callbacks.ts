@@ -36,15 +36,18 @@ export type CallbackAction =
 
 /**
  * O que o toque no painel faz com o produto: abre o cartão, checa, mostra o
- * histórico, pausa ou retoma, pede para remover ou remove.
+ * histórico, pergunta o preço-alvo ou os tamanhos, pausa ou retoma, pede para
+ * remover ou remove.
  */
-export type PanelView = 'card' | 'check' | 'history' | 'toggle' | 'remove' | 'confirm_remove';
+export type PanelView = 'card' | 'check' | 'history' | 'target' | 'sizes' | 'toggle' | 'remove' | 'confirm_remove';
 
 /** Prefixo curto de cada `PanelView` no `callback_data`. */
 const PANEL_PREFIXES: Record<PanelView, string> = {
 	card: 'pv',
 	check: 'pk',
 	history: 'ph',
+	target: 'pa',
+	sizes: 'pt',
 	toggle: 'pp',
 	remove: 'pr',
 	confirm_remove: 'px',
@@ -168,7 +171,7 @@ export function parseCallbackData(data: string): CallbackAction | null {
 	if (keep) return { action: 'keep', sourceId: Number(keep[1]) };
 	const list = /^ls:(\d{1,4})$/.exec(data);
 	if (list) return { action: 'panel_list', page: Number(list[1]) };
-	const panel = /^(p[vkhprx]):(\d+):(\d{1,4})$/.exec(data);
+	const panel = /^(p[vkhatprx]):(\d+):(\d{1,4})$/.exec(data);
 	const view = panel && (Object.keys(PANEL_PREFIXES) as PanelView[]).find((v) => PANEL_PREFIXES[v] === panel[1]);
 	if (panel && view) return { action: 'panel', view, productId: Number(panel[2]), page: Number(panel[3]) };
 	const add = /^add:([0-9a-f]{8}):(\d{1,3}|done|skip|cancel)$/.exec(data);

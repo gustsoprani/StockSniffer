@@ -74,7 +74,7 @@ describe('POST /telegram/webhook', () => {
 		const response = await post(textUpdate('/lista'));
 		expect(response.status).toBe(200);
 		expect(sent).toHaveLength(1);
-		expect(sent[0].html).toContain('Calça de teste');
+		expect(sent[0].buttons?.[0][0].text).toContain('Calça de teste');
 	});
 
 	it('sem o header, com o secret errado ou sem secret configurado: 401, e nada roda', async () => {

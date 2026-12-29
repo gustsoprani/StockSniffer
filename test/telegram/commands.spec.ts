@@ -4,11 +4,13 @@ import { checkSource } from '../../src/check/check-source';
 import { LIST_PAGE_SIZE, PENDING_ACTION_TTL_MS, RESERVATION_MS } from '../../src/config';
 import { openAlert } from '../../src/db/alerts';
 import { getProduct, setProductActive } from '../../src/db/products';
+import { insertSnapshot } from '../../src/db/snapshots';
 import { getSource } from '../../src/db/sources';
 import { blockStore, getStore } from '../../src/db/stores';
 import type { PageFetcher } from '../../src/fetcher';
 import { type BotContext, handleUpdate } from '../../src/telegram/commands';
 import type { InlineButton } from '../../src/telegram/client';
+import { HISTORY_READ_LIMIT } from '../../src/telegram/product-actions';
 import { NOW, createProduct, createSource, seed } from '../db/helpers';
 import partial from '../fixtures/uoou-produto-parcial.html?raw';
 import { CHAT_ID, callbackUpdate, fakeBot, messageUpdate } from './helpers';
@@ -102,7 +104,12 @@ describe('/lista: painel', () => {
 		expect(sent).toEqual([{ html: 'Nenhum produto cadastrado.', buttons: [[{ text: 'Atualizar', callbackData: 'ls:0' }]] }]);
 	});
 
-	it('uma mensagem só, com o estado de cada produto, um botão por produto e o Atualizar', async () => {
+	const LEGEND = '🟢 tem · 🔴 esgotou · ⚠️ falha · ⏸️ pausada';
+
+	/** O texto dos botões dos produtos, sem a linha da navegação. */
+	const labels = (message: { buttons?: InlineButton[][] }) => message.buttons?.slice(0, -1).map((row) => row[0].text);
+
+	it('uma mensagem só, com o estado e o preço de cada produto no botão, e o Atualizar', async () => {
 		const { product, source } = await seed(env.DB);
 		await checkAtNow(source.id);
 		const other = await createProduct(env.DB, { name: 'Camiseta <nova>', desiredSize: 'M', targetPriceCents: 9990 }, NOW);
@@ -116,48 +123,46 @@ describe('/lista: painel', () => {
 		await run('/lista');
 		expect(sent).toEqual([
 			{
-				html: [
-					'<b>2 produtos</b>',
-					'',
-					`<b>#${product.id} Calça de teste</b>`,
-					'Loja Exemplo: 2 unidades · Pix R$ 190,00 · cartão R$ 200,00',
-					'',
-					`<b>#${other.id} Camiseta &lt;nova&gt;</b>`,
-					'Loja Exemplo: ainda não checada',
-				].join('\n'),
+				html: `<b>2 produtos</b> · 1 com o seu tamanho\n${LEGEND}`,
 				buttons: [
-					[{ text: `#${product.id} Calça de teste`, callbackData: `pv:${product.id}:0` }],
-					[{ text: `#${other.id} Camiseta <nova>`, callbackData: `pv:${other.id}:0` }],
+					[{ text: '🟢 Calça de teste · 190,00', callbackData: `pv:${product.id}:0` }],
+					[{ text: '⚠️ Camiseta <nova>', callbackData: `pv:${other.id}:0` }],
 					[{ text: 'Atualizar', callbackData: 'ls:0' }],
 				],
 			},
 		]);
 	});
 
-	it('produto pausado e loja fechada', async () => {
+	it('esgotado, loja fechada e pausado: cada um com o seu símbolo, e nenhum conta como disponível', async () => {
 		const { product, source } = await seed(env.DB);
 		await checkAtNow(source.id);
-		await closeStore(source.storeId, NOW - HOUR);
-		await setProductActive(env.DB, product.id, false, NOW);
-
 		const { run, sent } = setup();
+
+		await env.DB.prepare('UPDATE sources SET available = 0').run();
 		await run('/lista');
-		expect(sent[0].html.split('\n').slice(2)).toEqual([
-			`<b>#${product.id} Calça de teste</b> · pausado`,
-			'Loja Exemplo: loja fechada desde 30/11 às 08:00',
-		]);
+		expect(sent[0].html.split('\n')[0]).toBe('<b>1 produto</b> · nenhum com o seu tamanho');
+		expect(labels(sent[0])).toEqual(['🔴 Calça de teste · 190,00']);
+
+		await env.DB.prepare('UPDATE sources SET available = 1').run();
+		await closeStore(source.storeId, NOW - HOUR);
+		await run('/lista');
+		expect(sent[1].html).toContain('nenhum com o seu tamanho');
+		expect(labels(sent[1])).toEqual(['⚠️ Calça de teste · 190,00']);
+
+		// Pausado vale mais que o problema: ninguém está visitando a peça.
+		await setProductActive(env.DB, product.id, false, NOW);
+		await run('/lista');
+		expect(labels(sent[2])).toEqual(['⏸️ Calça de teste · 190,00']);
 	});
 
-	it('loja bloqueando o robô: o fim da espera aparece no lugar da última checagem', async () => {
+	it('loja bloqueando o robô: problema na lista, e o /status diz até quando', async () => {
 		const { product, source } = await seed(env.DB);
 		await checkAtNow(source.id);
 		await checkSource(env.DB, source.id, NOW + 10 * MINUTE, { fetcher: BLOCKED, random: () => 0.5 });
 
 		const { run, sent } = setup();
 		await run('/lista');
-		expect(sent[0].html.split('\n').at(-1)).toBe(
-			'Loja Exemplo: 2 unidades · Pix R$ 190,00 · cartão R$ 200,00 · loja bloqueando o robô até 30/11 às 09:40',
-		);
+		expect(labels(sent[0])).toEqual(['⚠️ Calça de teste · 190,00']);
 
 		await run(`/status ${product.id}`);
 		const lines = sent[1].html.split('\n');
@@ -166,22 +171,28 @@ describe('/lista: painel', () => {
 		expect(lines).toContain('Próxima checagem: 30/11 às 09:40');
 	});
 
+	it('loja em espera por causa de outra peça: a peça lida antes também fica com problema, até a espera acabar', async () => {
+		const { source } = await seed(env.DB);
+		await checkAtNow(source.id);
+		await blockStore(env.DB, source.storeId, { streak: 1, until: NOW + HOUR });
+		const s = setup();
+		await s.run('/lista');
+		s.ctx.now = NOW + HOUR;
+		await s.run('/lista');
+		expect(s.sent.map(labels)).toEqual([['⚠️ Calça de teste · 190,00'], ['🟢 Calça de teste · 190,00']]);
+	});
+
 	it('peça pausada com a espera da loja já vencida: não diz que ela está bloqueando', async () => {
 		const { product, source } = await seed(env.DB);
 		await checkAtNow(source.id);
 		await checkSource(env.DB, source.id, NOW + 10 * MINUTE, { fetcher: BLOCKED, random: () => 0.5 });
 		await setProductActive(env.DB, product.id, false, NOW + 11 * MINUTE);
 
-		const { run, click, sent, texts, ctx } = setup();
+		const { run, sent, ctx } = setup();
 		ctx.now = NOW + 24 * HOUR;
-		await run('/lista');
 		await run(`/status ${product.id}`);
-		await click('ls:0');
-		expect(sent[0].html.split('\n').at(-1)).toBe(
-			'Loja Exemplo: 2 unidades · Pix R$ 190,00 · cartão R$ 200,00 · última checagem: robô bloqueado',
-		);
-		expect(sent[1].html).toContain('Última checagem: 30/11 às 09:10 (robô bloqueado)');
-		for (const html of [sent[0].html, sent[1].html, texts[0].message.html]) expect(html).not.toContain('bloqueando o robô até');
+		expect(sent[0].html).toContain('Última checagem: 30/11 às 09:10 (robô bloqueado)');
+		expect(sent[0].html).not.toContain('bloqueando o robô até');
 	});
 
 	it('loja em espera: a outra fonte vencida mostra o fim da espera, não "na fila agora"', async () => {
@@ -200,20 +211,69 @@ describe('/lista: painel', () => {
 		expect(nextLines).toEqual(['Próxima checagem: 30/11 às 09:20', 'Próxima checagem: 30/11 às 09:20']);
 	});
 
-	it('última checagem com problema aparece junto do último estado conhecido', async () => {
+	it('última checagem com erro: problema, com o último preço conhecido', async () => {
 		const { source } = await seed(env.DB);
 		await checkAtNow(source.id);
 		await checkSource(env.DB, source.id, NOW + HOUR, { fetcher: fixtureFetcher(BROKEN), random: () => 0.5 });
 
 		const { run, sent } = setup();
 		await run('/lista');
-		expect(sent[0].html).toContain(
-			'Loja Exemplo: 2 unidades · Pix R$ 190,00 · cartão R$ 200,00 · última checagem: o módulo não conseguiu ler a página',
+		expect(labels(sent[0])).toEqual(['⚠️ Calça de teste · 190,00']);
+	});
+
+	it('nome comprido encolhe para o preço caber no botão', async () => {
+		const { product, source } = await seed(env.DB);
+		await checkAtNow(source.id);
+		const { run, sent } = setup();
+		for (const name of ['Camiseta oversized preta listra', 'Camiseta oversized preta listras', 'Camiseta oversized de algodão com bolso']) {
+			await env.DB.prepare('UPDATE products SET name = ? WHERE id = ?').bind(name, product.id).run();
+			await run('/lista');
+		}
+		const texts = sent.flatMap((m) => labels(m) ?? []);
+		expect(texts).toEqual([
+			'🟢 Camiseta oversized preta listra · 190,00',
+			'🟢 Camiseta oversized preta listr… · 190,00',
+			'🟢 Camiseta oversized de algodão… · 190,00',
+		]);
+	});
+
+	it('peça com dois links: basta um ter o tamanho, e o preço é o menor entre os que têm', async () => {
+		const { product, store, source } = await seed(env.DB);
+		const other = await createSource(
+			env.DB,
+			{ productId: product.id, storeId: store.id, url: 'https://www.loja-exemplo.com.br/produto/outra', sizeLabel: '42' },
+			NOW,
 		);
+		await checkAtNow(source.id);
+		const set = (id: number, available: number, cents: number, outcome = 'ok') =>
+			env.DB.prepare('UPDATE sources SET available = ?, price_cents = ?, pix_price_cents = NULL, last_outcome = ? WHERE id = ?')
+				.bind(available, cents, outcome, id)
+				.run();
+		const s = setup();
+		const show = async () => {
+			await s.run('/lista');
+			return labels(s.sent.at(-1) ?? {})?.[0];
+		};
+
+		await set(source.id, 1, 20000);
+		await set(other.id, 0, 15000);
+		expect(await show()).toBe('🟢 Calça de teste · 200,00');
+		await set(other.id, 1, 15000);
+		expect(await show()).toBe('🟢 Calça de teste · 150,00');
+		await set(source.id, 0, 20000);
+		await set(other.id, 0, 15000);
+		expect(await show()).toBe('🔴 Calça de teste · 150,00');
+		// Esgotada num link e sem leitura no outro: não dá para dizer que esgotou.
+		await set(other.id, 0, 15000, 'network_error');
+		expect(await show()).toBe('⚠️ Calça de teste · 150,00');
+		await env.DB.prepare('UPDATE sources SET active = 0').run();
+		expect(await show()).toBe('⏸️ Calça de teste · 150,00');
 	});
 
 	it(`${LIST_PAGE_SIZE} produtos por página; os botões trocam a página na mesma mensagem`, async () => {
-		const { store } = await seed(env.DB);
+		const { store, source } = await seed(env.DB);
+		// Só esta tem o tamanho, na primeira página: o cabeçalho conta a lista toda em qualquer página.
+		await checkAtNow(source.id);
 		for (let i = 0; i < 19; i++) {
 			const p = await createProduct(env.DB, { name: `Produto ${i} `.padEnd(120, 'x'), desiredSize: 'G' }, NOW);
 			await createSource(env.DB, { productId: p.id, storeId: store.id, url: `https://loja-exemplo.com.br/p/${i}`, sizeLabel: 'G' }, NOW);
@@ -222,7 +282,7 @@ describe('/lista: painel', () => {
 		const s = setup();
 		await s.run('/lista');
 		expect(s.sent).toHaveLength(1);
-		expect(s.sent[0].html.split('\n')[0]).toBe('<b>20 produtos</b> · página 1 de 3');
+		expect(s.sent[0].html.split('\n')[0]).toBe('<b>20 produtos</b> · 1 com o seu tamanho · página 1 de 3');
 		expect(s.sent[0].buttons).toHaveLength(LIST_PAGE_SIZE + 1);
 		expect(s.sent[0].buttons?.at(-1)).toEqual([
 			{ text: 'Atualizar', callbackData: 'ls:0' },
@@ -232,7 +292,7 @@ describe('/lista: painel', () => {
 		await s.click('ls:1');
 		const second = s.texts[0];
 		expect(second.messageId).toBe(50);
-		expect(second.message.html.split('\n')[0]).toBe('<b>20 produtos</b> · página 2 de 3');
+		expect(second.message.html.split('\n')[0]).toBe('<b>20 produtos</b> · 1 com o seu tamanho · página 2 de 3');
 		expect(second.message.buttons?.[0][0]).toMatchObject({ callbackData: expect.stringMatching(/^pv:\d+:1$/) });
 		expect(second.message.buttons?.at(-1)).toEqual([
 			{ text: '‹ Anterior', callbackData: 'ls:0' },
@@ -242,7 +302,7 @@ describe('/lista: painel', () => {
 
 		// Página que não existe mais (a lista encolheu): mostra a última.
 		await s.click('ls:9');
-		expect(s.texts[1].message.html.split('\n')[0]).toBe('<b>20 produtos</b> · página 3 de 3');
+		expect(s.texts[1].message.html.split('\n')[0]).toBe('<b>20 produtos</b> · 1 com o seu tamanho · página 3 de 3');
 		expect(s.texts[1].message.buttons).toHaveLength(4 + 1);
 		for (const { message } of s.texts) expect(message.html.length).toBeLessThanOrEqual(4096);
 		expect(s.sent).toHaveLength(1);
@@ -269,6 +329,10 @@ describe('/lista: painel', () => {
 							{ text: 'Histórico', callbackData: `ph:${product.id}:1` },
 						],
 						[
+							{ text: 'Preço-alvo', callbackData: `pa:${product.id}:1` },
+							{ text: 'Tamanhos', callbackData: `pt:${product.id}:1` },
+						],
+						[
 							{ text: 'Pausar', callbackData: `pp:${product.id}:1` },
 							{ text: 'Remover', callbackData: `pr:${product.id}:1` },
 						],
@@ -285,7 +349,7 @@ describe('/lista: painel', () => {
 		const s = setup();
 		await s.click(`pp:${product.id}:0`);
 		expect((await getProduct(env.DB, product.id))?.active).toBe(false);
-		expect(s.texts[0].message.buttons?.[2][0]).toEqual({ text: 'Retomar', callbackData: `pp:${product.id}:0` });
+		expect(s.texts[0].message.buttons?.[3][0]).toEqual({ text: 'Retomar', callbackData: `pp:${product.id}:0` });
 		expect(s.texts[0].message.html).toContain('Tamanho 42 · sem preço-alvo · pausado');
 		expect(s.answers[0].text).toBe('Pausado: Calça de teste');
 
@@ -338,6 +402,42 @@ describe('/lista: painel', () => {
 		expect(s.texts[0].message.buttons).toEqual([[{ text: '‹ Voltar', callbackData: `pv:${product.id}:2` }]]);
 	});
 
+	it('Preço-alvo pergunta em mensagem nova, e a resposta grava; o cartão continua no lugar', async () => {
+		const { product } = await seed(env.DB);
+		const s = setup();
+		await s.click(`pa:${product.id}:0`);
+		await s.run('189,90');
+		expect(s.sent.map((m) => m.html)).toEqual([
+			`Qual o preço-alvo de #${product.id} Calça de teste (hoje sem alvo)? Mande o valor, como 189,90, ou off para tirar.`,
+			`Preço-alvo de #${product.id} Calça de teste: R$ 189,90. Vale a partir da próxima checagem.`,
+		]);
+		expect((await getProduct(env.DB, product.id))?.targetPriceCents).toBe(18990);
+		expect(s.texts).toEqual([]);
+		expect(s.answers).toEqual([{ callbackId: 'clique-1', text: undefined }]);
+	});
+
+	it('Tamanhos abre a escolha do /tamanhos em mensagem nova', async () => {
+		const { product, source } = await seed(env.DB);
+		await checkAtNow(source.id);
+		const s = setup();
+		await s.click(`pt:${product.id}:0`);
+		await s.run('48');
+		expect(s.sent[0].buttons?.at(-1)?.map((b) => b.text)).toEqual(['Salvar', 'Cancelar']);
+		expect((await getSource(env.DB, source.id))?.sizeLabel).toBe('48');
+		expect(s.texts).toEqual([]);
+	});
+
+	it('Tamanhos sem nada para escolher encerra a pergunta anterior: o texto seguinte não vira preço-alvo', async () => {
+		const { product } = await seed(env.DB);
+		const s = setup();
+		await s.click(`pa:${product.id}:0`);
+		// A peça ainda não foi lida, então não há tamanhos para mostrar.
+		await s.click(`pt:${product.id}:0`);
+		await s.run('189,90');
+		expect(s.sent.at(-1)?.html).toBe('Não entendi. O /ajuda mostra os comandos.');
+		expect((await getProduct(env.DB, product.id))?.targetPriceCents).toBeNull();
+	});
+
 	it('Remover pede confirmação no lugar; confirmado, apaga e volta para a lista', async () => {
 		const { product } = await seed(env.DB);
 		const s = setup();
@@ -362,7 +462,7 @@ describe('/lista: painel', () => {
 		const s = setup();
 		await s.click('pv:999:0');
 		expect(s.answers[0].text).toBe('Esse produto não existe mais.');
-		expect(s.texts[0].message.html.split('\n')[0]).toBe('<b>1 produto</b>');
+		expect(s.texts[0].message.html.split('\n')[0]).toBe('<b>1 produto</b> · nenhum com o seu tamanho');
 	});
 });
 
@@ -436,7 +536,7 @@ describe('fonte com mais de um tamanho', () => {
 		return seeded;
 	}
 
-	it('/status, /lista e /historico mostram cada tamanho com o seu estoque, sem a soma', async () => {
+	it('/status e /historico mostram cada tamanho com o seu estoque, sem a soma', async () => {
 		const { product } = await seedTwoSizes();
 		const s = setup();
 		await s.run(`/status ${product.id}`);
@@ -444,11 +544,8 @@ describe('fonte com mais de um tamanho', () => {
 		expect(status).toContain('Meus tamanhos: 42 2 unidades · 48 3 unidades');
 		expect(status.some((line) => line.startsWith('Meu tamanho:'))).toBe(false);
 
-		await s.run('/lista');
-		expect(s.sent[1].html).toContain('Loja Exemplo: 42 2 unidades · 48 3 unidades · Pix R$ 190,00 · cartão R$ 200,00');
-
 		await s.run(`/historico ${product.id}`);
-		expect(s.sent[2].html).toContain('30/11 às 09:00 · 42 2 unidades · 48 3 unidades · Pix R$ 190,00 · cartão R$ 200,00');
+		expect(s.sent[1].html).toContain('30/11 às 09:00 · 42 2 unidades · 48 3 unidades · Pix R$ 190,00 · cartão R$ 200,00');
 	});
 
 	it('o /checar mostra cada tamanho', async () => {
@@ -534,10 +631,93 @@ describe('/historico', () => {
 		const lines = sent[0].html.split('\n');
 		expect(lines[0]).toBe(`<b>Histórico: #${product.id} Calça de teste</b>`);
 		const newer = lines.findIndex((l) => l.startsWith('30/11 às 10:00 · 2 unidades'));
+		expect(lines.slice(1, 3)).toEqual(['', '<b>Loja Exemplo</b> · tamanho 42']);
+		expect(lines.at(-2)).toBe('');
 		const older = lines.indexOf('30/11 às 09:00 · 2 unidades · Pix R$ 190,00 · cartão R$ 200,00');
 		expect(newer).toBeGreaterThan(0);
 		expect(older).toBeGreaterThan(newer);
 		expect(lines.at(-1)).toMatch(/^Menor preço desde o início: Pix R\$ [\d.,]+ · cartão R\$ 188,00$/);
+	});
+
+	describe('períodos', () => {
+		const DAY = 24 * HOUR;
+
+		/** Grava um registro por item, do mais antigo para o mais novo: o tamanho 42 com `stock` e o 48 com `other`. */
+		async function record(sourceId: number, items: ReadonlyArray<{ at: number; stock: number; other?: number }>) {
+			for (const { at, stock, other = 3 } of items) {
+				await insertSnapshot(env.DB, {
+					sourceId,
+					checkedAt: at,
+					priceCents: 20000,
+					pixPriceCents: null,
+					listPriceCents: null,
+					available: stock > 0,
+					stock: stock > 0 ? stock : null,
+					sizes: [
+						{ label: '42', available: stock > 0, ...(stock > 0 && { stock }) },
+						{ label: '48', available: true, stock: other },
+					],
+				});
+			}
+		}
+
+		async function periodLines(productId: number): Promise<string[]> {
+			const { run, sent } = setup();
+			await run(`/historico ${productId}`);
+			return sent[0].html.split('\n').filter((line) => line.endsWith('cartão R$ 200,00') && !line.startsWith('Menor'));
+		}
+
+		it('dias seguidos iguais viram uma linha; mudanças no mesmo dia ficam separadas, com a hora', async () => {
+			const { product, source } = await seed(env.DB);
+			await record(source.id, [
+				{ at: NOW, stock: 0 },
+				{ at: NOW + DAY, stock: 2 },
+				{ at: NOW + DAY + HOUR, stock: 0 },
+				{ at: NOW + 2 * DAY, stock: 2 },
+				// Só o 48 mudou: na tela é o mesmo estado.
+				{ at: NOW + 3 * DAY, stock: 2, other: 1 },
+				{ at: NOW + 4 * DAY, stock: 2 },
+			]);
+			expect(await periodLines(product.id)).toEqual([
+				'02/12 a 04/12 · 2 unidades · cartão R$ 200,00',
+				'01/12 às 10:00 · esgotado · cartão R$ 200,00',
+				'01/12 às 09:00 · 2 unidades · cartão R$ 200,00',
+				'30/11 às 09:00 · esgotado · cartão R$ 200,00',
+			]);
+		});
+
+		it('registros iguais no mesmo dia mostram a hora em que o período começou', async () => {
+			const { product, source } = await seed(env.DB);
+			await record(source.id, [
+				{ at: NOW, stock: 2 },
+				{ at: NOW + HOUR, stock: 2, other: 1 },
+			]);
+			expect(await periodLines(product.id)).toEqual(['30/11 às 09:00 · 2 unidades · cartão R$ 200,00']);
+		});
+
+		it('mostra os 10 períodos mais novos, por mais registros que cada um tenha', async () => {
+			const { product, source } = await seed(env.DB);
+			const items = Array.from({ length: 24 }, (_, i) => ({ at: NOW + i * DAY, stock: 1 + (Math.floor(i / 2) % 2) }));
+			await record(source.id, items);
+			const lines = await periodLines(product.id);
+			expect(lines).toHaveLength(10);
+			expect(lines[0]).toMatch(/^22\/12 a 23\/12 /);
+			expect(lines[9]).toMatch(/^04\/12 a 05\/12 /);
+		});
+
+		it('período que começou antes do que foi lido: não inventa o começo', async () => {
+			const { product, source } = await seed(env.DB);
+			const days = Array.from({ length: HISTORY_READ_LIMIT + 1 }, (_, i) => ({ at: NOW + (i - HISTORY_READ_LIMIT) * DAY, stock: 2 }));
+			await record(source.id, days.slice(1));
+			expect(await periodLines(product.id)).toEqual(['23/08 a 30/11 · 2 unidades · cartão R$ 200,00']);
+			await record(source.id, days.slice(0, 1));
+			expect(await periodLines(product.id)).toEqual(['até 30/11 · 2 unidades · cartão R$ 200,00']);
+			await record(source.id, [{ at: NOW + DAY, stock: 0 }]);
+			expect(await periodLines(product.id)).toEqual([
+				'01/12 às 09:00 · esgotado · cartão R$ 200,00',
+				'até 30/11 · 2 unidades · cartão R$ 200,00',
+			]);
+		});
 	});
 
 	it('fonte sem registros', async () => {

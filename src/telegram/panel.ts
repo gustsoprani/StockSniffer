@@ -3,10 +3,13 @@
  * de cada um. Todo toque edita a própria mensagem e relê o banco, então uma
  * mensagem antiga (ou fixada no chat) mostra o estado de agora.
  */
+import { clearPendingAction } from '../db/pending';
 import { deleteProduct, getProduct, setProductActive } from '../db/products';
 import type { CallbackAction } from './callbacks';
-import { type BotContext, editTextOrSend } from './context';
+import { askSizes } from './change-sizes';
+import { type BotContext, editTextOrSend, sendAll } from './context';
 import { checkProduct, loadHistories, loadProductViews, loadStatus } from './product-actions';
+import { askTarget } from './target-price';
 import type { BotUpdate } from './update';
 import { listPageMessage, panelCardMessage, panelHistoryMessage, panelRemoveMessage } from './views/panel';
 import type { SourceCheck } from './views/product';
@@ -47,6 +50,14 @@ export async function handlePanelCallback(update: CallbackUpdate, action: PanelA
 		case 'history':
 			await editTextOrSend(bot, update.messageId, panelHistoryMessage(product, await loadHistories(db, product, now), page));
 			return answer();
+		case 'target':
+		case 'sizes': {
+			await answer();
+			// Como num comando, a pergunta anterior acaba aqui: sem isso, o texto seguinte responderia a ela.
+			await clearPendingAction(db, ctx.chatId, now);
+			// Em mensagem nova: a resposta escrita fica logo abaixo da pergunta, e o cartão continua no lugar.
+			return sendAll(bot, [await (action.view === 'target' ? askTarget : askSizes)(product, ctx)]);
+		}
 		case 'toggle':
 			await setProductActive(db, product.id, !product.active, now);
 			product.active = !product.active;
