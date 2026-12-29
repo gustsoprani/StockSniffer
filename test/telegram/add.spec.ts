@@ -589,17 +589,20 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 		expect(s.sent.at(-1)?.html.split('\n')[2]).toBe('Tamanhos 42, 48 · sem preço-alvo');
 	});
 
-	it('os tamanhos também podem vir escritos juntos', async () => {
-		await seedUoouStore();
-		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}`);
-		await s.run('48 e 42');
-		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({ kind: 'add_target', sizeLabel: '42|48' });
-		await s.run('/cancelar');
-		await s.run(`/add ${URL_PRODUTO}`);
-		await s.run('42, 99');
-		expect(s.sent.at(-1)?.html).toContain('Marque os tamanhos na mensagem com a foto');
-	});
+	it.each(['48 e 42', '42, 48', '42,48', '42 48', '42;  48', '42, e 48'])(
+		'os tamanhos também podem vir escritos juntos: "%s"',
+		async (message) => {
+			await seedUoouStore();
+			const s = setup();
+			await s.run(`/add ${URL_PRODUTO}`);
+			await s.run(message);
+			expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({ kind: 'add_target', sizeLabel: '42|48' });
+			await s.run('/cancelar');
+			await s.run(`/add ${URL_PRODUTO}`);
+			await s.run('42, 99');
+			expect(s.sent.at(-1)?.html).toContain('Marque os tamanhos na mensagem com a foto');
+		},
+	);
 
 	it('sem a loja no banco, ela é criada junto, aberta', async () => {
 		const s = setup();
