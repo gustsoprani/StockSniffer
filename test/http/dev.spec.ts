@@ -138,6 +138,7 @@ describe('rotas /dev/*', () => {
 		expect(sent[8].html).toContain('Tamanhos: M 4 unidades · G esgotado');
 		// O histórico: os dias iguais numa linha, e as duas mudanças do mesmo dia separadas.
 		expect(sent[10].html.split('\n').filter((line) => line.includes(' · Pix '))).toHaveLength(4);
+		expect(sent[10].richHtml?.match(/<tr>/g)).toHaveLength(5);
 		// O cartão do painel: a foto como prévia de link, para a mensagem poder ser editada no lugar.
 		expect(sent[11]).toMatchObject({ previewUrl: 'https://placehold.co/600x800.jpg' });
 		expect(sent[11]).not.toHaveProperty('photoUrl');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayOfMonthInSaoPaulo, formatDate, formatDateTime, formatDuration, weekdayInSaoPaulo } from '../../src/lib/time';
+import { dayOfMonthInSaoPaulo, formatDate, formatDateTime, formatDuration, formatMoment, weekdayInSaoPaulo } from '../../src/lib/time';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -20,6 +20,21 @@ describe('formatDate', () => {
 		expect(formatDate(Date.UTC(2026, 11, 8, 21, 39))).toBe('08/12');
 		// 02:00 UTC ainda é o dia anterior em Brasília.
 		expect(formatDate(Date.UTC(2026, 11, 8, 2, 0))).toBe('07/12');
+	});
+});
+
+describe('formatMoment', () => {
+	const now = Date.UTC(2026, 11, 8, 21, 39);
+
+	it('no mesmo dia de Brasília, só a hora', () => {
+		expect(formatMoment(now - HOUR, now)).toBe('às 17:39');
+		// 02:00 UTC do dia 9 ainda é dia 8 em Brasília.
+		expect(formatMoment(Date.UTC(2026, 11, 9, 2, 0), now)).toBe('às 23:00');
+	});
+
+	it('em outro dia, com a data', () => {
+		expect(formatMoment(Date.UTC(2026, 11, 9, 3, 0), now)).toBe('em 09/12 às 00:00');
+		expect(formatMoment(now - 24 * HOUR, now)).toBe('em 07/12 às 18:39');
 	});
 });
 

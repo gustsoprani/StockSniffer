@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBrl, parseBrl, parsePriceInput } from '../../src/lib/money';
+import { formatAmount, formatBrl, parseBrl, parsePriceInput } from '../../src/lib/money';
 
 describe('parseBrl', () => {
 	it.each([
@@ -83,6 +83,13 @@ describe('formatBrl', () => {
 
 	it.each([0, 1, 29, 99, 100, 21347, 123456, 100000000])('ida e volta: parseBrl(formatBrl(%i)) devolve o mesmo valor', (expected) => {
 		expect(parseBrl(formatBrl(expected))).toBe(expected);
+	});
+});
+
+describe('formatAmount', () => {
+	it('é o formatBrl sem o "R$"', () => {
+		expect(formatAmount(123456)).toBe('1.234,56');
+		expect(() => formatAmount(-1)).toThrow(RangeError);
 	});
 });
 

@@ -45,13 +45,18 @@ const BRL_PATTERN = /^(?:R\$)?\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?$/;
  * Lança RangeError para valor negativo ou que não seja inteiro.
  */
 export function formatBrl(cents: number): string {
+	return `R$ ${formatAmount(cents)}`;
+}
+
+/** O valor sem o "R$", para onde falta espaço: `1.234,56`. Recusa os mesmos valores que o formatBrl. */
+export function formatAmount(cents: number): string {
 	if (!Number.isInteger(cents) || cents < 0) {
 		throw new RangeError(`centavos devem ser um inteiro >= 0 (recebeu ${cents})`);
 	}
 
 	const wholeText = THOUSANDS_FORMAT.format(Math.floor(cents / 100));
 	const centsText = String(cents % 100).padStart(2, '0');
-	return `R$ ${wholeText},${centsText}`;
+	return `${wholeText},${centsText}`;
 }
 
 /**

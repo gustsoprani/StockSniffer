@@ -68,7 +68,7 @@ export function resumeButton(productId: number): InlineButton {
 }
 
 export function removeButton(productId: number): InlineButton {
-	return { text: 'Remover', callbackData: `remove:${productId}` };
+	return { text: 'Remover', callbackData: `remove:${productId}`, style: 'danger' };
 }
 
 export function cancelRemoveButton(productId: number): InlineButton {

@@ -16,7 +16,8 @@ const PHOTO = 'https://cdn.example/calca.jpg';
 
 type Reply = () => Response | Promise<Response>;
 
-type ApiMethod = 'sendMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup' | 'editMessageText' | 'getWebhookInfo';
+type ApiMethod =
+	'sendMessage' | 'sendRichMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup' | 'editMessageText' | 'getWebhookInfo';
 
 /** fetch falso que responde por método da API (`sendMessage`, `sendPhoto`...) e guarda as chamadas. */
 function fakeFetch(replies: Partial<Record<ApiMethod, Reply>>) {
@@ -80,6 +81,17 @@ describe('telegramNotifier: texto', () => {
 		expect(calls[0].body).not.toHaveProperty('reply_markup');
 	});
 
+	it('botão com estilo e campo de resposta aberto', async () => {
+		const { fetcher, calls } = fakeFetch({ sendMessage: ok });
+		const notify = telegramNotifier({ token: TOKEN, chatId: '42', fetcher });
+		await notify({ html: 'Remover?', buttons: [[{ text: 'Remover', callbackData: 'remove:7', style: 'danger' }]] });
+		await notify({ html: 'Quanto?', replyPlaceholder: '189,90' });
+		expect(calls.map((c) => c.body.reply_markup)).toEqual([
+			{ inline_keyboard: [[{ text: 'Remover', callback_data: 'remove:7', style: 'danger' }]] },
+			{ force_reply: true, input_field_placeholder: '189,90' },
+		]);
+	});
+
 	it('recusa do Telegram vira TelegramError com a descrição e o status', async () => {
 		const { fetcher } = fakeFetch({ sendMessage: refused(400, 'Bad Request: chat not found') });
 		const error = await telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({ html: 'oi' }).catch((e: unknown) => e);
@@ -130,6 +142,68 @@ describe('telegramNotifier: prévia de link', () => {
 		await telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({ html: 'Cartão', previewUrl: PHOTO });
 		expect(calls.map((c) => c.method)).toEqual(['sendMessage']);
 		expect(calls[0].body.link_preview_options).toEqual({ url: PHOTO, prefer_large_media: true, show_above_text: true });
+	});
+});
+
+describe('formato rico', () => {
+	const TABLE = '<table compact striped><tr><td>1</td></tr></table>';
+	const message = { html: 'em linhas', richHtml: `<p>Histórico</p>${TABLE}`, buttons: [[{ text: 'Voltar', callbackData: 'pv:1:0' }]] };
+	const markup = { reply_markup: { inline_keyboard: [[{ text: 'Voltar', callback_data: 'pv:1:0' }]] } };
+	const rich = { rich_message: { html: message.richHtml, skip_entity_detection: true } };
+	const plain = { text: 'em linhas', parse_mode: 'HTML', link_preview_options: { is_disabled: true } };
+
+	it('com richHtml, manda sendRichMessage com os botões', async () => {
+		const { fetcher, calls } = fakeFetch({ sendRichMessage: ok });
+		await telegramNotifier({ token: TOKEN, chatId: '42', fetcher })({ ...message, silent: true });
+		expect(calls.map((c) => [c.method, c.body])).toEqual([
+			['sendRichMessage', { chat_id: '42', ...rich, ...markup, disable_notification: true }],
+		]);
+	});
+
+	it('a edição troca o texto pelo formato rico na mesma mensagem', async () => {
+		const { fetcher, calls } = fakeFetch({ editMessageText: ok });
+		await telegramBot({ token: TOKEN, chatId: '42', fetcher }).editText(77, message);
+		expect(calls.map((c) => c.body)).toEqual([{ chat_id: '42', message_id: 77, ...rich, ...markup }]);
+	});
+
+	it('recusado (HTTP 400): manda o texto e avisa no log', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const { fetcher, calls } = fakeFetch({ sendRichMessage: refused(400, "Bad Request: can't parse rich message"), sendMessage: ok });
+		await telegramNotifier({ token: TOKEN, chatId: '42', fetcher })(message);
+		expect(calls.map((c) => c.method)).toEqual(['sendRichMessage', 'sendMessage']);
+		expect(calls[1].body).toEqual({ chat_id: '42', ...plain, ...markup });
+		expect(warn).toHaveBeenCalledWith(
+			expect.objectContaining({ message: 'formato rico recusado pelo Telegram', error: expect.stringContaining("can't parse") }),
+		);
+	});
+
+	it('recusado na edição: edita com o texto', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const replies = [refused(400, "Bad Request: can't parse rich message"), ok];
+		const { fetcher, calls } = fakeFetch({ editMessageText: () => replies.shift()!() });
+		await telegramBot({ token: TOKEN, chatId: '42', fetcher }).editText(77, message);
+		expect(calls[1].body).toEqual({ chat_id: '42', message_id: 77, ...plain, ...markup });
+	});
+
+	it('editar para a mesma tabela não é recusa: não troca pelo texto', async () => {
+		const { fetcher, calls } = fakeFetch({ editMessageText: refused(400, 'Bad Request: message is not modified') });
+		await telegramBot({ token: TOKEN, chatId: '42', fetcher }).editText(77, message);
+		expect(calls).toHaveLength(1);
+	});
+
+	it('outros erros não tentam o texto', async () => {
+		const { fetcher, calls } = fakeFetch({ sendRichMessage: refused(429, 'Too Many Requests'), sendMessage: ok });
+		await expect(telegramNotifier({ token: TOKEN, chatId: '42', fetcher })(message)).rejects.toThrow(TelegramError);
+		expect(calls.map((c) => c.method)).toEqual(['sendRichMessage']);
+	});
+
+	it('no robô de teste, a marca entra no primeiro parágrafo', async () => {
+		const { fetcher, calls } = fakeFetch({ sendRichMessage: ok, editMessageText: ok });
+		const bot = telegramBot({ token: TOKEN, chatId: '42', fetcher, testing: true });
+		await bot.send(message);
+		await bot.editText(77, message);
+		const marked = { html: `<p>[teste] Histórico</p>${TABLE}`, skip_entity_detection: true };
+		expect(calls.map((c) => c.body.rich_message)).toEqual([marked, marked]);
 	});
 });
 
