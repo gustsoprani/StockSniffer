@@ -43,26 +43,6 @@ function toStore(row: StoreRow): Store {
 	};
 }
 
-export interface NewStore {
-	/** Hostname ou URL; é normalizado (minúsculas, sem "www."). */
-	domain: string;
-	adapterId: string;
-	name: string;
-}
-
-/** Cria a loja aberta. */
-export async function createStore(db: D1Database, input: NewStore, now: number): Promise<Store> {
-	const row = await db
-		.prepare(
-			`INSERT INTO stores (domain, adapter_id, name, status_since, created_at)
-			 VALUES (?, ?, ?, ?, ?) RETURNING *`,
-		)
-		.bind(normalizeDomain(input.domain), input.adapterId, input.name, now, now)
-		.first<StoreRow>();
-	if (!row) throw new Error('INSERT em stores não devolveu linha');
-	return toStore(row);
-}
-
 export async function getStore(db: D1Database, id: number): Promise<Store | null> {
 	const row = await db.prepare('SELECT * FROM stores WHERE id = ?').bind(id).first<StoreRow>();
 	return row ? toStore(row) : null;

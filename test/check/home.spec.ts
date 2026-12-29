@@ -8,14 +8,14 @@ import { homeHtml } from './home-html';
 const DOMAIN = 'loja-exemplo.com.br';
 const HOME = homeUrl(DOMAIN);
 
-const SEM_REFERENCIA: HomeContext = { domain: DOMAIN, homeFinalUrl: null, homeTitle: null, homeLinkCount: null };
-const COM_REFERENCIA: HomeContext = { domain: DOMAIN, homeFinalUrl: HOME, homeTitle: 'Loja Exemplo', homeLinkCount: 40 };
+const NO_REFERENCE: HomeContext = { domain: DOMAIN, homeFinalUrl: null, homeTitle: null, homeLinkCount: null };
+const WITH_REFERENCE: HomeContext = { domain: DOMAIN, homeFinalUrl: HOME, homeTitle: 'Loja Exemplo', homeLinkCount: 40 };
 
 function page(overrides: Partial<FetchedPage> = {}): FetchedPage {
 	return { requestedUrl: HOME, finalUrl: HOME, status: 200, headers: new Headers(), html: homeHtml(40), ...overrides };
 }
 
-function decide(p: FetchedPage, store: HomeContext = COM_REFERENCIA, adapter: StoreAdapter = uoou): HomeVerdict {
+function decide(p: FetchedPage, store: HomeContext = WITH_REFERENCE, adapter: StoreAdapter = uoou): HomeVerdict {
 	return decideHome({ page: p }, store, adapter);
 }
 
@@ -35,16 +35,16 @@ describe('decideHome: aberta', () => {
 	});
 
 	it('a home que sempre redireciona para o mesmo lugar (guardado na referência) está aberta', () => {
-		const store = { ...COM_REFERENCIA, homeFinalUrl: `https://${DOMAIN}/pt-br` };
+		const store = { ...WITH_REFERENCE, homeFinalUrl: `https://${DOMAIN}/pt-br` };
 		expect(decide(page({ finalUrl: `https://${DOMAIN}/pt-br/` }), store).verdict).toBe('open');
 	});
 
 	it('sem referência, basta o mínimo de 15 links internos', () => {
-		expect(decide(page({ html: homeHtml(15) }), SEM_REFERENCIA).verdict).toBe('open');
+		expect(decide(page({ html: homeHtml(15) }), NO_REFERENCE).verdict).toBe('open');
 	});
 
 	it('sem referência, redirecionar para uma página com cara de home é loja aberta', () => {
-		const verdict = decide(page({ finalUrl: `https://${DOMAIN}/pt-br` }), SEM_REFERENCIA);
+		const verdict = decide(page({ finalUrl: `https://${DOMAIN}/pt-br` }), NO_REFERENCE);
 		expect(verdict).toMatchObject({ verdict: 'open', home: { finalUrl: `https://${DOMAIN}/pt-br`, linkCount: 40 } });
 	});
 
@@ -60,7 +60,7 @@ describe('decideHome: aberta', () => {
 describe('decideHome: fechada', () => {
 	it('detectClosed do módulo vale antes de tudo', () => {
 		const adapter: StoreAdapter = { ...uoou, detectClosed: (p) => p.html.includes('drop fechado') };
-		const verdict = decide(page({ status: 503, html: '<p>drop fechado</p>' }), COM_REFERENCIA, adapter);
+		const verdict = decide(page({ status: 503, html: '<p>drop fechado</p>' }), WITH_REFERENCE, adapter);
 		expect(verdict).toEqual({ verdict: 'closed', reason: 'o módulo da loja detectou a loja fechada', finalUrl: HOME, confirmed: true });
 	});
 
@@ -75,13 +75,13 @@ describe('decideHome: fechada', () => {
 
 	it('sem referência, redirecionar para uma página sem links ou fora do ar', () => {
 		const reason = `a home redirecionou para https://${DOMAIN}/senha`;
-		const senha = page({ finalUrl: `https://${DOMAIN}/senha`, html: homeHtml(14) });
-		expect(decide(senha, SEM_REFERENCIA)).toMatchObject({ verdict: 'closed', reason });
-		expect(decide({ ...senha, status: 404, html: homeHtml(40) }, SEM_REFERENCIA)).toMatchObject({ verdict: 'closed', reason });
+		const passwordPage = page({ finalUrl: `https://${DOMAIN}/senha`, html: homeHtml(14) });
+		expect(decide(passwordPage, NO_REFERENCE)).toMatchObject({ verdict: 'closed', reason });
+		expect(decide({ ...passwordPage, status: 404, html: homeHtml(40) }, NO_REFERENCE)).toMatchObject({ verdict: 'closed', reason });
 	});
 
 	it('leva a home junto quando ela tem o mínimo de links, para virar a referência se uma peça mostrar a loja aberta', () => {
-		const store = { ...COM_REFERENCIA, homeLinkCount: 100 };
+		const store = { ...WITH_REFERENCE, homeLinkCount: 100 };
 		const home = { finalUrl: HOME, title: 'Loja Exemplo', linkCount: 15 };
 		expect(decide(page({ html: homeHtml(15) }), store)).toMatchObject({ verdict: 'closed', home });
 		expect(decide(page({ html: homeHtml(14) }), store)).not.toHaveProperty('home');
@@ -93,7 +93,7 @@ describe('decideHome: fechada', () => {
 	});
 
 	it('sem referência, menos de 15 links internos', () => {
-		expect(decide(page({ html: homeHtml(14) }), SEM_REFERENCIA)).toMatchObject({
+		expect(decide(page({ html: homeHtml(14) }), NO_REFERENCE)).toMatchObject({
 			verdict: 'closed',
 			reason: '14 links internos, abaixo do mínimo de 15',
 		});
@@ -111,7 +111,7 @@ describe('decideHome: fechada', () => {
 
 describe('decideHome: não deu para avaliar', () => {
 	it('erro de busca', () => {
-		const verdict = decideHome({ error: new FetchError('timeout', 'sem resposta em 15000 ms') }, COM_REFERENCIA, uoou);
+		const verdict = decideHome({ error: new FetchError('timeout', 'sem resposta em 15000 ms') }, WITH_REFERENCE, uoou);
 		expect(verdict).toEqual({ verdict: 'unknown', reason: 'sem resposta em 15000 ms' });
 	});
 
@@ -120,8 +120,8 @@ describe('decideHome: não deu para avaliar', () => {
 	});
 
 	it('desafio anti-robô, mesmo com redirecionamento', () => {
-		const desafio = page({ status: 403, finalUrl: `https://${DOMAIN}/cdn-cgi/challenge`, html: '<title>Just a moment...</title>' });
-		expect(decide(desafio)).toEqual({ verdict: 'blocked', reason: 'página anti-robô' });
+		const challenge = page({ status: 403, finalUrl: `https://${DOMAIN}/cdn-cgi/challenge`, html: '<title>Just a moment...</title>' });
+		expect(decide(challenge)).toEqual({ verdict: 'blocked', reason: 'página anti-robô' });
 	});
 
 	it.each([

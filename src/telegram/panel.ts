@@ -8,7 +8,8 @@ import type { CallbackAction } from './callbacks';
 import { type BotContext, editTextOrSend } from './context';
 import { checkProduct, loadHistories, loadProductViews, loadStatus } from './product-actions';
 import type { BotUpdate } from './update';
-import { type SourceCheck, listPageMessage, panelCardMessage, panelHistoryMessage, panelRemoveMessage } from './views';
+import { listPageMessage, panelCardMessage, panelHistoryMessage, panelRemoveMessage } from './views/panel';
+import type { SourceCheck } from './views/product';
 
 type Answer = (message?: string) => Promise<void>;
 type CallbackUpdate = Extract<BotUpdate, { kind: 'callback' }>;

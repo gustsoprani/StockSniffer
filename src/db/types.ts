@@ -8,7 +8,7 @@ import type { SizeState } from '../stores/types';
 
 export type { SizeState };
 
-/** Resultado de uma checagem (seção 7.4 do PROJETO.md). */
+/** Resultado de uma checagem. */
 export const OUTCOMES = [
 	'ok',
 	'store_closed',
@@ -17,7 +17,7 @@ export const OUTCOMES = [
 	'module_broken',
 	'unknown_page',
 	'network_error',
-	// A página foi lida, mas não bate com a leitura anterior (v2.6). Não vem do `classify`.
+	// A página foi lida, mas não bate com a leitura anterior. Não vem do `classify`.
 	'suspect',
 ] as const;
 export type Outcome = (typeof OUTCOMES)[number];
@@ -68,7 +68,7 @@ export interface Store {
 	blockStreak: number;
 	/** Até quando nenhuma fonte da loja é checada; nulo sem bloqueio. */
 	blockedUntil: number | null;
-	/** Última resposta da loja que não foi bloqueio nem erro de rede; nula antes da primeira depois da v2.10. */
+	/** Última resposta da loja que não foi bloqueio nem erro de rede; nula antes da primeira. */
 	lastReadAt: number | null;
 	createdAt: number;
 }
@@ -123,11 +123,11 @@ export interface Source {
 	jumpSeenAt: number | null;
 	/** O que essa leitura mostrou (`jumpValue`); a seguinte só confirma o salto se mostrar o mesmo. */
 	jumpSeenValue: string | null;
-	/** Âncora da queda de preço (`PriceAnchor`), no Pix; nula antes da primeira checagem depois da v2.8. */
+	/** Âncora da queda de preço (`PriceAnchor`), no Pix; nula antes da primeira checagem. */
 	anchorPixCents: number | null;
 	/** A mesma âncora, no cartão. */
 	anchorCardCents: number | null;
-	/** Fonte com mais de um tamanho: cada um, da última checagem ok. Nulo com um tamanho só ou antes da v2.12. */
+	/** Fonte com mais de um tamanho: cada um, da última checagem ok. Nulo com um tamanho só ou antes da primeira checagem. */
 	mySizes: SizeReading[] | null;
 	createdAt: number;
 }
@@ -148,7 +148,7 @@ export interface SizeReading {
 /**
  * Âncora da queda de preço, o "Preço de referência" do /status: os preços da
  * última mensagem de preço e estoque ou, se o preço passou 7 dias acima deles,
- * o menor desses dias (v2.20). Sem mensagem ainda, os da primeira leitura. A
+ * o menor desses dias. Sem mensagem ainda, os da primeira leitura. A
  * queda compara com ela, sempre Pix com Pix e cartão com cartão.
  */
 export interface PriceAnchor {

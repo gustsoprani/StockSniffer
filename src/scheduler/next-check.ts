@@ -19,8 +19,7 @@ import type { Outcome, SourceState } from '../db/types';
 export type CheckSummary = { outcome: 'ok'; state: SourceState } | { outcome: Exclude<Outcome, 'ok' | 'blocked'>; failCount: number };
 
 /**
- * Intervalo até a próxima checagem, antes da variação aleatória (seção 7.1 do
- * PROJETO.md). `soldOutIntervalMs` e `checkIntervalMs` vêm do módulo da loja, quando ele define.
+ * Intervalo até a próxima checagem, antes da variação aleatória. `soldOutIntervalMs` e `checkIntervalMs` vêm do módulo da loja, quando ele define.
  */
 export function baseInterval(summary: CheckSummary, soldOutIntervalMs = SOLD_OUT_INTERVAL_MS, checkIntervalMs = CHECK_INTERVAL_MS): number {
 	switch (summary.outcome) {
@@ -91,7 +90,7 @@ export function storeBlockedUntil(
 	return askedMs === null ? backoffAt : Math.max(backoffAt, now + Math.min(askedMs, FAILURE_BACKOFF_MAX_MS));
 }
 
-/** Segunda leitura de um salto de valor (v2.6) ou de uma grade com ids novos (v2.20): 2 a 3 min depois. */
+/** Segunda leitura de um salto de valor ou de uma grade com ids novos: 2 a 3 min depois. */
 export function jumpRecheckAt(now: number, random: () => number): number {
 	return now + withJitter(JUMP_RECHECK_MS, random);
 }

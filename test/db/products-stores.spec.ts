@@ -1,8 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { createProduct, getProduct } from '../../src/db/products';
-import { createStore, getStore, getStoreByDomain } from '../../src/db/stores';
-import { NOW } from './helpers';
+import { getProduct } from '../../src/db/products';
+import { getStore, getStoreByDomain } from '../../src/db/stores';
+import { NOW, createProduct, createStore } from './helpers';
 
 describe('products', () => {
 	it('cria e lê, com preço-alvo opcional', async () => {
@@ -10,8 +10,8 @@ describe('products', () => {
 		expect(p).toEqual({ id: p.id, name: 'Bermuda de teste', desiredSize: 'M', targetPriceCents: null, active: true, createdAt: NOW });
 		expect(await getProduct(env.DB, p.id)).toEqual(p);
 
-		const comAlvo = await createProduct(env.DB, { name: 'Calça', desiredSize: '42', targetPriceCents: 25000 }, NOW);
-		expect(comAlvo.targetPriceCents).toBe(25000);
+		const withTarget = await createProduct(env.DB, { name: 'Calça', desiredSize: '42', targetPriceCents: 25000 }, NOW);
+		expect(withTarget.targetPriceCents).toBe(25000);
 	});
 
 	it('rejeita preço-alvo zero ou negativo', async () => {

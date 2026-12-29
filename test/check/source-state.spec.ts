@@ -4,15 +4,15 @@ import { SNAPSHOT_MAX_AGE_MS } from '../../src/config';
 import type { Snapshot, SourceState } from '../../src/db/types';
 import { parseNuvemshop } from '../../src/stores/nuvemshop';
 import { parseUoou } from '../../src/stores/uoou';
-import nuvemshopPrecos from '../fixtures/nuvemshop-precos-por-tamanho.html?raw';
-import nuvemshopProduto from '../fixtures/nuvemshop-produto.html?raw';
-import parcial from '../fixtures/uoou-produto-parcial.html?raw';
+import nuvemshopPerSize from '../fixtures/nuvemshop-precos-por-tamanho.html?raw';
+import nuvemshopProduct from '../fixtures/nuvemshop-produto.html?raw';
+import partial from '../fixtures/uoou-produto-parcial.html?raw';
 
 const HOUR = 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 10, 30, 12, 0, 0);
 
 describe('missingSizeLabels', () => {
-	const sizes = parseUoou(parcial).sizes;
+	const sizes = parseUoou(partial).sizes;
 
 	it('os meus tamanhos que não aparecem na página, sem diferenciar maiúsculas', () => {
 		expect(missingSizeLabels(sizes, '42')).toEqual([]);
@@ -38,7 +38,7 @@ describe('findSize', () => {
 });
 
 describe('toSourceState', () => {
-	const snap = parseUoou(parcial);
+	const snap = parseUoou(partial);
 
 	it('preços da página e a situação do meu tamanho', () => {
 		expect(toSourceState(snap, '42')).toEqual({
@@ -59,8 +59,8 @@ describe('toSourceState', () => {
 	});
 
 	it('sem Pix nem "De", os dois ficam nulos', () => {
-		const semPix = { ...snap, pixPriceCents: undefined, listPriceCents: undefined };
-		expect(toSourceState(semPix, '42')).toMatchObject({ pixPriceCents: null, listPriceCents: null });
+		const noPix = { ...snap, pixPriceCents: undefined, listPriceCents: undefined };
+		expect(toSourceState(noPix, '42')).toMatchObject({ pixPriceCents: null, listPriceCents: null });
 	});
 });
 
@@ -93,25 +93,25 @@ describe('shouldRecordSnapshot', () => {
 		['"De"', { listPriceCents: 39990 }],
 		['disponibilidade', { available: false, stock: 0 }],
 		['estoque do meu tamanho', { stock: 1 }],
-	])('grava quando muda: %s', (_campo, change) => {
+	])('grava quando muda: %s', (_field, change) => {
 		expect(shouldRecordSnapshot(previous(), { ...STATE, ...change }, T0 + HOUR)).toBe(true);
 	});
 
 	it.each<[string, Partial<SourceState>]>([
 		['Pix some (produto esgotou inteiro)', { pixPriceCents: null }],
 		['"De" some (acabou a promoção)', { listPriceCents: null }],
-	])('grava quando um preço vira nulo: %s', (_caso, change) => {
+	])('grava quando um preço vira nulo: %s', (_case, change) => {
 		expect(shouldRecordSnapshot(previous(), { ...STATE, ...change }, T0 + HOUR)).toBe(true);
 	});
 
 	it('grava quando um preço nulo ganha valor', () => {
-		const semPix = previous({ pixPriceCents: null });
-		expect(shouldRecordSnapshot(semPix, STATE, T0 + HOUR)).toBe(true);
+		const noPix = previous({ pixPriceCents: null });
+		expect(shouldRecordSnapshot(noPix, STATE, T0 + HOUR)).toBe(true);
 	});
 
 	it('não grava quando só o estoque de outro tamanho mudou', () => {
-		const outros = previous({ sizes: [{ label: '48', available: true, stock: 5 }] });
-		expect(shouldRecordSnapshot(outros, STATE, T0 + HOUR)).toBe(false);
+		const otherSizes = previous({ sizes: [{ label: '48', available: true, stock: 5 }] });
+		expect(shouldRecordSnapshot(otherSizes, STATE, T0 + HOUR)).toBe(false);
 	});
 
 	it('vários tamanhos: grava quando o estoque passa de um tamanho para outro, mesmo com a soma igual', () => {
@@ -136,42 +136,42 @@ describe('shouldRecordSnapshot', () => {
 
 describe('toSourceState com vários tamanhos', () => {
 	// P 2, M 3, G 2, GG 1, XG 0 (esgotado); preço igual em todos.
-	const produto = parseNuvemshop(nuvemshopProduto);
+	const productBody = parseNuvemshop(nuvemshopProduct);
 	// Tudo esgotado; P R$ 200,00, GG R$ 225,16.
-	const precos = parseNuvemshop(nuvemshopPrecos);
+	const perSizePrices = parseNuvemshop(nuvemshopPerSize);
 
 	it('fica disponível se qualquer um estiver, com o maior estoque entre os que dá para comprar', () => {
-		expect(toSourceState(produto, 'GG|XG')).toMatchObject({ available: true, stock: 1, availableSizes: ['GG'] });
-		expect(toSourceState(produto, 'P|M')).toMatchObject({ available: true, stock: 3, availableSizes: ['P', 'M'] });
+		expect(toSourceState(productBody, 'GG|XG')).toMatchObject({ available: true, stock: 1, availableSizes: ['GG'] });
+		expect(toSourceState(productBody, 'P|M')).toMatchObject({ available: true, stock: 3, availableSizes: ['P', 'M'] });
 		// Um deles sem o número: não dá para saber qual é o maior.
-		const unknown = produto.sizes.map((s) => (s.label === 'M' ? { label: 'M', available: true } : s));
-		expect(toSourceState({ ...produto, sizes: unknown }, 'P|M')).toMatchObject({ available: true, stock: null });
+		const unknown = productBody.sizes.map((s) => (s.label === 'M' ? { label: 'M', available: true } : s));
+		expect(toSourceState({ ...productBody, sizes: unknown }, 'P|M')).toMatchObject({ available: true, stock: null });
 	});
 
 	it('todos esgotados: indisponível, sem tamanho com estoque', () => {
-		expect(toSourceState(precos, 'P|GG')).toMatchObject({ available: false, stock: 0, availableSizes: [] });
+		expect(toSourceState(perSizePrices, 'P|GG')).toMatchObject({ available: false, stock: 0, availableSizes: [] });
 	});
 
 	it('com preço por tamanho, vale o mais barato dos meus', () => {
-		expect(toSourceState(precos, 'GG|P')).toMatchObject({ priceCents: 20000, pixPriceCents: 19000, listPriceCents: 28805 });
+		expect(toSourceState(perSizePrices, 'GG|P')).toMatchObject({ priceCents: 20000, pixPriceCents: 19000, listPriceCents: 28805 });
 	});
 
 	it('um tamanho só continua sem availableSizes e sem sizes', () => {
-		expect(toSourceState(produto, 'GG')).not.toHaveProperty('availableSizes');
-		expect(toSourceState(produto, 'GG')).not.toHaveProperty('sizes');
+		expect(toSourceState(productBody, 'GG')).not.toHaveProperty('availableSizes');
+		expect(toSourceState(productBody, 'GG')).not.toHaveProperty('sizes');
 	});
 
 	it('cada um dos meus tamanhos, na ordem escolhida, com o próprio estoque', () => {
-		expect(toSourceState(produto, 'XG|GG').sizes).toEqual([
+		expect(toSourceState(productBody, 'XG|GG').sizes).toEqual([
 			{ label: 'XG', available: false, stock: 0 },
 			{ label: 'GG', available: true, stock: 1 },
 		]);
 	});
 
 	it('tamanho que sumiu da página não conta', () => {
-		expect(toSourceState(produto, 'XG|G3')).toMatchObject({ available: false, stock: 0 });
+		expect(toSourceState(productBody, 'XG|G3')).toMatchObject({ available: false, stock: 0 });
 		// Na lista de cada tamanho, o que sumiu aparece como esgotado.
-		expect(toSourceState(produto, 'XG|G3').sizes?.[1]).toEqual({ label: 'G3', available: false, stock: null });
-		expect(toSourceState(produto, 'G3')).toMatchObject({ available: false, stock: null });
+		expect(toSourceState(productBody, 'XG|G3').sizes?.[1]).toEqual({ label: 'G3', available: false, stock: null });
+		expect(toSourceState(productBody, 'G3')).toMatchObject({ available: false, stock: null });
 	});
 });

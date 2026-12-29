@@ -3,18 +3,18 @@ import { type Classification, classify } from '../../src/check/classify';
 import { FetchError } from '../../src/fetcher';
 import type { FetchedPage, StoreAdapter } from '../../src/stores/types';
 import { uoou } from '../../src/stores/uoou';
-import categoria from '../fixtures/uoou-categoria.html?raw';
-import parcial from '../fixtures/uoou-produto-parcial.html?raw';
+import category from '../fixtures/uoou-categoria.html?raw';
+import partial from '../fixtures/uoou-produto-parcial.html?raw';
 
-const PRODUTO = 'https://www.loja-uoou.com.br/calca-teste-escura';
-const SENHA = 'https://www.loja-uoou.com.br/senha';
+const PRODUCT_URL = 'https://www.loja-uoou.com.br/calca-teste-escura';
+const PASSWORD_URL = 'https://www.loja-uoou.com.br/senha';
 
 function page(overrides: Partial<FetchedPage> = {}): FetchedPage {
-	return { requestedUrl: PRODUTO, finalUrl: PRODUTO, status: 200, headers: new Headers(), html: parcial, ...overrides };
+	return { requestedUrl: PRODUCT_URL, finalUrl: PRODUCT_URL, status: 200, headers: new Headers(), html: partial, ...overrides };
 }
 
 function run(p: FetchedPage, adapter: StoreAdapter = uoou): Classification {
-	return classify({ page: p }, PRODUTO, adapter);
+	return classify({ page: p }, PRODUCT_URL, adapter);
 }
 
 function errorOf(c: Classification) {
@@ -36,7 +36,7 @@ describe('classify: ok', () => {
 
 describe('classify: module_broken', () => {
 	it('marcadores de produto presentes, mas falta dado: diz qual', () => {
-		const c = run(page({ html: parcial.replace('id="product-variants"', 'id="outro-bloco"') }));
+		const c = run(page({ html: partial.replace('id="product-variants"', 'id="outro-bloco"') }));
 		expect(c.outcome).toBe('module_broken');
 		expect(errorOf(c).message).toMatch(/^estoque:/);
 	});
@@ -56,12 +56,12 @@ describe('classify: module_broken', () => {
 
 describe('classify: unknown_page', () => {
 	it('sem marcadores e sem redirecionamento; grava status, URL final e título', () => {
-		const c = run(page({ html: categoria }));
+		const c = run(page({ html: category }));
 		expect(c.outcome).toBe('unknown_page');
 		expect(errorOf(c)).toEqual({
 			message: 'página sem marcadores de produto',
 			status: 200,
-			finalUrl: PRODUTO,
+			finalUrl: PRODUCT_URL,
 			title: 'CALÇAS Loja Uoou',
 		});
 	});
@@ -75,13 +75,13 @@ describe('classify: unknown_page', () => {
 
 describe('classify: store_closed', () => {
 	it('suspeita: redirecionou para outra página sem marcadores de produto', () => {
-		const c = run(page({ finalUrl: SENHA, html: '<title>Acesso restrito</title>' }));
+		const c = run(page({ finalUrl: PASSWORD_URL, html: '<title>Acesso restrito</title>' }));
 		expect(c.outcome).toBe('store_closed');
-		expect(errorOf(c)).toMatchObject({ finalUrl: SENHA, title: 'Acesso restrito' });
+		expect(errorOf(c)).toMatchObject({ finalUrl: PASSWORD_URL, title: 'Acesso restrito' });
 	});
 
 	it('redirecionou e a página de destino responde 401: loja fechada, não robô bloqueado', () => {
-		expect(run(page({ finalUrl: SENHA, status: 401, html: '' })).outcome).toBe('store_closed');
+		expect(run(page({ finalUrl: PASSWORD_URL, status: 401, html: '' })).outcome).toBe('store_closed');
 	});
 
 	it('detectClosed do módulo vale antes do status', () => {
@@ -92,7 +92,7 @@ describe('classify: store_closed', () => {
 	});
 
 	it('a suspeita pela heurística não vem confirmada', () => {
-		const c = run(page({ finalUrl: SENHA, html: '<title>Senha</title>' }));
+		const c = run(page({ finalUrl: PASSWORD_URL, html: '<title>Senha</title>' }));
 		expect(c.outcome).toBe('store_closed');
 		expect(c).not.toHaveProperty('storeClosedConfirmed');
 	});
@@ -127,8 +127,8 @@ describe('classify: blocked', () => {
 	});
 
 	it('guarda o Retry-After do bloqueio, quando vem', () => {
-		const comHeader = run(page({ status: 429, html: '', headers: new Headers({ 'retry-after': '600' }) }));
-		expect(comHeader).toMatchObject({ outcome: 'blocked', retryAfter: '600' });
+		const withHeader = run(page({ status: 429, html: '', headers: new Headers({ 'retry-after': '600' }) }));
+		expect(withHeader).toMatchObject({ outcome: 'blocked', retryAfter: '600' });
 		expect(run(page({ status: 429, html: '' }))).not.toHaveProperty('retryAfter');
 	});
 
@@ -140,7 +140,7 @@ describe('classify: blocked', () => {
 
 describe('classify: network_error', () => {
 	it('erro da busca (timeout, conexão)', () => {
-		const c = classify({ error: new FetchError('timeout', 'sem resposta em 15000 ms') }, PRODUTO, uoou);
+		const c = classify({ error: new FetchError('timeout', 'sem resposta em 15000 ms') }, PRODUCT_URL, uoou);
 		expect(c).toEqual({ outcome: 'network_error', error: { message: 'sem resposta em 15000 ms' } });
 	});
 

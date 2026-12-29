@@ -23,24 +23,6 @@ function toProduct(row: ProductRow): Product {
 	};
 }
 
-export interface NewProduct {
-	name: string;
-	desiredSize: string;
-	targetPriceCents?: number | null;
-}
-
-export async function createProduct(db: D1Database, input: NewProduct, now: number): Promise<Product> {
-	const row = await db
-		.prepare(
-			`INSERT INTO products (name, desired_size, target_price_cents, created_at)
-			 VALUES (?, ?, ?, ?) RETURNING *`,
-		)
-		.bind(input.name, input.desiredSize, input.targetPriceCents ?? null, now)
-		.first<ProductRow>();
-	if (!row) throw new Error('INSERT em products não devolveu linha');
-	return toProduct(row);
-}
-
 export async function getProduct(db: D1Database, id: number): Promise<Product | null> {
 	const row = await db.prepare('SELECT * FROM products WHERE id = ?').bind(id).first<ProductRow>();
 	return row ? toProduct(row) : null;
@@ -121,7 +103,7 @@ export async function createTrackedProduct(db: D1Database, input: TrackedProduct
 				 ON CONFLICT (domain) DO UPDATE SET last_read_at = excluded.last_read_at`,
 			)
 			// A prévia do /add acabou de ler a página: conta como leitura da loja, nova ou não.
-			// A loja nova nasce com a home vencida, para guardar a referência enquanto ela está aberta (v2.19).
+			// A loja nova nasce com a home vencida, para guardar a referência enquanto ela está aberta.
 			.bind(domain, store.adapterId, store.name, now, check.checkedAt, now, now),
 		db
 			.prepare('INSERT INTO products (name, desired_size, target_price_cents, created_at) VALUES (?, ?, ?, ?) RETURNING id')

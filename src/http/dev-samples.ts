@@ -8,7 +8,8 @@ import { suspectReading } from '../check/reading-checks';
 import type { SourceWithStore } from '../db/sources';
 import type { Product } from '../db/types';
 import type { TelegramMessage } from '../telegram/client';
-import { type ProductView, listPageMessage, panelCardMessage } from '../telegram/views';
+import type { ProductView } from '../telegram/views/common';
+import { listPageMessage, panelCardMessage } from '../telegram/views/panel';
 
 const HOUR = 60 * 60 * 1000;
 
@@ -134,7 +135,7 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 		}),
 		storeClosedMessage(store, { closedUrl: 'https://example.com/password', since: now - 2 * HOUR }),
 		storeReopenedMessage(store, { closedForMs: 3 * HOUR + 20 * 60 * 1000, reopenedAt: now }),
-		// Fonte com dois tamanhos: o alerta mostra cada um com o seu estoque (v2.12).
+		// Fonte com dois tamanhos: o alerta mostra cada um com o seu estoque.
 		sourceAlertMessage(
 			{ ...ctx, source: { ...ctx.source, sizeLabel: 'M|G' } },
 			{

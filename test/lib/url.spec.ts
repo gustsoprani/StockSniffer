@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cleanProductUrl, comparableUrl, findUrlInText, isSamePage } from '../../src/lib/url';
 
-const PRODUTO = 'https://www.loja-uoou.com.br/calca-teste-escura';
+const PRODUCT_URL = 'https://www.loja-uoou.com.br/calca-teste-escura';
 
 describe('comparableUrl', () => {
 	it('fica só com domínio sem "www." e caminho sem barra no fim', () => {
@@ -16,20 +16,20 @@ describe('comparableUrl', () => {
 describe('isSamePage', () => {
 	it.each([
 		['sem www', 'https://loja-uoou.com.br/calca-teste-escura'],
-		['com barra no fim', `${PRODUTO}/`],
-		['com query', `${PRODUTO}?utm_source=x`],
-		['com fragmento', `${PRODUTO}#tamanhos`],
+		['com barra no fim', `${PRODUCT_URL}/`],
+		['com query', `${PRODUCT_URL}?utm_source=x`],
+		['com fragmento', `${PRODUCT_URL}#tamanhos`],
 		['em http', 'http://www.loja-uoou.com.br/calca-teste-escura'],
-	])('mesma página: %s', (_caso, url) => {
-		expect(isSamePage(url, PRODUTO)).toBe(true);
+	])('mesma página: %s', (_case, url) => {
+		expect(isSamePage(url, PRODUCT_URL)).toBe(true);
 	});
 
 	it.each([
 		['home', 'https://www.loja-uoou.com.br/'],
 		['outro caminho', 'https://www.loja-uoou.com.br/senha'],
 		['outro domínio', 'https://loja-fechada.example/calca-teste-escura'],
-	])('outra página: %s', (_caso, url) => {
-		expect(isSamePage(url, PRODUTO)).toBe(false);
+	])('outra página: %s', (_case, url) => {
+		expect(isSamePage(url, PRODUCT_URL)).toBe(false);
 	});
 });
 

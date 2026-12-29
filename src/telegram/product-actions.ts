@@ -9,7 +9,8 @@ import { getPriceHistory, listRecentSnapshots } from '../db/snapshots';
 import { type SourceWithStore, listSourcesWithStore, postponeSources } from '../db/sources';
 import type { AlertType, Product } from '../db/types';
 import { type BotContext, errorMessage } from './context';
-import type { ProductView, SourceCheck, SourceHistory } from './views';
+import type { ProductView } from './views/common';
+import type { SourceCheck, SourceHistory } from './views/product';
 
 /** Registros por fonte no histórico. */
 const HISTORY_LIMIT = 10;
@@ -49,7 +50,7 @@ export async function loadHistories(db: D1Database, product: Product, now: numbe
  * como numa checagem do Cron. Fonte de loja fechada fica de fora: a página
  * daria a de bloqueio, e quem cuida da loja fechada é a checagem da home.
  *
- * Loja que está bloqueando o robô é visitada mesmo assim (v2.11): o pedido é
+ * Loja que está bloqueando o robô é visitada mesmo assim: o pedido é
  * do dono, uma visita por toque, e se a loja responder ela sai da espera na
  * hora. Se a primeira fonte de uma loja for bloqueada, as outras dessa loja
  * ficam de fora neste toque.

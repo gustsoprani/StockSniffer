@@ -3,7 +3,7 @@
  * sabe reconhecer a página de produto e extrair preço e estoque dela.
  */
 
-/** Uma página buscada por fetchPage (Etapa 3). Com `dataUrl` no módulo, o `html` é o corpo do endereço de dados (JSON, na Shopify). */
+/** Uma página buscada por fetchPage. Com `dataUrl` no módulo, o `html` é o corpo do endereço de dados (JSON, na Shopify). */
 export interface FetchedPage {
 	requestedUrl: string;
 	/** URL depois dos redirecionamentos. */
@@ -43,8 +43,6 @@ export interface ProductSnapshot {
 
 export interface StoreAdapter {
 	id: string;
-	/** Domínios normalizados (sem "www."). */
-	domains: string[];
 	/** Marcadores do módulo: dá para afirmar que é a página de um produto. */
 	isProductPage(html: string): boolean;
 	/**
@@ -61,9 +59,8 @@ export interface StoreAdapter {
 	 */
 	dataUrl?(productUrl: string): string;
 	/**
-	 * Reconhece a plataforma pela página de produto, para lojas cujo domínio não
-	 * está em `domains` (opcional). Usado só na prévia do /add; depois, a loja
-	 * fica gravada com o módulo.
+	 * Reconhece a plataforma pela página de produto (opcional). Usado só na
+	 * prévia do /add de uma loja nova; depois, ela fica gravada com o módulo.
 	 */
 	detect?(html: string): boolean;
 	/**

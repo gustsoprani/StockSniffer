@@ -1,6 +1,5 @@
 /**
- * Botões do aviso de tamanho sumido (seção 7.2 do PROJETO.md). Tocar num
- * tamanho da página troca o sumido por ele; tocar em outro depois acrescenta
+ * Botões do aviso de tamanho sumido. Tocar num tamanho da página troca o sumido por ele; tocar em outro depois acrescenta
  * mais um. "Manter" só tira os botões: o tamanho segue vigiado e conta como
  * esgotado até voltar à página.
  */

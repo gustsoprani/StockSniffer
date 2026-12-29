@@ -1,5 +1,5 @@
 /**
- * Conferências de uma leitura ok antes de ela valer (v2.6): a página bate com
+ * Conferências de uma leitura ok antes de ela valer: a página bate com
  * a leitura anterior, e um salto grande de valor se repete numa segunda
  * leitura. Funções puras.
  */

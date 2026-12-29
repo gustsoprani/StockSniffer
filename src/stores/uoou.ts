@@ -1,6 +1,6 @@
 /**
- * Módulo da plataforma Uoou Solutions. Caso A: tudo está
- * no HTML do servidor. Onde fica cada dado (seção 9 do PROJETO.md):
+ * Módulo da plataforma Uoou Solutions. Tudo está no HTML do servidor. Onde
+ * fica cada dado:
  *
  * - título e preço por variante: `window.productInfo` (preço já em centavos).
  *   É também o que identifica a página de produto: vem da plataforma, e o
@@ -27,6 +27,7 @@ import { UOOU_SOLD_OUT_INTERVAL_MS } from '../config';
 import { ogImageUrl, readBalancedDiv, readBalancedJson } from '../lib/html';
 import { parseBrl } from '../lib/money';
 import { pathProductKey } from '../lib/url';
+import { asRecord, invalid } from './fields';
 import { ParseError, type ProductSnapshot, type SizeState, type StoreAdapter } from './types';
 
 interface ProductInfo {
@@ -43,18 +44,6 @@ interface OptionGroup {
 	name: string;
 	type: string;
 	options: SizeOption[];
-}
-
-// Validação à mão, sem Zod: a primeira validação do Zod em cada isolate custava
-// ~1,7 ms dos 10 ms de CPU, e o Zod sozinho ocupava quase todo o pacote do Worker.
-
-function invalid(path: string, expected: string): never {
-	throw new Error(`${path}: esperava ${expected}`);
-}
-
-function asRecord(value: unknown, path: string): Record<string, unknown> {
-	if (typeof value !== 'object' || value === null || Array.isArray(value)) invalid(path, 'objeto');
-	return value as Record<string, unknown>;
 }
 
 function asArray(value: unknown, path: string): unknown[] {
@@ -245,7 +234,6 @@ export function parseUoou(html: string): ProductSnapshot {
 export const uoou: StoreAdapter = {
 	id: 'uoou',
 	// Sem domínio fixo: o /add reconhece a loja pela página (`detect`), e a loja fica gravada com o módulo.
-	domains: [],
 	isProductPage: (html) => PRODUCT_INFO.test(html),
 	// O `window.productInfo` sozinho é um nome genérico; as imagens no CDN da Uoou confirmam a plataforma.
 	detect: (html) => PRODUCT_INFO.test(html) && html.includes('uooucdn.com.br'),

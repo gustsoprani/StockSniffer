@@ -1,6 +1,6 @@
 /**
- * Regras de alerta de uma fonte (seção 7.2 do PROJETO.md). Função pura: recebe
- * o estado anterior, o atual e o que o banco sabe, e diz o que avisar.
+ * Regras de alerta de uma fonte. Função pura: recebe o estado anterior, o atual
+ * e o que o banco sabe, e diz o que avisar.
  *
  * Há dois jeitos de não repetir alerta:
  * - de condição (preço-alvo, estoque baixo): ficam ativos na tabela `alerts`
@@ -98,7 +98,7 @@ export interface SourceAlertPlan extends AlertChanges {
 
 /**
  * A âncora que vale nesta checagem: a gravada ou, sem ela, o preço da checagem
- * anterior (fontes de antes da v2.8 e Pix que apareceu agora). Sem checagem
+ * anterior (fonte antiga, sem âncora gravada, e Pix que apareceu agora). Sem checagem
  * anterior, nula: não há com o que comparar. Se o menor preço dos últimos
  * PRICE_ANCHOR_WINDOW_MS está acima dela, vale esse.
  */

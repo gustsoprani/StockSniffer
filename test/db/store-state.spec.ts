@@ -1,19 +1,18 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { createProduct, setProductActive } from '../../src/db/products';
-import { createSource, getSource, listWatchedSources, markSuspectsUnknown } from '../../src/db/sources';
+import { setProductActive } from '../../src/db/products';
+import { getSource, listWatchedSources, markSuspectsUnknown } from '../../src/db/sources';
 import {
 	blockStore,
 	clearStoreBlock,
 	closeStore,
 	confirmStoreOpen,
-	createStore,
 	getStore,
 	listDueStores,
 	reopenStore,
 	reserveStores,
 } from '../../src/db/stores';
-import { NOW, seed } from './helpers';
+import { NOW, createProduct, createSource, createStore, seed } from './helpers';
 
 const MINUTE = 60 * 1000;
 const HOME = { finalUrl: 'https://loja-exemplo.com.br/', title: 'Loja Exemplo', linkCount: 40 };
@@ -29,36 +28,36 @@ async function storeDueAt(domain: string, nextCheckAt: number | null) {
 
 describe('listDueStores e reserveStores', () => {
 	it('lista as lojas com a home vencida, da mais atrasada para a menos, até o limite', async () => {
-		const recente = await storeDueAt('a.com.br', NOW);
-		const atrasada = await storeDueAt('b.com.br', NOW - 10 * MINUTE);
-		const meio = await storeDueAt('c.com.br', NOW - 5 * MINUTE);
+		const recentStore = await storeDueAt('a.com.br', NOW);
+		const overdueStore = await storeDueAt('b.com.br', NOW - 10 * MINUTE);
+		const middleStore = await storeDueAt('c.com.br', NOW - 5 * MINUTE);
 		await storeDueAt('futura.com.br', NOW + MINUTE);
 		await storeDueAt('sem-checagem.com.br', null);
 
-		expect(await listDueStores(env.DB, NOW, 10)).toEqual([atrasada, meio, recente]);
-		expect(await listDueStores(env.DB, NOW, 1)).toEqual([atrasada]);
+		expect(await listDueStores(env.DB, NOW, 10)).toEqual([overdueStore, middleStore, recentStore]);
+		expect(await listDueStores(env.DB, NOW, 1)).toEqual([overdueStore]);
 	});
 
 	it('loja sem fonte ativa de produto ativo fica de fora', async () => {
-		const ativa = await storeDueAt('a.com.br', NOW);
-		const semFonte = await createStore(env.DB, { domain: 'b.com.br', adapterId: 'uoou', name: 'b' }, NOW);
-		await env.DB.prepare('UPDATE stores SET next_check_at = ? WHERE id = ?').bind(NOW, semFonte.id).run();
-		const fontePausada = await storeDueAt('c.com.br', NOW);
-		await env.DB.prepare('UPDATE sources SET active = 0 WHERE store_id = ?').bind(fontePausada).run();
-		const produtoPausado = await storeDueAt('d.com.br', NOW);
+		const activeStore = await storeDueAt('a.com.br', NOW);
+		const noSource = await createStore(env.DB, { domain: 'b.com.br', adapterId: 'uoou', name: 'b' }, NOW);
+		await env.DB.prepare('UPDATE stores SET next_check_at = ? WHERE id = ?').bind(NOW, noSource.id).run();
+		const pausedSourceStore = await storeDueAt('c.com.br', NOW);
+		await env.DB.prepare('UPDATE sources SET active = 0 WHERE store_id = ?').bind(pausedSourceStore).run();
+		const pausedProductStore = await storeDueAt('d.com.br', NOW);
 		const { results } = await env.DB.prepare('SELECT product_id FROM sources WHERE store_id = ?')
-			.bind(produtoPausado)
+			.bind(pausedProductStore)
 			.all<{ product_id: number }>();
 		await setProductActive(env.DB, results[0].product_id, false, NOW);
 
-		expect(await listDueStores(env.DB, NOW, 10)).toEqual([ativa]);
+		expect(await listDueStores(env.DB, NOW, 10)).toEqual([activeStore]);
 	});
 
 	it('loja bloqueando o robô espera o fim do bloqueio', async () => {
-		const bloqueada = await storeDueAt('a.com.br', NOW - MINUTE);
-		await blockStore(env.DB, bloqueada, { streak: 1, until: NOW + 30 * MINUTE });
+		const blockedStore = await storeDueAt('a.com.br', NOW - MINUTE);
+		await blockStore(env.DB, blockedStore, { streak: 1, until: NOW + 30 * MINUTE });
 		expect(await listDueStores(env.DB, NOW, 10)).toEqual([]);
-		expect(await listDueStores(env.DB, NOW + 30 * MINUTE, 10)).toEqual([bloqueada]);
+		expect(await listDueStores(env.DB, NOW + 30 * MINUTE, 10)).toEqual([blockedStore]);
 	});
 
 	it('a reserva adia a home e uma segunda execução não pega a mesma loja', async () => {

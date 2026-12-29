@@ -7,7 +7,7 @@ import type { HeldAlert, Product, Snapshot } from '../db/types';
 import { formatBrl } from '../lib/money';
 import { dayOfMonthInSaoPaulo, formatDate, formatDateTime } from '../lib/time';
 import type { TelegramMessage } from '../telegram/client';
-import { ALERT_LABELS, MESSAGE_MAX_LENGTH, OUTCOME_LABELS, activeBlock } from '../telegram/views';
+import { ALERT_LABELS, MESSAGE_MAX_LENGTH, OUTCOME_LABELS, activeBlock } from '../telegram/views/common';
 import type { HealthProblem } from './health';
 
 /** Aviso com som: só sai quando a conferência diária acha problema. */

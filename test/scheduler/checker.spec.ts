@@ -2,29 +2,27 @@ import { createScheduledController, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DAILY_CRON } from '../../src/config';
-import { createProduct } from '../../src/db/products';
-import { createSource, getSource } from '../../src/db/sources';
-import { createStore } from '../../src/db/stores';
+import { getSource } from '../../src/db/sources';
 import type { Source } from '../../src/db/types';
 import worker from '../../src/index';
 import { Checker, getChecker } from '../../src/scheduler/checker';
-import { NOW } from '../db/helpers';
+import { NOW, createProduct, createSource, createStore } from '../db/helpers';
 import { HOUR, MINUTE } from '../report/helpers';
 import { messageUpdate } from '../telegram/helpers';
-import parcial from '../fixtures/uoou-produto-parcial.html?raw';
+import partial from '../fixtures/uoou-produto-parcial.html?raw';
 
 // Domínio reservado (RFC 2606): se o fetch falso falhar, a busca não chega a loja nenhuma.
-const URL_PRODUTO = 'https://loja.example/produto/calca';
+const PRODUCT_URL = 'https://loja.example/produto/calca';
 
 let source: Source;
 let fetchSpy: MockInstance<typeof fetch>;
 
 beforeEach(async () => {
 	// O Durable Object roda no mesmo isolate dos testes, então ele também usa este fetch.
-	fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(parcial, { status: 200 }));
+	fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(partial, { status: 200 }));
 	const store = await createStore(env.DB, { domain: 'loja.example', adapterId: 'uoou', name: 'Loja' }, NOW);
 	const product = await createProduct(env.DB, { name: 'Calça', desiredSize: '42' }, NOW);
-	source = await createSource(env.DB, { productId: product.id, storeId: store.id, url: URL_PRODUTO, sizeLabel: '42' }, NOW);
+	source = await createSource(env.DB, { productId: product.id, storeId: store.id, url: PRODUCT_URL, sizeLabel: '42' }, NOW);
 });
 
 afterEach(() => {
@@ -47,7 +45,7 @@ describe('Checker (Durable Object)', () => {
 		fetchSpy.mockImplementation(async (input) =>
 			String(input instanceof Request ? input.url : input).startsWith('https://api.telegram.org/')
 				? Response.json({ ok: true, result: {} })
-				: new Response(parcial),
+				: new Response(partial),
 		);
 		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 		await getChecker(env).checkOne(source.id, NOW, 'bot');
@@ -113,7 +111,7 @@ describe('Checker (Durable Object)', () => {
 	it('runDue dá o sinal de vida só nos minutos múltiplos de 10, e a falha espera a segunda conferência', async () => {
 		const watcher = 'https://vigia.example/uuid-de-teste';
 		const watchedEnv = { ...env, HEALTHCHECK_URL: watcher };
-		fetchSpy.mockImplementation(async (input) => new Response(String(input).startsWith(watcher) ? 'OK' : parcial));
+		fetchSpy.mockImplementation(async (input) => new Response(String(input).startsWith(watcher) ? 'OK' : partial));
 		vi.spyOn(console, 'log').mockImplementation(() => {});
 		vi.spyOn(console, 'warn').mockImplementation(() => {});
 		// O alerta preso não se resolve com a checagem, então a falha continua lá nas conferências seguintes.
@@ -144,7 +142,7 @@ describe('Checker (Durable Object)', () => {
 			}
 			visited.push(url);
 			await page.promise;
-			return new Response(parcial);
+			return new Response(partial);
 		});
 		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 		const checker = getChecker(env);
@@ -158,7 +156,7 @@ describe('Checker (Durable Object)', () => {
 		const [run, report] = await Promise.all([cron, tap]);
 		expect(report).toMatchObject({ sourceId: source.id, outcome: 'ok', alerts: { types: ['target_price'] } });
 		expect(run.checked).toEqual([report]);
-		expect(visited).toEqual([URL_PRODUTO]);
+		expect(visited).toEqual([PRODUCT_URL]);
 		expect(messages).toHaveLength(1);
 		expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM snapshots').first('n')).toBe(1);
 		expect(log.mock.calls.filter(([line]) => line.message === 'checagem')).toHaveLength(1);
@@ -172,7 +170,7 @@ describe('Checker (Durable Object)', () => {
 		const page = Promise.withResolvers<void>();
 		fetchSpy.mockImplementation(async () => {
 			await page.promise;
-			return new Response(parcial);
+			return new Response(partial);
 		});
 		vi.spyOn(console, 'log').mockImplementation(() => {});
 		const checker = getChecker(env);
@@ -232,7 +230,7 @@ describe('scheduled', () => {
 
 		const urls = fetchSpy.mock.calls.map(([input]) => String(input instanceof Request ? input.url : input));
 		expect(urls.some((u) => u.endsWith('/getWebhookInfo'))).toBe(true);
-		expect(urls).not.toContain(URL_PRODUTO);
+		expect(urls).not.toContain(PRODUCT_URL);
 		expect(log.mock.calls.map(([line]) => line)).toContainEqual(expect.objectContaining({ message: 'resumo' }));
 	});
 

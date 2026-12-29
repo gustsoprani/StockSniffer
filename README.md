@@ -66,7 +66,7 @@ The Worker is thin. It answers `/health`, checks Telegram webhooks (a secret hea
 | `shopify`       | the public `/products/<handle>.js` JSON, through the optional `dataUrl` | no stock count; detects password-protected stores |
 | `lojaintegrada` | one `acoes-produto` block per size in the HTML                          | no stock count; one size grid per product         |
 
-A store that is not in any module's domain list is recognized from its page (`detect`) during `/add` and saved with the module it matched.
+A new store is recognized from its page (`detect`) during `/add` and saved with the module it matched.
 
 **Parsing is a pure function.** Each module turns a page body into a snapshot. The tests feed it reduced copies of real pages (`test/fixtures/`), with names, ids, prices and dates replaced by made-up values. Every request to a store goes through `fetchPage` (`src/fetcher.ts`), which handles timeouts, redirects, a 5 MB limit on the response body and the user agent. The bot names itself in that user agent (`StockSniffer/1.0` plus a link to this repository) and doesn't pose as a browser. In a test run from Cloudflare, every platform accepted it, and one of them rejected a regular Chrome user agent with a 403.
 

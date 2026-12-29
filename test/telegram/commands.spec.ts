@@ -3,14 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { checkSource } from '../../src/check/check-source';
 import { LIST_PAGE_SIZE, PENDING_ACTION_TTL_MS, RESERVATION_MS } from '../../src/config';
 import { openAlert } from '../../src/db/alerts';
-import { createProduct, getProduct, setProductActive } from '../../src/db/products';
-import { createSource, getSource } from '../../src/db/sources';
+import { getProduct, setProductActive } from '../../src/db/products';
+import { getSource } from '../../src/db/sources';
 import { blockStore, getStore } from '../../src/db/stores';
 import type { PageFetcher } from '../../src/fetcher';
 import { type BotContext, handleUpdate } from '../../src/telegram/commands';
 import type { InlineButton } from '../../src/telegram/client';
-import { NOW, seed } from '../db/helpers';
-import parcial from '../fixtures/uoou-produto-parcial.html?raw';
+import { NOW, createProduct, createSource, seed } from '../db/helpers';
+import partial from '../fixtures/uoou-produto-parcial.html?raw';
 import { CHAT_ID, callbackUpdate, fakeBot, messageUpdate } from './helpers';
 
 const MINUTE = 60 * 1000;
@@ -20,7 +20,7 @@ const HOUR = 60 * MINUTE;
 const PHOTO =
 	'https://adaptive-images.uooucdn.com.br/tr:w-1100,h-1594,c-at_max,pr-true,q-90/a00001-teste00001/pv/00/00/00/00000000000000000000000001.jpg';
 
-function fixtureFetcher(html = parcial): PageFetcher {
+function fixtureFetcher(html = partial): PageFetcher {
 	return async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html });
 }
 
@@ -54,11 +54,11 @@ function setup(fetcher: PageFetcher = fixtureFetcher()) {
 }
 
 /** Uma checagem ok às 09:00 (horário de Brasília): tamanho 42 com 2 unidades, e o estoque baixo abre em silêncio. */
-async function checkAtNow(sourceId: number, html = parcial) {
+async function checkAtNow(sourceId: number, html = partial) {
 	return checkSource(env.DB, sourceId, NOW, { fetcher: fixtureFetcher(html), random: () => 0.5, notify: async () => {} });
 }
 
-const BROKEN = parcial.replace('id="product-variants"', 'id="outro"');
+const BROKEN = partial.replace('id="product-variants"', 'id="outro"');
 
 const BLOCKED: PageFetcher = async (url) => ({ requestedUrl: url, finalUrl: url, status: 429, headers: new Headers(), html: '' });
 
@@ -166,7 +166,7 @@ describe('/lista: painel', () => {
 		expect(lines).toContain('Próxima checagem: 30/11 às 09:40');
 	});
 
-	it('peça pausada com a espera da loja já vencida: não diz que ela está bloqueando (v2.20)', async () => {
+	it('peça pausada com a espera da loja já vencida: não diz que ela está bloqueando', async () => {
 		const { product, source } = await seed(env.DB);
 		await checkAtNow(source.id);
 		await checkSource(env.DB, source.id, NOW + 10 * MINUTE, { fetcher: BLOCKED, random: () => 0.5 });
@@ -427,7 +427,7 @@ describe('/status', () => {
 	});
 });
 
-describe('fonte com mais de um tamanho (v2.12)', () => {
+describe('fonte com mais de um tamanho', () => {
 	/** A fonte da fixture vigiando o 42 (2 unidades) e o 48 (3 unidades), checada às 09:00. */
 	async function seedTwoSizes() {
 		const seeded = await seed(env.DB);
@@ -525,7 +525,7 @@ describe('/historico', () => {
 		const { product, source } = await seed(env.DB);
 		await checkAtNow(source.id);
 		await checkSource(env.DB, source.id, NOW + HOUR, {
-			fetcher: fixtureFetcher(parcial.replaceAll('"price":20000', '"price":18800')),
+			fetcher: fixtureFetcher(partial.replaceAll('"price":20000', '"price":18800')),
 			random: () => 0.5,
 		});
 

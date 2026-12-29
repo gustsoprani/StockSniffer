@@ -1,5 +1,5 @@
 /**
- * Bloqueio do robô por loja (v2.7). Quem põe a loja inteira em espera é a
+ * Bloqueio do robô por loja. Quem põe a loja inteira em espera é a
  * página de uma peça ou, com a loja fechada, a home. Qualquer resposta que não
  * seja bloqueio tira ela da espera.
  */

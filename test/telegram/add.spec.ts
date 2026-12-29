@@ -5,28 +5,27 @@ import { previewPage } from '../../src/check/preview';
 import { PENDING_ACTION_TTL_MS } from '../../src/config';
 import { listActiveAlertTypes } from '../../src/db/alerts';
 import { getPendingAction, setPendingAction } from '../../src/db/pending';
-import { createProduct, createTrackedProduct, listProducts } from '../../src/db/products';
-import { createSource } from '../../src/db/sources';
-import { blockStore, closeStore, createStore, getStore, getStoreByDomain } from '../../src/db/stores';
+import { createTrackedProduct, listProducts } from '../../src/db/products';
+import { blockStore, closeStore, getStore, getStoreByDomain } from '../../src/db/stores';
 import type { PageFetcher } from '../../src/fetcher';
 import { getAdapter } from '../../src/stores/registry';
 import { productName } from '../../src/telegram/add';
 import type { InlineButton } from '../../src/telegram/client';
 import { type BotContext, handleUpdate } from '../../src/telegram/commands';
-import { NOW, getSourceByUrl } from '../db/helpers';
-import nuvemshopPrecos from '../fixtures/nuvemshop-precos-por-tamanho.html?raw';
-import nuvemshopUnico from '../fixtures/nuvemshop-tamanho-unico.html?raw';
-import shopifyPagina from '../fixtures/shopify-pagina.html?raw';
-import shopifyProduto from '../fixtures/shopify-produto.json?raw';
-import categoria from '../fixtures/uoou-categoria.html?raw';
-import parcial from '../fixtures/uoou-produto-parcial.html?raw';
+import { NOW, createProduct, createSource, createStore, getSourceByUrl } from '../db/helpers';
+import nuvemshopPerSize from '../fixtures/nuvemshop-precos-por-tamanho.html?raw';
+import nuvemshopOneSize from '../fixtures/nuvemshop-tamanho-unico.html?raw';
+import shopifyPage from '../fixtures/shopify-pagina.html?raw';
+import shopifyProduct from '../fixtures/shopify-produto.json?raw';
+import category from '../fixtures/uoou-categoria.html?raw';
+import partial from '../fixtures/uoou-produto-parcial.html?raw';
 import { CHAT_ID, callbackUpdate, fakeBot, messageUpdate } from './helpers';
 
 const MINUTE = 60 * 1000;
 
-const URL_PRODUTO = 'https://www.loja-uoou.com.br/produto/calca-teste-escura';
+const PRODUCT_URL = 'https://www.loja-uoou.com.br/produto/calca-teste-escura';
 
-const SENHA = 'https://www.loja-uoou.com.br/senha';
+const PASSWORD_URL = 'https://www.loja-uoou.com.br/senha';
 
 /** og:image da fixture parcial. */
 const PHOTO =
@@ -36,14 +35,14 @@ const PHOTO =
 const BLOCKED_BUTTONS: InlineButton[][] = [
 	[
 		{ text: 'Tentar de novo', callbackData: 'retry_add' },
-		{ text: 'Abrir na loja', url: URL_PRODUTO },
+		{ text: 'Abrir na loja', url: PRODUCT_URL },
 	],
 ];
 
 const PRICES = 'Pix R$ 190,00 · cartão R$ 200,00';
 
 /** Bot falso e prévia que lê a fixture no lugar da loja, como o Durable Object faria. Com `finalUrl`, a página redireciona. */
-function setup(html: string | ((url: string) => string) = parcial, status = 200, finalUrl?: string | ((url: string) => string)) {
+function setup(html: string | ((url: string) => string) = partial, status = 200, finalUrl?: string | ((url: string) => string)) {
 	const telegram = fakeBot();
 	const previewed: string[] = [];
 	const adapterIds: Array<string | undefined> = [];
@@ -110,9 +109,9 @@ describe('/add: prévia', () => {
 	it('mostra a foto, os preços e um botão por tamanho, e espera a escolha', async () => {
 		await seedUoouStore();
 		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}?utm_source=instagram#fotos`);
+		await s.run(`/add ${PRODUCT_URL}?utm_source=instagram#fotos`);
 
-		expect(s.previewed).toEqual([URL_PRODUTO]);
+		expect(s.previewed).toEqual([PRODUCT_URL]);
 		expect(s.sent).toHaveLength(1);
 		const [preview] = s.sent;
 		const token = tokenOf(preview.buttons);
@@ -153,7 +152,7 @@ describe('/add: prévia', () => {
 		});
 		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({
 			kind: 'add_size',
-			draft: { token, url: URL_PRODUTO },
+			draft: { token, url: PRODUCT_URL },
 			selected: [],
 		});
 		// Nada é gravado antes do fim.
@@ -167,8 +166,8 @@ describe('/add: prévia', () => {
 		expect(s.sent.map((m) => m.html)).toEqual(['Mande o link da peça. Para desistir, /cancelar.']);
 		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toEqual({ kind: 'add_url' });
 
-		await s.run(`Olha essa calça: ${URL_PRODUTO}`);
-		expect(s.previewed).toEqual([URL_PRODUTO]);
+		await s.run(`Olha essa calça: ${PRODUCT_URL}`);
+		expect(s.previewed).toEqual([PRODUCT_URL]);
 		// Sem a loja no banco, o nome vem do domínio (a fixture não tem og:site_name).
 		expect(s.sent[1].html.split('\n')[1]).toBe(`loja-uoou.com.br · ${PRICES} · De R$ 235,30`);
 	});
@@ -188,7 +187,7 @@ describe('/add: prévia', () => {
 
 	it('loja nova vai sem módulo (a página decide); loja já cadastrada, com o módulo gravado nela', async () => {
 		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		await createStore(env.DB, { domain: 'outraloja.com.br', adapterId: 'uoou', name: 'Outra Loja' }, NOW);
 		await s.run('/add https://outraloja.com.br/produto/calca');
 		expect(s.adapterIds).toEqual([undefined, 'uoou']);
@@ -209,7 +208,7 @@ describe('/add: prévia', () => {
 	});
 
 	it('loja Nuvemshop com preço por tamanho: a prévia diz "a partir de" e o cadastro guarda o preço do meu tamanho', async () => {
-		const s = setup(nuvemshopPrecos);
+		const s = setup(nuvemshopPerSize);
 		const url = 'https://loja.exemplo.com.br/produtos/polo/';
 		await s.run(`/add ${url}`);
 		expect(s.sent[0].html.split('\n')[1]).toBe('loja.exemplo.com.br · a partir de Pix R$ 118,30 · cartão R$ 124,53 · De R$ 288,05');
@@ -227,7 +226,7 @@ describe('/add: prévia', () => {
 	});
 
 	it('loja Shopify desconhecida: reconhece pelo HTML, lê o .js, e a checagem seguinte só busca o .js', async () => {
-		const s = setup((url) => (url.endsWith('.js') ? shopifyProduto : shopifyPagina));
+		const s = setup((url) => (url.endsWith('.js') ? shopifyProduct : shopifyPage));
 		const url = 'https://loja.exemplo.com/products/produto-teste';
 		await s.run(`/add ${url}`);
 		expect(s.fetched).toEqual([url, `${url}.js`]);
@@ -261,11 +260,11 @@ describe('/add: prévia', () => {
 		expect(s.sent.map((m) => m.html)).toEqual(['A página não existe. Confira o link (HTTP 404). Nada foi cadastrado.']);
 	});
 
-	describe('link que leva a outro domínio, como o de um encurtador (v2.20)', () => {
+	describe('link que leva a outro domínio, como o de um encurtador', () => {
 		const SHORT = 'https://curto.example/abc';
 
 		/** Encurtador que leva a `target`; as outras páginas respondem no próprio endereço. */
-		function setupShort(target: string, html: Parameters<typeof setup>[0] = parcial) {
+		function setupShort(target: string, html: Parameters<typeof setup>[0] = partial) {
 			return setup(html, 200, (url) => (url === SHORT ? target : url));
 		}
 
@@ -284,7 +283,7 @@ describe('/add: prévia', () => {
 
 		it('loja Shopify: lê os dados do endereço final', async () => {
 			const product = 'https://loja.exemplo.com.br/products/produto-teste';
-			const s = setupShort(product, (url) => (url.endsWith('.js') ? shopifyProduto : shopifyPagina));
+			const s = setupShort(product, (url) => (url.endsWith('.js') ? shopifyProduct : shopifyPage));
 			await s.run(`/add ${SHORT}`);
 			expect(s.sent[0].html).toContain('Marque o seu tamanho');
 			expect(s.fetched).toEqual([SHORT, product, `${product}.js`]);
@@ -292,7 +291,7 @@ describe('/add: prévia', () => {
 
 		it('loja já cadastrada: usa o módulo dela', async () => {
 			await seedUoouStore();
-			const s = setupShort(URL_PRODUTO);
+			const s = setupShort(PRODUCT_URL);
 			await s.run(`/add ${SHORT}`);
 			expect(s.adapterIds).toEqual([undefined, 'uoou']);
 			expect(s.sent[0].html.split('\n')[1]).toBe(`Loja Uoou · ${PRICES} · De R$ 235,30`);
@@ -301,8 +300,8 @@ describe('/add: prévia', () => {
 		it('peça já cadastrada: diz qual é, sem outra visita', async () => {
 			const store = await seedUoouStore();
 			const product = await createProduct(env.DB, { name: 'Calça', desiredSize: '42' }, NOW);
-			await createSource(env.DB, { productId: product.id, storeId: store.id, url: URL_PRODUTO, sizeLabel: '42' }, NOW);
-			const s = setupShort(URL_PRODUTO);
+			await createSource(env.DB, { productId: product.id, storeId: store.id, url: PRODUCT_URL, sizeLabel: '42' }, NOW);
+			const s = setupShort(PRODUCT_URL);
 			await s.run(`/add ${SHORT}`);
 			expect(s.sent[0].html).toContain(`Essa peça já está cadastrada: #${product.id} Calça`);
 			expect(s.previewed).toEqual([SHORT]);
@@ -311,7 +310,7 @@ describe('/add: prévia', () => {
 		it('loja bloqueando o robô: respeita a espera dela', async () => {
 			const store = await seedUoouStore();
 			await blockStore(env.DB, store.id, { streak: 3, until: NOW + 90 * MINUTE });
-			const s = setupShort(URL_PRODUTO);
+			const s = setupShort(PRODUCT_URL);
 			await s.run(`/add ${SHORT}`);
 			expect(s.sent[0].html).toContain('A loja Loja Uoou está bloqueando o robô até 30/11 às 10:30.');
 			expect(s.previewed).toEqual([SHORT]);
@@ -324,7 +323,7 @@ describe('/add: prévia', () => {
 		});
 
 		it('endereço final que leva a outro site de novo: para e pede o link do navegador', async () => {
-			const s = setup(parcial, 200, (url) => (url === SHORT ? 'https://meio.example/x' : 'https://fim.example/y'));
+			const s = setup(partial, 200, (url) => (url === SHORT ? 'https://meio.example/x' : 'https://fim.example/y'));
 			await s.run(`/add ${SHORT}`);
 			expect(s.sent.map((m) => m.html)).toEqual([
 				'Esse link leva a outro site a cada visita. Abra a peça no navegador e mande o endereço que aparecer lá. Nada foi cadastrado.',
@@ -334,7 +333,7 @@ describe('/add: prévia', () => {
 		});
 
 		it('o mesmo domínio, com ou sem www, não conta como outro', async () => {
-			const s = setup(parcial, 200, (url) => url.replace('://outraloja', '://www.outraloja'));
+			const s = setup(partial, 200, (url) => url.replace('://outraloja', '://www.outraloja'));
 			await s.run('/add https://outraloja.com.br/produto/calca-teste');
 			expect(s.previewed).toHaveLength(1);
 			expect(s.sent[0].html).toContain('Marque o seu tamanho');
@@ -344,18 +343,18 @@ describe('/add: prévia', () => {
 	it('peça já cadastrada, mesmo com parâmetros de rastreio no link', async () => {
 		const store = await seedUoouStore();
 		const product = await createProduct(env.DB, { name: 'Produto de teste', desiredSize: '42' }, NOW);
-		await createSource(env.DB, { productId: product.id, storeId: store.id, url: URL_PRODUTO, sizeLabel: '42' }, NOW);
+		await createSource(env.DB, { productId: product.id, storeId: store.id, url: PRODUCT_URL, sizeLabel: '42' }, NOW);
 
 		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}?fbclid=abc`);
+		await s.run(`/add ${PRODUCT_URL}?fbclid=abc`);
 		expect(s.sent.map((m) => m.html)).toEqual([
 			`Essa peça já está cadastrada: #${product.id} Produto de teste, tamanho 42. O /status ${product.id} mostra os detalhes.`,
 		]);
 		expect(s.previewed).toEqual([]);
 
-		const [trocar, deixar] = s.sent[0].buttons?.[0] ?? [];
-		expect(trocar).toMatchObject({ text: 'Trocar tamanhos', callbackData: expect.stringMatching(/^sizes:\d+$/) });
-		await s.click((deixar as { callbackData: string }).callbackData, s.sent[0].buttons);
+		const [changeButton, keepButton] = s.sent[0].buttons?.[0] ?? [];
+		expect(changeButton).toMatchObject({ text: 'Trocar tamanhos', callbackData: expect.stringMatching(/^sizes:\d+$/) });
+		await s.click((keepButton as { callbackData: string }).callbackData, s.sent[0].buttons);
 		expect(s.edits).toEqual([{ messageId: 50, buttons: [] }]);
 		expect(s.answers.at(-1)?.text).toBe('Nada mudou.');
 	});
@@ -376,15 +375,15 @@ describe('/add: prévia', () => {
 	describe('loja fechada', () => {
 		async function seedClosedStore() {
 			const store = await seedUoouStore();
-			await closeStore(env.DB, store.id, { closedUrl: SENHA, nextCheckAt: NOW - 45 * MINUTE }, NOW - 60 * MINUTE);
+			await closeStore(env.DB, store.id, { closedUrl: PASSWORD_URL, nextCheckAt: NOW - 45 * MINUTE }, NOW - 60 * MINUTE);
 			return store;
 		}
 
 		it('a página ainda redireciona: diz desde quando ela está fechada', async () => {
 			const store = await seedClosedStore();
-			const s = setup('<title>Acesso restrito</title>', 200, SENHA);
-			await s.run(`/add ${URL_PRODUTO}`);
-			expect(s.previewed).toEqual([URL_PRODUTO]);
+			const s = setup('<title>Acesso restrito</title>', 200, PASSWORD_URL);
+			await s.run(`/add ${PRODUCT_URL}`);
+			expect(s.previewed).toEqual([PRODUCT_URL]);
 			expect(s.sent.map((m) => m.html)).toEqual(['A loja Loja Uoou está fechada desde 30/11 às 08:00. Tente de novo quando ela reabrir.']);
 			expect((await getStore(env.DB, store.id))?.status).toBe('closed');
 		});
@@ -392,7 +391,7 @@ describe('/add: prévia', () => {
 		it('a peça abre: a loja reabre, com o aviso, e o cadastro segue', async () => {
 			const store = await seedClosedStore();
 			const s = setup();
-			await s.run(`/add ${URL_PRODUTO}`);
+			await s.run(`/add ${PRODUCT_URL}`);
 			expect(s.sent).toHaveLength(2);
 			expect(s.sent[0].html).toContain('<b>Loja reabriu: Loja Uoou</b>');
 			expect(s.sent[1].html).toContain('Marque o seu tamanho');
@@ -403,7 +402,7 @@ describe('/add: prévia', () => {
 		it('a página não existe: diz o motivo, e a loja continua fechada', async () => {
 			const store = await seedClosedStore();
 			const s = setup('', 404);
-			await s.run(`/add ${URL_PRODUTO}`);
+			await s.run(`/add ${PRODUCT_URL}`);
 			expect(s.sent.map((m) => m.html)).toEqual(['A página não existe. Confira o link (HTTP 404). Nada foi cadastrado.']);
 			expect((await getStore(env.DB, store.id))?.status).toBe('closed');
 		});
@@ -413,7 +412,7 @@ describe('/add: prévia', () => {
 		const store = await seedUoouStore();
 		await blockStore(env.DB, store.id, { streak: 3, until: NOW + 90 * MINUTE });
 		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		expect(s.sent).toEqual([
 			{
 				html: 'A loja Loja Uoou está bloqueando o robô até 30/11 às 10:30. Tente de novo depois disso, ou agora.',
@@ -429,8 +428,8 @@ describe('/add: prévia', () => {
 			await blockStore(env.DB, store.id, { streak: 3, until: NOW + 90 * MINUTE });
 			const s = setup();
 			await s.click('retry_add', BLOCKED_BUTTONS);
-			expect(s.previewed).toEqual([URL_PRODUTO]);
-			expect(s.edits).toEqual([{ messageId: 50, buttons: [[{ text: 'Abrir na loja', url: URL_PRODUTO }]] }]);
+			expect(s.previewed).toEqual([PRODUCT_URL]);
+			expect(s.edits).toEqual([{ messageId: 50, buttons: [[{ text: 'Abrir na loja', url: PRODUCT_URL }]] }]);
 			expect(s.sent[0].html).toContain('Marque o seu tamanho');
 			expect(await getStore(env.DB, store.id)).toMatchObject({ blockStreak: 0, blockedUntil: null, lastReadAt: NOW });
 		});
@@ -447,7 +446,7 @@ describe('/add: prévia', () => {
 
 		it('loja desconhecida que bloqueia também ganha o botão', async () => {
 			const s = setup('', 403);
-			await s.run(`/add ${URL_PRODUTO}`);
+			await s.run(`/add ${PRODUCT_URL}`);
 			expect(s.sent[0].buttons).toEqual(BLOCKED_BUTTONS);
 		});
 
@@ -463,9 +462,9 @@ describe('/add: prévia', () => {
 		it('link encurtado: visita a loja de chegada mesmo em espera', async () => {
 			const store = await seedUoouStore();
 			await blockStore(env.DB, store.id, { streak: 3, until: NOW + 90 * MINUTE });
-			const s = setup(parcial, 200, URL_PRODUTO);
+			const s = setup(partial, 200, PRODUCT_URL);
 			await s.click('retry_add', [[{ text: 'Abrir na loja', url: 'https://curto.example/abc' }]]);
-			expect(s.previewed).toEqual(['https://curto.example/abc', URL_PRODUTO]);
+			expect(s.previewed).toEqual(['https://curto.example/abc', PRODUCT_URL]);
 			expect(s.sent[0].html).toContain('Marque o seu tamanho');
 		});
 
@@ -479,7 +478,7 @@ describe('/add: prévia', () => {
 
 	describe('tamanho único', () => {
 		it('a prévia já pergunta o preço-alvo, e o cadastro guarda o tamanho único', async () => {
-			const s = setup(nuvemshopUnico);
+			const s = setup(nuvemshopOneSize);
 			const url = 'https://loja.exemplo.com.br/produtos/pingente/';
 			await s.run(`/add ${url}`);
 			const token = tokenOf(s.sent[0].buttons);
@@ -516,22 +515,22 @@ describe('/add: prévia', () => {
 				siteName: 'Loja Uoou',
 				snapshot: { title: 'Boné', priceCents: 9000, sizes },
 			});
-			await s.run(`/add ${URL_PRODUTO}`);
+			await s.run(`/add ${PRODUCT_URL}`);
 			expect(s.sent[0].html).toContain('Marque o seu tamanho');
 		});
 	});
 
 	it.each([
-		['uma página que não é de produto', categoria, 'Essa página não parece ser de um produto (página sem marcadores de produto).'],
+		['uma página que não é de produto', category, 'Essa página não parece ser de um produto (página sem marcadores de produto).'],
 		[
 			'uma página que o módulo não consegue ler',
-			parcial.replace('id="product-variants"', 'id="outro"'),
+			partial.replace('id="product-variants"', 'id="outro"'),
 			'Não consegui ler os dados da peça (estoque: bloco #product-variants não encontrado).',
 		],
 	])('%s não entra no banco', async (_name, html, reason) => {
 		await seedUoouStore();
 		const s = setup(html);
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		expect(s.sent.map((m) => m.html)).toEqual([`${reason} Nada foi cadastrado.`]);
 		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toBeNull();
 		expect(await count('sources')).toBe(0);
@@ -545,7 +544,7 @@ describe('/add: prévia', () => {
 				throw new Error('o Durable Object caiu');
 			},
 		};
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		expect(s.sent.map((m) => m.html)).toEqual(['Não consegui abrir a página (o Durable Object caiu). Nada foi cadastrado.']);
 	});
 });
@@ -555,7 +554,7 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 	async function untilTarget() {
 		const store = await seedUoouStore();
 		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		const token = tokenOf(s.sent[0].buttons);
 		await pickSizes(s, [3]);
 		return { s, token, store };
@@ -588,7 +587,7 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 
 		const [product] = await listProducts(env.DB);
 		expect(product).toMatchObject({ name: 'Produto de teste', desiredSize: '42', targetPriceCents: 30000, active: true });
-		const source = await getSourceByUrl(env.DB, URL_PRODUTO);
+		const source = await getSourceByUrl(env.DB, PRODUCT_URL);
 		expect(source).toMatchObject({
 			productId: product.id,
 			storeId: store.id,
@@ -619,7 +618,7 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 			].join('\n'),
 			buttons: [
 				[
-					{ text: 'Abrir na loja', url: URL_PRODUTO },
+					{ text: 'Abrir na loja', url: PRODUCT_URL },
 					{ text: 'Pausar', callbackData: `pause:${product.id}` },
 				],
 			],
@@ -630,10 +629,10 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 	it('a checagem seguinte compara com a prévia e não repete os alertas', async () => {
 		const { s } = await untilTarget();
 		await s.run('300');
-		const source = await getSourceByUrl(env.DB, URL_PRODUTO);
+		const source = await getSourceByUrl(env.DB, PRODUCT_URL);
 		const notified: unknown[] = [];
 		const report = await checkSource(env.DB, source!.id, NOW + 10 * MINUTE, {
-			fetcher: async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html: parcial }),
+			fetcher: async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html: partial }),
 			random: () => 0.5,
 			notify: async (m) => {
 				notified.push(m);
@@ -655,7 +654,7 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 			'Tamanho 42 · sem preço-alvo',
 		]);
 		expect(s.sent.at(-1)?.html).not.toContain('alvo.');
-		const source = await getSourceByUrl(env.DB, URL_PRODUTO);
+		const source = await getSourceByUrl(env.DB, PRODUCT_URL);
 		expect(await listActiveAlertTypes(env.DB, 'source', source!.id)).toEqual(new Set(['low_stock']));
 	});
 
@@ -676,7 +675,7 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 	it('o tamanho pode vir escrito; tamanho que não existe recebe a dica', async () => {
 		await seedUoouStore();
 		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		await s.run('56');
 		expect(s.sent[1].html).toBe(
 			'Marque os tamanhos na mensagem com a foto, ou mande escritos, como GG ou GG, XG. Para desistir, /cancelar.',
@@ -694,18 +693,18 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 	it('peça esgotada no meu tamanho: cadastra com o intervalo de esgotado da Uoou', async () => {
 		await seedUoouStore();
 		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		await pickSizes(s, [8]);
 		expect(s.sent[1].html.split('\n')[0]).toBe(`Tamanho 52: esgotado · ${PRICES}.`);
 		await s.run('200');
-		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ available: false, stock: 0, nextCheckAt: NOW + 30 * MINUTE });
+		expect(await getSourceByUrl(env.DB, PRODUCT_URL)).toMatchObject({ available: false, stock: 0, nextCheckAt: NOW + 30 * MINUTE });
 		expect(s.sent.at(-1)?.html).not.toContain('O preço já está no alvo.');
 	});
 
 	it('dois tamanhos: marca, desmarca e cadastra uma fonte com os dois', async () => {
 		await seedUoouStore();
 		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		const token = tokenOf(s.sent[0].buttons);
 		await s.click(`add:${token}:done`);
 		expect(s.answers.at(-1)?.text).toBe('Marque pelo menos um tamanho.');
@@ -717,7 +716,7 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 		expect(s.sent[1].html.split('\n')[0]).toBe(`Tamanhos 42, 48: 42 2 unidades · 48 3 unidades · ${PRICES}.`);
 		await s.run('pular');
 
-		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ sizeLabel: '42|48', available: true, stock: 3 });
+		expect(await getSourceByUrl(env.DB, PRODUCT_URL)).toMatchObject({ sizeLabel: '42|48', available: true, stock: 3 });
 		expect(s.sent.at(-1)?.html.split('\n')[2]).toBe('Tamanhos 42, 48 · sem preço-alvo');
 	});
 
@@ -726,11 +725,11 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 		async (message) => {
 			await seedUoouStore();
 			const s = setup();
-			await s.run(`/add ${URL_PRODUTO}`);
+			await s.run(`/add ${PRODUCT_URL}`);
 			await s.run(message);
 			expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({ kind: 'add_target', sizeLabel: '42|48' });
 			await s.run('/cancelar');
-			await s.run(`/add ${URL_PRODUTO}`);
+			await s.run(`/add ${PRODUCT_URL}`);
 			await s.run('42, 99');
 			expect(s.sent.at(-1)?.html).toContain('Marque os tamanhos na mensagem com a foto');
 		},
@@ -738,12 +737,12 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 
 	it('sem a loja no banco, ela é criada junto, aberta', async () => {
 		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		await pickSizes(s, [3]);
 		await s.run('pular');
 		const store = await getStoreByDomain(env.DB, 'loja-uoou.com.br');
 		expect(store).toMatchObject({ name: 'loja-uoou.com.br', adapterId: 'uoou', status: 'open', statusSince: NOW });
-		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ storeId: store!.id });
+		expect(await getSourceByUrl(env.DB, PRODUCT_URL)).toMatchObject({ storeId: store!.id });
 	});
 });
 
@@ -751,7 +750,7 @@ describe('/add: desistir', () => {
 	it('o botão Cancelar encerra sem gravar nada', async () => {
 		await seedUoouStore();
 		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		const buttons = s.sent[0].buttons;
 		await s.click(`add:${tokenOf(buttons)}:cancel`, buttons);
 		expect(s.edits).toEqual([{ messageId: 50, buttons: [] }]);
@@ -763,7 +762,7 @@ describe('/add: desistir', () => {
 	it('/cancelar e qualquer outro comando encerram o cadastro; os botões antigos deixam de valer', async () => {
 		await seedUoouStore();
 		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		const token = tokenOf(s.sent[0].buttons);
 		await s.run('/cancelar');
 		expect(s.sent.at(-1)?.html).toBe('Cancelado.');
@@ -772,7 +771,7 @@ describe('/add: desistir', () => {
 		expect(s.answers).toEqual([{ callbackId: 'clique-1', text: 'Esse cadastro já terminou. Para outra peça, /add.' }]);
 		expect(s.edits).toEqual([{ messageId: 50, buttons: [] }]);
 
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		await s.run('/lista');
 		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toBeNull();
 		expect(await count('products')).toBe(0);
@@ -781,9 +780,9 @@ describe('/add: desistir', () => {
 	it('botão de outro cadastro não mexe no atual', async () => {
 		await seedUoouStore();
 		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		const old = tokenOf(s.sent[0].buttons);
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		const current = tokenOf(s.sent[1].buttons);
 		expect(current).not.toBe(old);
 
@@ -794,7 +793,7 @@ describe('/add: desistir', () => {
 	it('depois de 15 min sem resposta, o cadastro expira', async () => {
 		await seedUoouStore();
 		const s = setup();
-		await s.run(`/add ${URL_PRODUTO}`);
+		await s.run(`/add ${PRODUCT_URL}`);
 		s.ctx.now = NOW + PENDING_ACTION_TTL_MS;
 		await s.run('42');
 		expect(s.sent.at(-1)?.html).toBe('Não entendi. O /ajuda mostra os comandos.');
@@ -805,16 +804,16 @@ describe('/add: link colado sem comando', () => {
 	it('link sozinho abre a prévia, como /add', async () => {
 		await seedUoouStore();
 		const s = setup();
-		await s.run(URL_PRODUTO);
-		expect(s.previewed).toEqual([URL_PRODUTO]);
+		await s.run(PRODUCT_URL);
+		expect(s.previewed).toEqual([PRODUCT_URL]);
 		expect(s.sent[0].html).toContain('<b>Produto de teste</b>');
 	});
 
 	it('link no meio de um texto compartilhado também', async () => {
 		await seedUoouStore();
 		const s = setup();
-		await s.run(`Olha essa calça na Loja Uoou! ${URL_PRODUTO}`);
-		expect(s.previewed).toEqual([URL_PRODUTO]);
+		await s.run(`Olha essa calça na Loja Uoou! ${PRODUCT_URL}`);
+		expect(s.previewed).toEqual([PRODUCT_URL]);
 	});
 
 	it('link durante outra pergunta troca de cadastro', async () => {
@@ -822,8 +821,8 @@ describe('/add: link colado sem comando', () => {
 		const product = await createProduct(env.DB, { name: 'Outra peça', desiredSize: 'M' }, NOW);
 		await setPendingAction(env.DB, CHAT_ID, { kind: 'target_price', productId: product.id }, NOW + PENDING_ACTION_TTL_MS, NOW);
 		const s = setup();
-		await s.run(URL_PRODUTO);
-		expect(s.previewed).toEqual([URL_PRODUTO]);
+		await s.run(PRODUCT_URL);
+		expect(s.previewed).toEqual([PRODUCT_URL]);
 		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toMatchObject({ kind: 'add_size' });
 	});
 
@@ -840,7 +839,7 @@ describe('createTrackedProduct', () => {
 		name: 'Calça',
 		sizeLabel: '42',
 		targetPriceCents: null,
-		url: URL_PRODUTO,
+		url: PRODUCT_URL,
 		store: { domain: 'www.loja-uoou.com.br', adapterId: 'uoou', name: 'Loja Uoou' },
 		check: {
 			checkedAt: NOW,
@@ -855,7 +854,7 @@ describe('createTrackedProduct', () => {
 	it('usa a loja que já existe', async () => {
 		const store = await seedUoouStore();
 		const productId = await createTrackedProduct(env.DB, input, NOW);
-		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ productId, storeId: store.id });
+		expect(await getSourceByUrl(env.DB, PRODUCT_URL)).toMatchObject({ productId, storeId: store.id });
 		expect(await count('stores')).toBe(1);
 		// A prévia leu a página: conta como leitura da loja.
 		expect((await getStore(env.DB, store.id))?.lastReadAt).toBe(NOW);
@@ -867,7 +866,7 @@ describe('createTrackedProduct', () => {
 
 		// A segunda peça da mesma loja não marca a home de novo.
 		await env.DB.prepare('UPDATE stores SET next_check_at = NULL').run();
-		await createTrackedProduct(env.DB, { ...input, url: `${URL_PRODUTO}-2` }, NOW + MINUTE);
+		await createTrackedProduct(env.DB, { ...input, url: `${PRODUCT_URL}-2` }, NOW + MINUTE);
 		expect((await getStoreByDomain(env.DB, 'loja-uoou.com.br'))?.nextCheckAt).toBeNull();
 	});
 

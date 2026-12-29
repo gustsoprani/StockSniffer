@@ -1,11 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import type { CheckDeps } from '../../src/check/deps';
-import { createProduct } from '../../src/db/products';
-import { createSource } from '../../src/db/sources';
-import { createStore } from '../../src/db/stores';
 import { homeHtml } from '../check/home-html';
-import { NOW } from '../db/helpers';
+import { NOW, createProduct, createSource, createStore } from '../db/helpers';
 import { runDue } from './helpers';
 import nuvemshop from '../fixtures/nuvemshop-produto.html?raw';
 
@@ -80,7 +77,7 @@ async function setup(shown: Shown) {
 	return { site, sent, run, now: () => at };
 }
 
-describe('runDueChecks: reposição com a peça recadastrada (v2.20)', () => {
+describe('runDueChecks: reposição com a peça recadastrada', () => {
 	it('volta por 40 minutos com ids novos: o aviso chega antes de acabar e abre com "Voltou ao estoque"', async () => {
 		const { site, sent, run, now } = await setup({ stock: 0, pix: '190,00', recreated: false });
 		await run(5 * HOUR);
@@ -100,7 +97,7 @@ describe('runDueChecks: reposição com a peça recadastrada (v2.20)', () => {
 	}, 30_000);
 });
 
-describe('runDueChecks: segunda promoção depois de um pico (v2.20)', () => {
+describe('runDueChecks: segunda promoção depois de um pico', () => {
 	it('a promoção que vai e volta em poucos dias avisa uma vez; a de depois avisa pelo preço daquela semana', async () => {
 		const { site, sent, run } = await setup({ stock: 9, pix: '190,00', recreated: false });
 		await run(12 * HOUR);

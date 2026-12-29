@@ -5,10 +5,10 @@ import { listActiveAlertTypes, openAlert } from '../../src/db/alerts';
 import { getPendingAction } from '../../src/db/pending';
 import { getProduct, setProductActive, setTargetPrice } from '../../src/db/products';
 import { insertSnapshot, listRecentSnapshots } from '../../src/db/snapshots';
-import { changeSourceSize, createSource, getSource, saveCheckSuccess } from '../../src/db/sources';
+import { changeSourceSize, getSource, saveCheckSuccess } from '../../src/db/sources';
 import type { InlineButton } from '../../src/telegram/client';
 import { type BotContext, handleUpdate } from '../../src/telegram/commands';
-import { NOW, seed } from '../db/helpers';
+import { NOW, createSource, seed } from '../db/helpers';
 import { CHAT_ID, callbackUpdate, fakeBot, messageUpdate } from './helpers';
 
 const MINUTE = 60 * 1000;

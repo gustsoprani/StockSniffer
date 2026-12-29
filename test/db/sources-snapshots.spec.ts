@@ -1,8 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { NO_PRICE_HISTORY, getLatestSnapshot, getPriceHistory, insertSnapshot } from '../../src/db/snapshots';
-import { createSource, getSource, saveCheckSuccess } from '../../src/db/sources';
-import { NOW, getSourceByUrl, seed } from './helpers';
+import { getSource, saveCheckSuccess } from '../../src/db/sources';
+import { NOW, createSource, getSourceByUrl, seed } from './helpers';
 
 describe('sources', () => {
 	it('a foto vem da última checagem ok que trouxe uma', async () => {
@@ -70,10 +70,10 @@ describe('sources', () => {
 		await env.DB.prepare(`UPDATE sources SET last_outcome = 'unknown_page', last_error = ?, fail_count = 2 WHERE id = ?`)
 			.bind(JSON.stringify(lastError), source.id)
 			.run();
-		const lida = await getSource(env.DB, source.id);
-		expect(lida?.lastOutcome).toBe('unknown_page');
-		expect(lida?.lastError).toEqual(lastError);
-		expect(lida?.failCount).toBe(2);
+		const reread = await getSource(env.DB, source.id);
+		expect(reread?.lastOutcome).toBe('unknown_page');
+		expect(reread?.lastError).toEqual(lastError);
+		expect(reread?.failCount).toBe(2);
 	});
 
 	it('falha alto se o banco tiver um resultado desconhecido', async () => {
@@ -95,7 +95,7 @@ describe('snapshots', () => {
 			stock: 2,
 			sizes: [{ label: '42', available: true, stock: 2, variantId: '9000005' }],
 		});
-		const segundo = await insertSnapshot(env.DB, {
+		const second = await insertSnapshot(env.DB, {
 			...base,
 			checkedAt: NOW + 60_000,
 			priceCents: 18800,
@@ -103,8 +103,8 @@ describe('snapshots', () => {
 			stock: 0,
 			sizes: [{ label: '42', available: false }],
 		});
-		expect(await getLatestSnapshot(env.DB, source.id)).toEqual(segundo);
-		expect(segundo.sizes).toEqual([{ label: '42', available: false }]);
+		expect(await getLatestSnapshot(env.DB, source.id)).toEqual(second);
+		expect(second.sizes).toEqual([{ label: '42', available: false }]);
 	});
 
 	it('devolve null sem histórico', async () => {

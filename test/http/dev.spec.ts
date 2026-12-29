@@ -8,13 +8,13 @@ import { runDailyReport } from '../../src/report/run';
 import type { Notifier, TelegramMessage, WebhookInfo } from '../../src/telegram/client';
 import { NOW, seed } from '../db/helpers';
 import { runDue } from '../scheduler/helpers';
-import parcial from '../fixtures/uoou-produto-parcial.html?raw';
+import partial from '../fixtures/uoou-produto-parcial.html?raw';
 
 /** Valor de teste, não é segredo de verdade. */
 const TOKEN = 'token-de-teste-'.padEnd(40, 'x');
 
 const CHECK_DEPS: CheckDeps = {
-	fetcher: async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html: parcial }),
+	fetcher: async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html: partial }),
 	random: () => 0.5,
 };
 

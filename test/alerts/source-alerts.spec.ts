@@ -5,14 +5,14 @@ import type { CheckDeps } from '../../src/check/deps';
 import { getActiveAlert, listActiveAlertTypes, openAlert } from '../../src/db/alerts';
 import { listProducts } from '../../src/db/products';
 import { getLatestSnapshot } from '../../src/db/snapshots';
-import { createSource, getSource, listDueSources, listSourcesWithStore } from '../../src/db/sources';
+import { getSource, listDueSources, listSourcesWithStore } from '../../src/db/sources';
 import { getStore } from '../../src/db/stores';
 import { FetchError, type PageFetcher } from '../../src/fetcher';
 import { assessChecks } from '../../src/report/health';
 import type { FetchedPage } from '../../src/stores/types';
 import { type Notifier, TelegramError, type TelegramMessage } from '../../src/telegram/client';
-import { NOW, seed } from '../db/helpers';
-import parcial from '../fixtures/uoou-produto-parcial.html?raw';
+import { NOW, createSource, seed } from '../db/helpers';
+import partial from '../fixtures/uoou-produto-parcial.html?raw';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -20,10 +20,10 @@ const DAY = 24 * HOUR;
 
 /** A fixture: tamanho 42 com 2 unidades, cartão R$ 200,00, Pix R$ 190,00 e "De" R$ 235,30. */
 function page(overrides: Partial<FetchedPage> = {}): PageFetcher {
-	return async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html: parcial, ...overrides });
+	return async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html: partial, ...overrides });
 }
 
-const pixAt = (text: string) => page({ html: parcial.replaceAll('R$ 190,00', text) });
+const pixAt = (text: string) => page({ html: partial.replaceAll('R$ 190,00', text) });
 
 /** Envio falso: guarda as mensagens; com `fail`, recusa como o Telegram fora do ar. */
 function telegram() {
@@ -82,8 +82,8 @@ describe('alertas de preço e estoque', () => {
 		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
 
 		bot.setFail(true);
-		const falhou = await checkSource(env.DB, source.id, NOW + HOUR, deps(pixAt('R$ 167,20'), bot.notify));
-		expect(falhou).toMatchObject({
+		const unsent = await checkSource(env.DB, source.id, NOW + HOUR, deps(pixAt('R$ 167,20'), bot.notify));
+		expect(unsent).toMatchObject({
 			outcome: 'ok',
 			snapshotRecorded: false,
 			alerts: { types: ['price_drop'], error: 'o Telegram não respondeu em 10000 ms' },
@@ -140,7 +140,7 @@ describe('alertas de preço e estoque', () => {
 			env.DB,
 			source.id,
 			NOW + HOUR,
-			deps(page({ html: parcial.replaceAll('R$ 235,30', 'R$ 270,00') }), bot.notify),
+			deps(page({ html: partial.replaceAll('R$ 235,30', 'R$ 270,00') }), bot.notify),
 		);
 		expect(report.alerts).toBeUndefined();
 		expect(bot.sent).toEqual([]);
@@ -216,13 +216,13 @@ describe('alerta de fonte com problema', () => {
 	it('sai na terceira falha seguida, não repete e encerra quando a fonte volta', async () => {
 		const { source } = await seed(env.DB);
 		const bot = telegram();
-		const fora = deps(page({ status: 503 }), bot.notify);
+		const down = deps(page({ status: 503 }), bot.notify);
 
-		expect((await checkSource(env.DB, source.id, NOW, fora)).alerts).toBeUndefined();
-		expect((await checkSource(env.DB, source.id, NOW + HOUR, fora)).alerts).toBeUndefined();
-		expect((await checkSource(env.DB, source.id, NOW + 2 * HOUR, fora)).alerts).toEqual({ types: ['source_failing'] });
+		expect((await checkSource(env.DB, source.id, NOW, down)).alerts).toBeUndefined();
+		expect((await checkSource(env.DB, source.id, NOW + HOUR, down)).alerts).toBeUndefined();
+		expect((await checkSource(env.DB, source.id, NOW + 2 * HOUR, down)).alerts).toEqual({ types: ['source_failing'] });
 		expect(bot.sent[0].html).toContain('3 falhas seguidas. Erro de rede (HTTP 503).');
-		expect((await checkSource(env.DB, source.id, NOW + 3 * HOUR, fora)).alerts).toBeUndefined();
+		expect((await checkSource(env.DB, source.id, NOW + 3 * HOUR, down)).alerts).toBeUndefined();
 		expect(bot.sent).toHaveLength(1);
 
 		await checkSource(env.DB, source.id, NOW + 4 * HOUR, deps(page(), bot.notify));
@@ -234,15 +234,15 @@ describe('alerta de fonte com problema', () => {
 		const { source } = await seed(env.DB);
 		await env.DB.prepare('UPDATE sources SET fail_count = 2 WHERE id = ?').bind(source.id).run();
 		const bot = telegram();
-		const fora = deps(page({ status: 503 }), bot.notify);
+		const down = deps(page({ status: 503 }), bot.notify);
 
 		bot.setFail(true);
-		expect((await checkSource(env.DB, source.id, NOW, fora)).alerts).toMatchObject({
+		expect((await checkSource(env.DB, source.id, NOW, down)).alerts).toMatchObject({
 			types: ['source_failing'],
 			error: expect.any(String),
 		});
 		bot.setFail(false);
-		expect((await checkSource(env.DB, source.id, NOW + HOUR, fora)).alerts).toEqual({ types: ['source_failing'] });
+		expect((await checkSource(env.DB, source.id, NOW + HOUR, down)).alerts).toEqual({ types: ['source_failing'] });
 		expect(bot.sent[0].html).toContain('4 falhas seguidas.');
 	});
 
@@ -250,8 +250,8 @@ describe('alerta de fonte com problema', () => {
 		const { source } = await seed(env.DB);
 		await env.DB.prepare('UPDATE sources SET fail_count = 5 WHERE id = ?').bind(source.id).run();
 		const bot = telegram();
-		const senha = page({ finalUrl: 'https://www.loja-exemplo.com.br/senha', html: '<title>Acesso restrito</title>' });
-		expect((await checkSource(env.DB, source.id, NOW, deps(senha, bot.notify))).alerts).toBeUndefined();
+		const passwordPage = page({ finalUrl: 'https://www.loja-exemplo.com.br/senha', html: '<title>Acesso restrito</title>' });
+		expect((await checkSource(env.DB, source.id, NOW, deps(passwordPage, bot.notify))).alerts).toBeUndefined();
 		expect(bot.sent).toEqual([]);
 	});
 });
@@ -295,7 +295,7 @@ describe('tamanho sumido', () => {
 		await checkSource(env.DB, source.id, NOW + 2 * DAY, deps(page(), bot.notify));
 		expect(bot.sent).toHaveLength(1);
 
-		const back = page({ html: parcial.replaceAll('"54"', '"XGG"') });
+		const back = page({ html: partial.replaceAll('"54"', '"XGG"') });
 		const report = await checkSource(env.DB, source.id, NOW + 3 * DAY, deps(back, bot.notify));
 		expect(report.missingSizes).toBeUndefined();
 		expect(await getSource(env.DB, source.id)).toMatchObject({ sizeMissingSince: null });
@@ -324,7 +324,7 @@ describe('leitura que não bate com a anterior', () => {
 
 	/** A fixture com a grade em letras. Com `newIds`, os tamanhos com estoque (42 e 48) também mudam de id. */
 	function letters({ newIds }: { newIds: boolean }): PageFetcher {
-		let html = NUMBERS.reduce((h, n, i) => h.replaceAll(`"value":"${n}"`, `"value":"${LETTERS[i]}"`), parcial);
+		let html = NUMBERS.reduce((h, n, i) => h.replaceAll(`"value":"${n}"`, `"value":"${LETTERS[i]}"`), partial);
 		if (newIds) html = html.replaceAll('9000005', '9000905').replaceAll('9000008', '9000908');
 		return page({ html });
 	}
@@ -402,12 +402,12 @@ describe('leitura que não bate com a anterior', () => {
 		expect(bot.sent[0].html).toContain('3 falhas seguidas. A leitura da página não bateu com a anterior: nenhum tamanho em comum');
 	});
 
-	describe('os mesmos tamanhos com outros ids (v2.20)', () => {
+	describe('os mesmos tamanhos com outros ids', () => {
 		/** O 40 na fixture, esgotado. */
 		const SOLD_OUT_40 = '"value":"40","color_hexa":"#000000","image":null,"type":"size","sort":90,"variants":[]';
 
 		/** A fixture com ids novos nos tamanhos com estoque, 42 e 48. `suffix` muda os ids a cada chamada. */
-		const recreated = (suffix: string, html = parcial) =>
+		const recreated = (suffix: string, html = partial) =>
 			page({ html: html.replaceAll('9000005', `90001${suffix}`).replaceAll('9000008', `90002${suffix}`) });
 
 		it('a segunda leitura vem em 2 a 3 min e, com os mesmos ids, já vira a base', async () => {
@@ -435,8 +435,8 @@ describe('leitura que não bate com a anterior', () => {
 			await env.DB.prepare(`UPDATE sources SET size_label = '40|42' WHERE id = ?`).bind(source.id).run();
 			const bot = telegram();
 			await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
-			const back = parcial.replace(SOLD_OUT_40, SOLD_OUT_40.replace('"variants":[]', '"variants":[9000005]'));
-			expect(back).not.toBe(parcial);
+			const back = partial.replace(SOLD_OUT_40, SOLD_OUT_40.replace('"variants":[]', '"variants":[9000005]'));
+			expect(back).not.toBe(partial);
 
 			const first = await checkSource(env.DB, source.id, NOW + HOUR, deps(recreated('01', back), bot.notify));
 			bot.setFail(true);
@@ -466,7 +466,7 @@ describe('leitura que não bate com a anterior', () => {
 
 describe('salto de valor', () => {
 	const allSoldOut = page({
-		html: parcial.replaceAll('"variants":[9000005]', '"variants":[]').replaceAll('"variants":[9000008]', '"variants":[]'),
+		html: partial.replaceAll('"variants":[9000005]', '"variants":[]').replaceAll('"variants":[9000008]', '"variants":[]'),
 	});
 
 	it('queda de 50% ou mais: espera a segunda leitura, 2 a 3 min depois, para avisar', async () => {
@@ -629,12 +629,12 @@ describe('bloqueio por loja', () => {
 			throw new FetchError('timeout', 'sem resposta em 15000 ms');
 		};
 
-		const semRede = await checkSource(env.DB, other.id, NOW + HOUR, deps(offline, telegram().notify));
-		expect(semRede.storeReleased).toBeUndefined();
+		const telegramOffline = await checkSource(env.DB, other.id, NOW + HOUR, deps(offline, telegram().notify));
+		expect(telegramOffline.storeReleased).toBeUndefined();
 		expect((await getStore(env.DB, store.id))?.blockStreak).toBe(1);
 
-		const removido = await checkSource(env.DB, other.id, NOW + 2 * HOUR, deps(page({ status: 404, html: '' }), telegram().notify));
-		expect(removido).toMatchObject({ outcome: 'product_removed', storeReleased: true });
+		const removed = await checkSource(env.DB, other.id, NOW + 2 * HOUR, deps(page({ status: 404, html: '' }), telegram().notify));
+		expect(removed).toMatchObject({ outcome: 'product_removed', storeReleased: true });
 		expect(await getStore(env.DB, store.id)).toMatchObject({ blockStreak: 0, blockedUntil: null });
 	});
 

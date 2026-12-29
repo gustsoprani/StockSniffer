@@ -20,7 +20,7 @@ import { parsePriceInput } from '../lib/money';
 import { isOneSizeLabel, joinSizeLabels } from '../lib/size-label';
 import { formatDateTime } from '../lib/time';
 import { cleanProductUrl, findUrlInText } from '../lib/url';
-import { findAdapterForUrl, getAdapter } from '../stores/registry';
+import { getAdapter } from '../stores/registry';
 import { type CallbackAction, openStoreButton, retryAddButton } from './callbacks';
 import type { TelegramMessage } from './client';
 import { type BotContext, type Reply, editButtons, errorMessage, sendAll, toList } from './context';
@@ -34,8 +34,8 @@ import {
 	addedMessage,
 	alreadyRegisteredMessage,
 	previewFailureMessage,
-	text,
-} from './views';
+} from './views/add';
+import { text } from './views/common';
 
 type AddPending = Extract<PendingAction, { kind: 'add_url' | 'add_size' | 'add_target' }>;
 type DraftPending = Extract<PendingAction, { draft: AddDraft }>;
@@ -113,15 +113,14 @@ async function addFromUrl(url: string, ctx: BotContext, options: AddOptions = {}
 	}
 
 	// Loja já cadastrada usa o módulo gravado nela; domínio desconhecido deixa a página dizer a plataforma.
-	const adapterId = store?.adapterId ?? findAdapterForUrl(url)?.id;
 	let preview: Preview;
 	try {
-		preview = await ctx.checker.preview(url, adapterId);
+		preview = await ctx.checker.preview(url, store?.adapterId);
 	} catch (e) {
 		return text(`Não consegui abrir a página (${errorMessage(e)}). Nada foi cadastrado.`);
 	}
 	if (preview.outcome === 'redirected') {
-		// Link encurtado: a loja é a de chegada, que pode já estar cadastrada, fechada ou em espera. Recomeça com ela (v2.20).
+		// Link encurtado: a loja é a de chegada, que pode já estar cadastrada, fechada ou em espera. Recomeça com ela.
 		if (!options.followed) return addFromUrl(preview.url, ctx, { ...options, followed: true });
 		return text(
 			'Esse link leva a outro site a cada visita. Abra a peça no navegador e mande o endereço que aparecer lá. Nada foi cadastrado.',
@@ -133,7 +132,7 @@ async function addFromUrl(url: string, ctx: BotContext, options: AddOptions = {}
 	// A loja respondeu: se estava em espera por bloquear o robô, sai dela, como numa checagem.
 	if (store && preview.outcome !== 'blocked' && preview.outcome !== 'network_error') await recordStoreRead(db, store, now);
 	if (store?.status === 'closed') {
-		// A home de uma loja fechada sem peça ativa não é checada, então a reabertura pode aparecer primeiro aqui (v2.19).
+		// A home de uma loja fechada sem peça ativa não é checada, então a reabertura pode aparecer primeiro aqui.
 		if (showsStoreOpen(preview.outcome)) {
 			if (await reopenStore(db, store.id, null, now)) {
 				await sendStoreReopenedAlert(db, store, store.statusSince, ctx.bot.send, now);

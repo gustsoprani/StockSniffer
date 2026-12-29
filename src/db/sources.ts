@@ -82,27 +82,6 @@ function heldAlertJson(alert: HeldAlert | null | undefined): string | null {
 	return alert ? JSON.stringify(alert) : null;
 }
 
-export interface NewSource {
-	productId: number;
-	storeId: number;
-	url: string;
-	sizeLabel: string;
-	/** Padrão: agora, para a primeira checagem acontecer logo. */
-	nextCheckAt?: number;
-}
-
-export async function createSource(db: D1Database, input: NewSource, now: number): Promise<Source> {
-	const row = await db
-		.prepare(
-			`INSERT INTO sources (product_id, store_id, url, size_label, next_check_at, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?) RETURNING *`,
-		)
-		.bind(input.productId, input.storeId, input.url, input.sizeLabel, input.nextCheckAt ?? now, now)
-		.first<SourceRow>();
-	if (!row) throw new Error('INSERT em sources não devolveu linha');
-	return toSource(row);
-}
-
 export async function getSource(db: D1Database, id: number): Promise<Source | null> {
 	const row = await db.prepare('SELECT * FROM sources WHERE id = ?').bind(id).first<SourceRow>();
 	return row ? toSource(row) : null;
@@ -370,7 +349,7 @@ export interface DueSource {
 	id: number;
 	storeId: number;
 	nextCheckAt: number;
-	/** A loja reabriu e esta fonte ainda não foi checada depois disso (rodada de reabertura, seção 7.4). */
+	/** A loja reabriu e esta fonte ainda não foi checada depois disso. Na rodada de reabertura, a loja pode ter várias fontes checadas na mesma execução. */
 	reopening: boolean;
 }
 
