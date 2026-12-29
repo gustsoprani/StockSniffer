@@ -33,6 +33,7 @@ export const ALERT_TYPES = [
 	'store_reopened',
 	'size_missing',
 	'new_baseline',
+	// Não sai mais: a loja que bloqueia o robô aparece na conferência diária. O banco ainda tem os antigos.
 	'store_blocked',
 ] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
@@ -110,6 +111,10 @@ export interface Source {
 	imageUrl: string | null;
 	/** Checagens seguidas em que o alerta não saiu. Zera quando um envio dá certo. */
 	notifyAttempts: number;
+	/** O aviso que não saiu e espera a próxima checagem; nulo quando o último envio deu certo. */
+	pendingAlert: HeldAlert | null;
+	/** O aviso que não saiu a tempo, até a conferência diária contar. */
+	lostAlert: HeldAlert | null;
 	/** Desde quando algum dos meus tamanhos não aparece na página; nulo quando todos aparecem. */
 	sizeMissingSince: number | null;
 	/** Leituras seguidas que não bateram com a anterior. Zera numa leitura que bate ou quando a nova vira a base. */
@@ -125,6 +130,12 @@ export interface Source {
 	/** Fonte com mais de um tamanho: cada um, da última checagem ok. Nulo com um tamanho só ou antes da v2.12. */
 	mySizes: SizeReading[] | null;
 	createdAt: number;
+}
+
+/** Um aviso que o Telegram não aceitou: os tipos que iam na mensagem e a hora da primeira falha. */
+export interface HeldAlert {
+	types: AlertType[];
+	since: number;
 }
 
 /** Um dos meus tamanhos numa leitura. Tamanho que não aparece na página conta como esgotado. */
@@ -151,6 +162,7 @@ export interface SourceState {
 	pixPriceCents: number | null;
 	listPriceCents: number | null;
 	available: boolean;
+	/** Com mais de um tamanho, o maior estoque entre os que dá para comprar. */
 	stock: number | null;
 	/** Só na fonte com mais de um tamanho: quais deles dá para comprar. Não vai para o banco. */
 	availableSizes?: string[];

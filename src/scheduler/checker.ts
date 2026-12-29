@@ -116,6 +116,7 @@ export type CheckOrigin = 'cron' | 'bot' | 'dev';
 function logCheck(check: CheckReport, origin: CheckOrigin, now: number) {
 	console.log(checkLog(check, origin, now));
 	logAlerts({ sourceId: check.sourceId }, check.alerts, origin);
+	if (check.storeAlerts) logAlerts({ storeId: check.storeAlerts.storeId }, check.storeAlerts.alerts, origin);
 }
 
 function logStoreCheck(check: StoreCheckReport, origin: CheckOrigin, now: number) {
@@ -151,6 +152,7 @@ function checkLog(check: CheckReport, origin: CheckOrigin, now: number) {
 		nextCheckAt,
 		storeClosed,
 		notifyAttempts,
+		lostAlert,
 		missingSizes,
 		jump,
 		newBaseline,
@@ -170,6 +172,7 @@ function checkLog(check: CheckReport, origin: CheckOrigin, now: number) {
 		nextCheckInMin,
 		storeClosed,
 		notifyAttempts,
+		lostAlert,
 		missingSizes,
 		jump,
 		newBaseline,

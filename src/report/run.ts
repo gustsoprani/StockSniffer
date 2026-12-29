@@ -6,7 +6,7 @@
 import { WEEKLY_SUMMARY_WEEKDAY } from '../config';
 import { listProducts } from '../db/products';
 import { getSnapshotsAt } from '../db/snapshots';
-import { listSourcesWithStore } from '../db/sources';
+import { clearLostAlerts, listSourcesWithStore } from '../db/sources';
 import { weekdayInSaoPaulo } from '../lib/time';
 import type { Notifier, WebhookInfo } from '../telegram/client';
 import { type HealthProblem, type WebhookStatus, assessHealth } from './health';
@@ -56,10 +56,15 @@ export async function runDailyReport(
 	const sent = weekly ? 'weekly' : 'health';
 	try {
 		await deps.notify(message);
-		return { sent, problems };
 	} catch (e) {
 		return { sent: 'none', problems, error: e instanceof Error ? e.message : String(e) };
 	}
+	// Só depois de a mensagem sair, para o aviso perdido não se perder de novo.
+	await clearLostAlerts(
+		db,
+		problems.filter((p) => p.kind === 'alert_lost'),
+	);
+	return { sent, problems };
 }
 
 async function readWebhook(deps: DailyDeps): Promise<WebhookStatus> {

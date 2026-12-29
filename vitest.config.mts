@@ -14,6 +14,8 @@ export default defineConfig({
 						TEST_MIGRATIONS: migrations,
 						TELEGRAM_TOKEN: 'telegram-token-de-teste',
 						TELEGRAM_CHAT_ID: '0',
+						// No .dev.vars costuma ser 1, e no CI não existe: sem fixar, as mensagens sairiam diferentes.
+						DEV_ROUTES: '0',
 					},
 				},
 			};

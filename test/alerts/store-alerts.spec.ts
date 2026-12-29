@@ -10,6 +10,7 @@ import { uoou } from '../../src/stores/uoou';
 import type { Notifier, TelegramMessage } from '../../src/telegram/client';
 import { homeHtml } from '../check/home-html';
 import { NOW, seed } from '../db/helpers';
+import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
 const MINUTE = 60 * 1000;
 const HOME = 'https://loja-exemplo.com.br/';
@@ -80,6 +81,61 @@ describe('alertas de loja', () => {
 		expect(report).toMatchObject({ change: 'reopened', alerts: { types: ['store_reopened'] } });
 		expect(bot.sent[1].html).toContain('Ficou fechada por 3 h 20 min.');
 		expect(await getActiveAlert(env.DB, { subjectType: 'store', subjectId: store.id, type: 'store_closed' })).toBeNull();
+	});
+
+	describe('o aviso de reabertura que o Telegram não aceitou', () => {
+		/** A loja fecha em NOW, com o aviso, e reabre 200 min depois com o Telegram fora. */
+		async function reopenedInSilence() {
+			const seeded = await seedSuspect();
+			const bot = telegram();
+			await checkStore(env.DB, seeded.store.id, NOW, deps(fechada, bot.notify));
+			bot.setFail(true);
+			const reopenedAt = NOW + 200 * MINUTE;
+			const report = await checkStore(env.DB, seeded.store.id, reopenedAt, deps(aberta, bot.notify));
+			expect(report).toMatchObject({ change: 'reopened', alerts: { types: ['store_reopened'], error: expect.any(String) } });
+			bot.sent.length = 0;
+			return { ...seeded, bot, reopenedAt };
+		}
+		const activeClosed = (id: number) => getActiveAlert(env.DB, { subjectType: 'store', subjectId: id, type: 'store_closed' });
+		const peca = homePage({ html: parcial });
+
+		it('sai na checagem seguinte de uma peça, uma vez, com a hora da reabertura', async () => {
+			const { store, source, bot, reopenedAt } = await reopenedInSilence();
+			expect(await activeClosed(store.id)).not.toBeNull();
+
+			const failed = await checkSource(env.DB, source.id, reopenedAt + MINUTE, deps(peca, bot.notify));
+			expect(failed.storeAlerts).toMatchObject({ storeId: store.id, alerts: { types: ['store_reopened'], error: expect.any(String) } });
+			bot.setFail(false);
+			const sent = await checkSource(env.DB, source.id, reopenedAt + 31 * MINUTE, deps(peca, bot.notify));
+			expect(sent.storeAlerts).toEqual({ storeId: store.id, alerts: { types: ['store_reopened'] } });
+			expect(bot.sent.map((m) => m.html.split('\n'))).toEqual([
+				[
+					'<b>Loja reabriu: Loja Exemplo</b>',
+					'Ficou fechada por 3 h 20 min e reabriu em 30/11 às 12:20. O aviso não saiu na hora; as peças dela já voltaram a ser checadas.',
+				],
+			]);
+			expect(await activeClosed(store.id)).toBeNull();
+			expect((await checkSource(env.DB, source.id, reopenedAt + 61 * MINUTE, deps(peca, bot.notify))).storeAlerts).toBeUndefined();
+		});
+
+		it('loja ainda fechada, com a peça lida num toque em Checar: nada, quem reabre é a visita à home', async () => {
+			const { store, source } = await seedSuspect();
+			const bot = telegram();
+			await checkStore(env.DB, store.id, NOW, deps(fechada, bot.notify));
+			const report = await checkSource(env.DB, source.id, NOW + MINUTE, deps(peca, bot.notify));
+			expect(report.outcome).toBe('ok');
+			expect(report.storeAlerts).toBeUndefined();
+			expect(await activeClosed(store.id)).not.toBeNull();
+		});
+
+		it('a página que não prova a loja aberta não manda', async () => {
+			const { source, bot, reopenedAt } = await reopenedInSilence();
+			bot.setFail(false);
+			for (const fetcher of [fechada, homePage({ status: 429, html: '' }), homePage({ status: 503, html: '' })]) {
+				expect((await checkSource(env.DB, source.id, reopenedAt + MINUTE, deps(fetcher, bot.notify))).storeAlerts).toBeUndefined();
+			}
+			expect(bot.sent).toEqual([]);
+		});
 	});
 
 	it('loja aberta sem mudança, ou home sem como avaliar: nada', async () => {

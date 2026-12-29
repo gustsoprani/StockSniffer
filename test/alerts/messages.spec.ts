@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-	escapeHtml,
-	sourceAlertMessage,
-	sourceFailingMessage,
-	storeBlockedMessage,
-	storeClosedMessage,
-	storeReopenedMessage,
-} from '../../src/alerts/messages';
+import { escapeHtml, sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from '../../src/alerts/messages';
+import type { SourceTrigger } from '../../src/alerts/rules';
 import type { SourceState } from '../../src/db/types';
 import { NOW } from '../db/helpers';
 
@@ -78,6 +72,14 @@ describe('sourceAlertMessage', () => {
 		expect(html).toContain('Estoque: 5 unidades');
 	});
 
+	it('estoque baixo com um tamanho à venda e com mais de um', () => {
+		const line = (trigger: SourceTrigger) => sourceAlertMessage(CTX, STATE, [trigger]).html.split('\n')[1];
+		expect(line({ type: 'low_stock', stock: 1 })).toBe('Última unidade');
+		expect(line({ type: 'low_stock', stock: 2 })).toBe('Últimas 2 unidades');
+		expect(line({ type: 'low_stock', stock: 2, perSize: true })).toBe('Estoque baixo: no máximo 2 unidades de cada tamanho');
+		expect(line({ type: 'low_stock', stock: 1, perSize: true })).toBe('Estoque baixo: no máximo 1 unidade de cada tamanho');
+	});
+
 	it('sem Pix, sem "De" e sem estoque, essas linhas somem', () => {
 		const { html } = sourceAlertMessage(
 			CTX,
@@ -142,41 +144,17 @@ describe('mensagens de loja', () => {
 		expect(message.buttons).toEqual([[{ text: 'Abrir na loja', url: 'https://loja.example/' }]]);
 	});
 
-	it('loja bloqueando o robô: quantas tentativas, até quando e quantos links esperam', () => {
-		const until = Date.UTC(2026, 11, 9, 3, 15);
-		const message = storeBlockedMessage(store, { streak: 6, until, error: { message: 'HTTP 429' }, waiting: 3 });
-		expect(message.html).toBe(
-			[
-				'<b>Loja bloqueando o robô: Loja Exemplo</b>',
-				'6 tentativas seguidas bloqueadas (HTTP 429). O robô tenta de novo em 09/12 às 00:15; até lá, os 3 links dessa loja ficam sem checagem.',
-			].join('\n'),
-		);
-		expect(message.buttons).toEqual([[{ text: 'Abrir na loja', url: 'https://loja.example/' }]]);
-		const single = storeBlockedMessage(store, { streak: 7, until, error: { message: 'HTTP 403' }, waiting: 1 });
-		expect(single.html).toContain('até lá, o link dessa loja fica sem checagem.');
-	});
-
-	it('loja bloqueando o robô: com a última leitura conhecida, diz quando foi', () => {
-		const until = Date.UTC(2026, 11, 9, 3, 15);
-		const lastReadAt = Date.UTC(2026, 11, 8, 22, 39);
-		const message = storeBlockedMessage(store, { streak: 6, until, error: { message: 'HTTP 429' }, waiting: 2, lastReadAt });
-		expect(message.html.split('\n').at(-1)).toBe('Última leitura da loja: 08/12 às 19:39.');
-		const unknown = storeBlockedMessage(store, { streak: 6, until, error: { message: 'HTTP 429' }, waiting: 2, lastReadAt: null });
-		expect(unknown.html).not.toContain('Última leitura');
-	});
-
-	it('loja bloqueando o robô com ela fechada: diz desde quando e pede para conferir a reabertura', () => {
-		const until = Date.UTC(2026, 11, 9, 3, 15);
-		const block = { streak: 6, until, error: { message: 'HTTP 429' }, waiting: 2 };
-		const message = storeBlockedMessage(store, { ...block, closedSince: Date.UTC(2026, 11, 8, 21, 39) });
-		expect(message.html.split('\n').at(-1)).toBe('Para o robô, ela está fechada desde 08/12 às 18:39. Confira na loja se já reabriu.');
-		expect(storeBlockedMessage(store, { ...block, closedSince: null }).html).not.toContain('fechada');
-	});
-
 	it('loja reabriu: quanto tempo ficou fechada', () => {
-		const { html } = storeReopenedMessage(store, 200 * 60 * 1000);
+		const { html } = storeReopenedMessage(store, { closedForMs: 200 * 60 * 1000, reopenedAt: Date.UTC(2026, 11, 8, 21, 39) });
 		expect(html).toBe(
 			['<b>Loja reabriu: Loja Exemplo</b>', 'Ficou fechada por 3 h 20 min. As fontes ativas dela entram na fila agora.'].join('\n'),
+		);
+	});
+
+	it('loja reabriu, com o aviso atrasado: diz quando', () => {
+		const reopening = { closedForMs: 200 * 60 * 1000, reopenedAt: Date.UTC(2026, 11, 8, 21, 39), late: true };
+		expect(storeReopenedMessage(store, reopening).html.split('\n')[1]).toBe(
+			'Ficou fechada por 3 h 20 min e reabriu em 08/12 às 18:39. O aviso não saiu na hora; as peças dela já voltaram a ser checadas.',
 		);
 	});
 });

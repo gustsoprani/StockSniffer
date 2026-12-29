@@ -1,22 +1,23 @@
+import { lostAlertAfter, pendingAfterFailure } from '../alerts/rules';
 import {
 	type AlertReport,
 	previousState,
+	resendStoreReopenedAlert,
 	sendSourceAlerts,
 	sendSourceFailingAlert,
-	sendStoreBlockedAlert,
 	sendStoreClosedAlert,
 } from '../alerts/send';
 import { applyAlertChanges } from '../db/alerts';
 import { insertSnapshot, getLatestSnapshot } from '../db/snapshots';
 import { getSource, saveCheckFailure, saveCheckOkKeepingState, saveCheckSuccess } from '../db/sources';
 import { closeStore, getStore, requestClosureCheck } from '../db/stores';
-import type { LastError, Outcome, Snapshot, Source, SourceState, Store } from '../db/types';
+import type { HeldAlert, LastError, Outcome, Snapshot, Source, SourceState, Store } from '../db/types';
 import { JUMP_CONFIRM_MAX_MS, SUSPECT_ACCEPT_AT } from '../config';
 import { sameSizeLabel, splitSizeLabel } from '../lib/size-label';
 import { jumpRecheckAt, nextCheckAt, nextStoreCheckAt, notifyRetryAt } from '../scheduler/next-check';
 import { getAdapter } from '../stores/registry';
 import type { ProductSnapshot, StoreAdapter } from '../stores/types';
-import type { ClassifiedFailure } from './classify';
+import { type ClassifiedFailure, showsStoreOpen } from './classify';
 import { type CheckDeps, loggedHeaders, resolveDeps } from './deps';
 import { readProduct } from './read-product';
 import { type SuspectReading, type ValueJump, jumpValue, suspectReading, valueJump } from './reading-checks';
@@ -41,6 +42,10 @@ export interface CheckReport {
 	alerts?: AlertReport;
 	/** Só quando o alerta não saiu: tentativas seguidas, já contando esta. */
 	notifyAttempts?: number;
+	/** Um aviso que não saiu perdeu o motivo nesta checagem. Fica guardado até a conferência diária contar. */
+	lostAlert?: HeldAlert;
+	/** O aviso de que a loja reabriu, quando ele não saiu na hora e foi tentado de novo aqui. */
+	storeAlerts?: { storeId: number; alerts: AlertReport };
 	/** Meus tamanhos que não aparecem na página, quando falta algum. */
 	missingSizes?: string[];
 	/** Headers de cache e de CDN da resposta da loja (`LOGGED_HEADERS`), para o log. */
@@ -100,7 +105,12 @@ async function runCheck(db: D1Database, sourceId: number, now: number, deps: Che
 		result.outcome === 'ok'
 			? await checkReading(db, ctx, result.snapshot)
 			: await saveFailure(db, ctx, { ...result, outcome: result.outcome });
-	return released ? { ...report, storeReleased: true } : report;
+	const reopened = deps.notify && showsStoreOpen(result.outcome) ? await resendStoreReopenedAlert(db, store, deps.notify, now) : undefined;
+	return {
+		...report,
+		...(released && { storeReleased: true }),
+		...(reopened && { storeAlerts: { storeId: store.id, alerts: reopened } }),
+	};
 }
 
 /** Leitura ok: passa pelas conferências da v2.6 antes de valer. */
@@ -168,7 +178,8 @@ async function saveReading(
 		// Salto de valor: só vale se a segunda leitura, daqui a 2 ou 3 min, mostrar o mesmo. A que mostra outro salto
 		// passa a ser a que espera, no intervalo normal: página que muda a cada leitura não ganha visita a mais.
 		const recheckAt = source.jumpSeenAt === null ? jumpRecheckAt(now, random) : next;
-		const keep = { notifyAttempts: source.notifyAttempts, sizeMissingSince: source.sizeMissingSince, suspectCount: 0 };
+		const { notifyAttempts, pendingAlert, sizeMissingSince } = source;
+		const keep = { notifyAttempts, pendingAlert, sizeMissingSince, suspectCount: 0 };
 		const waiting = { jumpSeenAt: source.jumpSeenAt ?? now, jumpSeenValue: jumpSeen };
 		await saveCheckOkKeepingState(db, sourceId, { ...keep, ...waiting, nextCheckAt: recheckAt }, now);
 		return { ...report, nextCheckAt: recheckAt, snapshotRecorded: false, jump: { type: jumpType, confirmed: false } };
@@ -191,6 +202,9 @@ async function saveReading(
 		...(baseline && { newBaseline: { kind: baseline.suspect.kind, reason: baseline.suspect.reason } }),
 	};
 	const alerts = notify && (await sendSourceAlerts(db, source, store, state, notify, page, now));
+	const alertTypes = alerts?.report?.types ?? [];
+	const lostAlert = lostAlertAfter(source, alertTypes);
+	const lost = lostAlert ? { lostAlert } : {};
 	if (alerts && alerts.report?.error) {
 		// O alerta não saiu: sem snapshot e sem estado novo, a próxima checagem enxerga a mesma mudança e tenta de
 		// novo, e vem logo, para o aviso não chegar horas depois (ou nunca, se a peça esgotar de novo antes). A leitura
@@ -203,6 +217,8 @@ async function saveReading(
 			{
 				nextCheckAt: retryAt,
 				notifyAttempts,
+				pendingAlert: pendingAfterFailure(source.pendingAlert, alertTypes, now),
+				...lost,
 				sizeMissingSince,
 				suspectCount: baseline?.suspectCount ?? 0,
 				jumpSeenAt: jumpType ? source.jumpSeenAt : null,
@@ -210,7 +226,7 @@ async function saveReading(
 			},
 			now,
 		);
-		return { ...report, ...jump, nextCheckAt: retryAt, snapshotRecorded: false, alerts: alerts.report, notifyAttempts };
+		return { ...report, ...jump, ...lost, nextCheckAt: retryAt, snapshotRecorded: false, alerts: alerts.report, notifyAttempts };
 	}
 	// A leitura nova sempre vira snapshot: é com a grade dele que as próximas leituras se comparam.
 	const previousSizes = !baseline && latest && state.sizes ? mySizeReadings(latest.sizes, source.sizeLabel) : null;
@@ -220,16 +236,18 @@ async function saveReading(
 	await saveCheckSuccess(
 		db,
 		sourceId,
-		{ state, nextCheckAt: next, imageUrl: snapshot.imageUrl, sizeMissingSince, anchor: alerts?.anchor },
+		{ state, nextCheckAt: next, imageUrl: snapshot.imageUrl, sizeMissingSince, anchor: alerts?.anchor, ...lost },
 		now,
 	);
 	if (alerts) await applyAlertChanges(db, { subjectType: 'source', subjectId: sourceId }, alerts.changes, now);
-	return { ...report, ...jump, snapshotRecorded: record, ...(alerts?.report && { alerts: alerts.report }) };
+	return { ...report, ...jump, ...lost, snapshotRecorded: record, ...(alerts?.report && { alerts: alerts.report }) };
 }
 
 /**
  * A loja bloqueou o robô. O bloqueio é da loja, não da página: ela inteira fica
- * em espera, e a fonte grava o resultado sem somar falha e volta quando a espera acabar.
+ * em espera, e a fonte grava o resultado sem somar falha e volta quando a espera
+ * acabar. Não sai aviso: o bloqueio vai e volta ao longo do dia, e quem fala dele
+ * é a conferência diária, quando a loja passa horas sem nenhuma leitura.
  */
 async function saveBlocked(
 	db: D1Database,
@@ -243,7 +261,7 @@ async function saveBlocked(
 		{ outcome: 'blocked', error: failure.error, failCount: source.failCount, nextCheckAt: block.until },
 		now,
 	);
-	const report: CheckReport = {
+	return {
 		sourceId: source.id,
 		outcome: 'blocked',
 		error: failure.error,
@@ -251,8 +269,6 @@ async function saveBlocked(
 		nextCheckAt: block.until,
 		storeBlock: block,
 	};
-	const alerts = deps.notify && (await sendStoreBlockedAlert(db, store, { ...block, error: failure.error }, deps.notify, now));
-	return alerts ? { ...report, alerts } : report;
 }
 
 /** Uma falha da página, ou a leitura suspeita, que só se descobre depois do parse. O bloqueio tem caminho próprio. */

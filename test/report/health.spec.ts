@@ -94,16 +94,16 @@ describe('assessHealth: loja bloqueando o robô', () => {
 describe('assessHealth: loja sem leitura', () => {
 	const store = (overrides: Partial<ReturnType<typeof source>['store']> = {}) => ({ ...source().store, ...overrides });
 
-	it('loja sem leitura há mais de 24 h entra uma vez, mesmo com duas fontes', () => {
-		const st = store({ blockStreak: 12, blockedUntil: NOW + HOUR, lastReadAt: NOW - 25 * HOUR });
+	it('loja sem leitura há mais de 12 h entra uma vez, mesmo com duas fontes', () => {
+		const st = store({ blockStreak: 12, blockedUntil: NOW + HOUR, lastReadAt: NOW - 13 * HOUR });
 		const sources = [source({ id: 1, store: st }), source({ id: 2, store: st })];
 		expect(assessHealth({ products: [product()], sources, webhook: WEBHOOK_OK }, NOW)).toEqual([
-			{ kind: 'store_unread', storeName: 'Loja A', lastReadAt: NOW - 25 * HOUR, blocked: true, closed: false },
+			{ kind: 'store_unread', storeName: 'Loja A', lastReadAt: NOW - 13 * HOUR, blocked: true, closed: false },
 		]);
 	});
 
-	it('leitura de menos de 24 h, ou ainda desconhecida, não é problema', () => {
-		const recent = source({ store: store({ lastReadAt: NOW - 23 * HOUR }) });
+	it('leitura de menos de 12 h, ou ainda desconhecida, não é problema', () => {
+		const recent = source({ store: store({ lastReadAt: NOW - 11 * HOUR }) });
 		const unknown = source({ id: 2, store: store({ id: 2, lastReadAt: null }) });
 		expect(assessHealth({ products: [product()], sources: [recent, unknown], webhook: WEBHOOK_OK }, NOW)).toEqual([]);
 	});
@@ -189,6 +189,38 @@ describe('assessHealth: alerta que não sai', () => {
 		const sources = [source({ id: 1, productId: 1, notifyAttempts: 9 }), source({ id: 2, productId: 2, active: false, notifyAttempts: 9 })];
 		const products = [product({ id: 1, active: false }), product({ id: 2 })];
 		expect(assessHealth({ products, sources, webhook: WEBHOOK_OK }, NOW)).toEqual([]);
+	});
+});
+
+describe('assessHealth: alerta preso ou perdido', () => {
+	const held = { types: ['restock' as const], since: NOW - 3 * HOUR };
+	const about = { product: { id: 1, name: 'Calça' }, storeName: 'Loja A' };
+	const assess = (s: ReturnType<typeof source>, active = true) =>
+		assessHealth({ products: [product({ active })], sources: [s], webhook: WEBHOOK_OK }, NOW);
+	const store = (overrides: Partial<ReturnType<typeof source>['store']>) => ({ ...source().store, ...overrides });
+
+	it('sem checagem que tente de novo, basta uma falha: loja fechada, loja bloqueando ou página com falha', () => {
+		const stuck = { notifyAttempts: 1, pendingAlert: held };
+		const waiting = { kind: 'alert_waiting', ...about, alert: held };
+		expect(assess(source({ ...stuck, store: store({ status: 'closed', nextCheckAt: NOW }) }))).toEqual([{ ...waiting, reason: 'closed' }]);
+		expect(assess(source({ ...stuck, store: store({ blockStreak: 2 }) }))).toEqual([{ ...waiting, reason: 'blocked' }]);
+		expect(assess(source({ ...stuck, lastOutcome: 'product_removed' }))).toEqual([{ ...waiting, reason: 'failing' }]);
+	});
+
+	it('com a loja aberta e a página lida, o agendador ainda está tentando', () => {
+		expect(assess(source({ notifyAttempts: 1, pendingAlert: held }))).toEqual([]);
+	});
+
+	it('na loja fechada, 5 falhas não contam como defeito do robô', () => {
+		const closed = source({ notifyAttempts: 9, pendingAlert: held, store: store({ status: 'closed', nextCheckAt: NOW }) });
+		expect(assess(closed).map((p) => p.kind)).toEqual(['alert_waiting']);
+	});
+
+	it('o perdido entra com a loja aberta ou fechada, e não com o produto pausado', () => {
+		const lost = { kind: 'alert_lost', ...about, sourceId: 1, alert: held };
+		expect(assess(source({ lostAlert: held }))).toEqual([lost]);
+		expect(assess(source({ lostAlert: held, store: store({ status: 'closed', nextCheckAt: NOW }) }))).toEqual([lost]);
+		expect(assess(source({ lostAlert: held }), false)).toEqual([]);
 	});
 });
 

@@ -48,9 +48,18 @@ const API_BASE = 'https://api.telegram.org';
 /** Limite da legenda de uma foto. O Telegram conta o texto sem as tags, então medir o HTML é uma conta que sobra. */
 export const CAPTION_MAX_LENGTH = 1024;
 
+/** O teste local usa o mesmo chat da produção. Sem a marca, um aviso do banco local passaria por um de verdade. */
+const TEST_MARK = '[teste] ';
+
+function withMark<T extends { html: string }>(message: T, { testing }: TelegramConfig): T {
+	return testing ? { ...message, html: `${TEST_MARK}${message.html}` } : message;
+}
+
 interface TelegramConfig {
 	token: string;
 	chatId: string;
+	/** Robô de teste: as mensagens começam com TEST_MARK. */
+	testing?: boolean;
 	/** Os testes trocam o fetch e o tempo máximo. */
 	fetcher?: typeof fetch;
 	timeoutMs?: number;
@@ -58,7 +67,8 @@ interface TelegramConfig {
 
 export function telegramNotifier(config: TelegramConfig): Notifier {
 	const { chatId } = config;
-	return async (message) => {
+	return async (original) => {
+		const message = withMark(original, config);
 		const markup = message.buttons && { reply_markup: inlineKeyboard(message.buttons) };
 		const silent = message.silent && { disable_notification: true };
 		if (message.photoUrl && message.html.length <= CAPTION_MAX_LENGTH) {
@@ -153,7 +163,7 @@ export function telegramBot(config: TelegramConfig): TelegramBot {
 			callApi(config, 'editMessageText', {
 				chat_id: config.chatId,
 				message_id: messageId,
-				text: message.html,
+				text: withMark(message, config).html,
 				parse_mode: 'HTML',
 				link_preview_options: linkPreview(message),
 				reply_markup: inlineKeyboard(message.buttons ?? []),
@@ -214,7 +224,7 @@ function toApiButton(button: InlineButton) {
 	return 'url' in button ? { text: button.text, url: button.url } : { text: button.text, callback_data: button.callbackData };
 }
 
-type TelegramEnv = { TELEGRAM_TOKEN?: string; TELEGRAM_CHAT_ID?: string };
+type TelegramEnv = { TELEGRAM_TOKEN?: string; TELEGRAM_CHAT_ID?: string; DEV_ROUTES?: string };
 
 /** Notificador com os secrets do Worker. Sem eles, cada envio falha com um erro que diz o que falta. */
 export function notifierFromEnv(env: TelegramEnv): Notifier {
@@ -237,5 +247,5 @@ export function botFromEnv(env: TelegramEnv): TelegramBot {
 		};
 		return { send: missing, answerCallback: missing, editButtons: missing, editText: missing };
 	}
-	return telegramBot({ token, chatId });
+	return telegramBot({ token, chatId, testing: env.DEV_ROUTES === '1' });
 }

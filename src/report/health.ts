@@ -2,18 +2,18 @@
  * Saúde do robô: o que a tarefa diária e o sinal de vida conferem. Funções
  * puras; quem chama lê o banco e o webhook e decide o que fazer com os problemas.
  *
- * Não repete o que já tem alerta próprio: fonte falhando (na 3ª falha
- * seguida), loja fechada e loja bloqueando o robô. Pega o que hoje passaria em
- * silêncio: fonte que o agendador deixou de checar, loja fechada que ele deixou
- * de visitar, alerta que o Telegram recusa toda vez, webhook do Telegram com
- * erro e loja, aberta ou fechada, que o robô não consegue ler há mais de um dia
- * (o alerta de loja bloqueada sai uma vez por episódio; este lembra todo dia).
+ * Não repete o que já tem alerta próprio: fonte falhando (na 3ª falha seguida)
+ * e loja fechada. Pega o que hoje passaria em silêncio: fonte que o agendador
+ * deixou de checar, loja fechada que ele deixou de visitar, alerta que o
+ * Telegram recusa toda vez, que ficou preso ou que perdeu o motivo antes de
+ * sair, webhook do Telegram com erro e loja, aberta ou fechada, que o robô não
+ * consegue ler há horas (STORE_UNREAD_ALERT_MS), quase sempre por bloqueio.
  * Também o link que redireciona quando a home não responde: sem ela, a suspeita
  * de loja fechada não vira falha nem alerta.
  */
 import { HEALTH_OVERDUE_MS, HEALTH_STALE_MS, HEALTH_WEBHOOK_ERROR_WINDOW_MS, NOTIFY_RETRY_MAX, STORE_UNREAD_ALERT_MS } from '../config';
 import type { SourceStore, SourceWithStore } from '../db/sources';
-import type { Product } from '../db/types';
+import type { HeldAlert, Product } from '../db/types';
 import type { WebhookInfo } from '../telegram/client';
 
 export type HealthProblem =
@@ -30,6 +30,22 @@ export type HealthProblem =
 			product: Pick<Product, 'id' | 'name'>;
 			storeName: string;
 			attempts: number;
+	  }
+	| {
+			/** O alerta não saiu e não tem quando tentar de novo: a loja fechou ou bloqueia o robô, ou a página está com falha. */
+			kind: 'alert_waiting';
+			product: Pick<Product, 'id' | 'name'>;
+			storeName: string;
+			alert: HeldAlert;
+			reason: 'closed' | 'blocked' | 'failing';
+	  }
+	| {
+			/** O motivo do alerta acabou antes de ele sair. Depois de contado, some da fonte (`clearLostAlerts`). */
+			kind: 'alert_lost';
+			product: Pick<Product, 'id' | 'name'>;
+			storeName: string;
+			sourceId: number;
+			alert: HeldAlert;
 	  }
 	| {
 			/** Loja com fonte monitorada sem nenhuma leitura há mais de STORE_UNREAD_ALERT_MS. */
@@ -76,9 +92,11 @@ export function assessChecks({ products, sources }: Pick<HealthInput, 'products'
 	const activeProducts = new Map(products.filter((p) => p.active).map((p) => [p.id, p]));
 	for (const s of sources) {
 		const product = activeProducts.get(s.productId);
-		// Só fonte que o agendador deveria estar checando: ativa, de produto ativo e de loja aberta que não está
-		// bloqueando o robô. Enquanto a contagem de bloqueio não zera, as fontes da loja esperam de propósito.
-		if (!product || !s.active || s.store.status !== 'open' || s.store.blockStreak > 0) continue;
+		if (!product || !s.active) continue;
+		problems.push(...heldAlerts(s, { id: product.id, name: product.name }));
+		// Daqui em diante, só fonte que o agendador deveria estar checando: de loja aberta que não está bloqueando o
+		// robô. Enquanto a contagem de bloqueio não zera, as fontes da loja esperam de propósito.
+		if (s.store.status !== 'open' || s.store.blockStreak > 0) continue;
 		const lastCheck = s.lastCheckedAt ?? s.createdAt;
 		if (s.nextCheckAt < now - HEALTH_OVERDUE_MS || lastCheck < now - HEALTH_STALE_MS) {
 			problems.push({
@@ -88,20 +106,30 @@ export function assessChecks({ products, sources }: Pick<HealthInput, 'products'
 				lastCheckedAt: s.lastCheckedAt,
 			});
 		}
-		if (s.notifyAttempts >= NOTIFY_RETRY_MAX) {
-			problems.push({
-				kind: 'undelivered',
-				product: { id: product.id, name: product.name },
-				storeName: s.store.name,
-				attempts: s.notifyAttempts,
-			});
-		}
 		if (s.lastOutcome === 'store_closed' && homeUnanswered(s.store)) {
 			problems.push({ kind: 'closure_unconfirmed', product: { id: product.id, name: product.name }, storeName: s.store.name });
 		}
 	}
 	const stores = watchedStores(sources, activeProducts);
 	problems.push(...overdueStores(stores, now), ...unreadStores(stores, now));
+	return problems;
+}
+
+/**
+ * Os alertas da fonte que não saíram. Com a loja aberta e a página lida, o
+ * agendador ainda está tentando, e só vira problema na NOTIFY_RETRY_MAX-ésima
+ * falha. Nos outros casos não há checagem que tente de novo, então basta um.
+ */
+function heldAlerts(s: SourceWithStore, product: Pick<Product, 'id' | 'name'>): HealthProblem[] {
+	const problems: HealthProblem[] = [];
+	const about = { product, storeName: s.store.name };
+	if (s.lostAlert) problems.push({ kind: 'alert_lost', ...about, sourceId: s.id, alert: s.lostAlert });
+	const away = s.store.status === 'closed' ? 'closed' : s.store.blockStreak > 0 ? 'blocked' : null;
+	if (away === null && s.notifyAttempts >= NOTIFY_RETRY_MAX) {
+		problems.push({ kind: 'undelivered', ...about, attempts: s.notifyAttempts });
+	} else if (s.pendingAlert && (away !== null || s.lastOutcome !== 'ok')) {
+		problems.push({ kind: 'alert_waiting', ...about, alert: s.pendingAlert, reason: away ?? 'failing' });
+	}
 	return problems;
 }
 

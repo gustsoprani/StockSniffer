@@ -1,4 +1,5 @@
 import {
+	type HeldAlert,
 	type LastError,
 	type Outcome,
 	type PriceAnchor,
@@ -28,6 +29,8 @@ interface SourceRow {
 	stock: number | null;
 	image_url: string | null;
 	notify_attempts: number;
+	pending_alert_json: string | null;
+	lost_alert_json: string | null;
 	size_missing_since: number | null;
 	suspect_count: number;
 	jump_seen_at: number | null;
@@ -58,6 +61,8 @@ function toSource(row: SourceRow): Source {
 		stock: row.stock,
 		imageUrl: row.image_url,
 		notifyAttempts: row.notify_attempts,
+		pendingAlert: parseHeldAlert(row.pending_alert_json),
+		lostAlert: parseHeldAlert(row.lost_alert_json),
 		sizeMissingSince: row.size_missing_since,
 		suspectCount: row.suspect_count,
 		jumpSeenAt: row.jump_seen_at,
@@ -67,6 +72,14 @@ function toSource(row: SourceRow): Source {
 		mySizes: row.my_sizes_json === null ? null : (JSON.parse(row.my_sizes_json) as SizeReading[]),
 		createdAt: row.created_at,
 	};
+}
+
+function parseHeldAlert(json: string | null): HeldAlert | null {
+	return json === null ? null : (JSON.parse(json) as HeldAlert);
+}
+
+function heldAlertJson(alert: HeldAlert | null | undefined): string | null {
+	return alert ? JSON.stringify(alert) : null;
 }
 
 export interface NewSource {
@@ -181,15 +194,23 @@ export async function postponeSources(db: D1Database, ids: readonly number[], un
 
 /**
  * Grava uma checagem ok: estado atual da fonte, fail_count, tentativas de
- * alerta e leituras suspeitas zerados, sem erro e sem salto esperando
- * confirmação, desde quando falta tamanho na página e a próxima checagem. Sem
- * `imageUrl` nesta checagem, a foto anterior fica. Com `anchor`, grava a âncora
- * da queda de preço; o Pix nulo nela mantém o que estava.
+ * alerta e leituras suspeitas zerados, sem erro, sem aviso pendente e sem salto
+ * esperando confirmação, desde quando falta tamanho na página e a próxima
+ * checagem. Sem `imageUrl` nesta checagem, a foto anterior fica. Com `anchor`,
+ * grava a âncora da queda de preço; o Pix nulo nela mantém o que estava. Sem
+ * `lostAlert`, o aviso perdido que já estava lá continua.
  */
 export async function saveCheckSuccess(
 	db: D1Database,
 	sourceId: number,
-	check: { state: SourceState; nextCheckAt: number; imageUrl?: string; sizeMissingSince: number | null; anchor?: PriceAnchor },
+	check: {
+		state: SourceState;
+		nextCheckAt: number;
+		imageUrl?: string;
+		sizeMissingSince: number | null;
+		anchor?: PriceAnchor;
+		lostAlert?: HeldAlert;
+	},
 	now: number,
 ): Promise<void> {
 	const { state, anchor } = check;
@@ -200,7 +221,7 @@ export async function saveCheckSuccess(
 			   price_cents = ?, pix_price_cents = ?, list_price_cents = ?, available = ?, stock = ?,
 			   image_url = COALESCE(?, image_url), size_missing_since = ?, suspect_count = 0, jump_seen_at = NULL, jump_seen_value = NULL,
 			   anchor_pix_cents = COALESCE(?, anchor_pix_cents), anchor_card_cents = COALESCE(?, anchor_card_cents),
-			   my_sizes_json = ?
+			   my_sizes_json = ?, pending_alert_json = NULL, lost_alert_json = COALESCE(?, lost_alert_json)
 			 WHERE id = ?`,
 		)
 		.bind(
@@ -216,6 +237,7 @@ export async function saveCheckSuccess(
 			anchor?.pixCents ?? null,
 			anchor?.cardCents ?? null,
 			mySizesJson(state),
+			heldAlertJson(check.lostAlert),
 			sourceId,
 		)
 		.run();
@@ -224,20 +246,27 @@ export async function saveCheckSuccess(
 /**
  * Checagem ok que não vale ainda: o alerta não saiu (o Telegram falhou) ou a
  * leitura tem um salto esperando a segunda. Atualiza a agenda, as tentativas,
- * desde quando falta tamanho, as leituras suspeitas e o salto, mas não o
- * estado: a próxima checagem compara de novo com o estado anterior.
+ * o aviso pendente, desde quando falta tamanho, as leituras suspeitas e o
+ * salto, mas não o estado: a próxima checagem compara de novo com o estado
+ * anterior. Sem `lostAlert`, o aviso perdido que já estava lá continua.
  */
 export async function saveCheckOkKeepingState(
 	db: D1Database,
 	sourceId: number,
-	check: Pick<Source, 'nextCheckAt' | 'notifyAttempts' | 'sizeMissingSince' | 'suspectCount' | 'jumpSeenAt' | 'jumpSeenValue'>,
+	check: Pick<
+		Source,
+		'nextCheckAt' | 'notifyAttempts' | 'pendingAlert' | 'sizeMissingSince' | 'suspectCount' | 'jumpSeenAt' | 'jumpSeenValue'
+	> & {
+		lostAlert?: HeldAlert;
+	},
 	now: number,
 ): Promise<void> {
 	await db
 		.prepare(
 			`UPDATE sources SET
 			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, notify_attempts = ?, next_check_at = ?,
-			   size_missing_since = ?, suspect_count = ?, jump_seen_at = ?, jump_seen_value = ?
+			   size_missing_since = ?, suspect_count = ?, jump_seen_at = ?, jump_seen_value = ?,
+			   pending_alert_json = ?, lost_alert_json = COALESCE(?, lost_alert_json)
 			 WHERE id = ?`,
 		)
 		.bind(
@@ -248,9 +277,21 @@ export async function saveCheckOkKeepingState(
 			check.suspectCount,
 			check.jumpSeenAt,
 			check.jumpSeenValue,
+			heldAlertJson(check.pendingAlert),
+			heldAlertJson(check.lostAlert),
 			sourceId,
 		)
 		.run();
+}
+
+/** Apaga os avisos perdidos que a conferência diária acabou de contar. O que mudou enquanto isso fica para a próxima. */
+export async function clearLostAlerts(db: D1Database, reported: ReadonlyArray<{ sourceId: number; alert: HeldAlert }>): Promise<void> {
+	if (reported.length === 0) return;
+	await db.batch(
+		reported.map(({ sourceId, alert }) =>
+			db.prepare('UPDATE sources SET lost_alert_json = NULL WHERE id = ? AND lost_alert_json = ?').bind(sourceId, heldAlertJson(alert)),
+		),
+	);
 }
 
 /** Alertas que dependem do tamanho vigiado. Com outro tamanho, eles valem de novo do zero. */
@@ -275,7 +316,7 @@ export async function changeSourceSize(
 			.prepare(
 				`UPDATE sources SET
 				   size_label = ?, price_cents = NULL, pix_price_cents = NULL, list_price_cents = NULL, available = NULL, stock = NULL,
-				   size_missing_since = NULL, notify_attempts = 0, next_check_at = ?,
+				   size_missing_since = NULL, notify_attempts = 0, pending_alert_json = NULL, next_check_at = ?,
 				   anchor_pix_cents = NULL, anchor_card_cents = NULL, my_sizes_json = NULL
 				 WHERE id = ?`,
 			)
@@ -354,18 +395,6 @@ export async function listDueSources(db: D1Database, now: number, limit: number)
 		.bind(now, limit)
 		.all<{ id: number; store_id: number; next_check_at: number; reopening: number }>();
 	return results.map((row) => ({ id: row.id, storeId: row.store_id, nextCheckAt: row.next_check_at, reopening: row.reopening === 1 }));
-}
-
-/** Fontes ativas, de produto ativo, da loja: as que esperam quando ela bloqueia o robô. */
-export async function countWatchedSources(db: D1Database, storeId: number): Promise<number> {
-	const row = await db
-		.prepare(
-			`SELECT COUNT(*) AS n FROM sources s JOIN products p ON p.id = s.product_id
-			 WHERE s.store_id = ? AND s.active = 1 AND p.active = 1`,
-		)
-		.bind(storeId)
-		.first<{ n: number }>();
-	return row?.n ?? 0;
 }
 
 /** Fontes ativas da loja, de produto ativo. */

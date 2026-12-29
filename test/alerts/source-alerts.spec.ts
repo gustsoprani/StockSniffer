@@ -2,11 +2,13 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { checkSource } from '../../src/check/check-source';
 import type { CheckDeps } from '../../src/check/deps';
-import { getActiveAlert, listActiveAlertTypes } from '../../src/db/alerts';
+import { getActiveAlert, listActiveAlertTypes, openAlert } from '../../src/db/alerts';
+import { listProducts } from '../../src/db/products';
 import { getLatestSnapshot } from '../../src/db/snapshots';
-import { createSource, getSource, listDueSources } from '../../src/db/sources';
+import { createSource, getSource, listDueSources, listSourcesWithStore } from '../../src/db/sources';
 import { getStore } from '../../src/db/stores';
 import { FetchError, type PageFetcher } from '../../src/fetcher';
+import { assessChecks } from '../../src/report/health';
 import type { FetchedPage } from '../../src/stores/types';
 import { type Notifier, TelegramError, type TelegramMessage } from '../../src/telegram/client';
 import { NOW, seed } from '../db/helpers';
@@ -654,36 +656,33 @@ describe('bloqueio por loja', () => {
 		expect((await getStore(env.DB, store.id))?.lastReadAt).toBe(NOW + 3 * HOUR);
 	});
 
-	it('na 6ª tentativa bloqueada seguida, em qualquer fonte, sai um alerta só, da loja', async () => {
+	it('o bloqueio não gera aviso, por mais que se repita: quem fala dele é a conferência diária', async () => {
 		const { store, source, other } = await seedTwo();
 		const bot = telegram();
-		let at = NOW;
-		for (let i = 0; i < 5; i++) {
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		let at = NOW + HOUR;
+		for (let i = 0; i < 8; i++) {
 			const report = await checkSource(env.DB, i % 2 === 0 ? source.id : other.id, at, deps(blocked, bot.notify));
+			expect(report).toMatchObject({ outcome: 'blocked', storeBlock: { streak: i + 1 } });
 			expect(report.alerts).toBeUndefined();
 			at = report.nextCheckAt;
 		}
-		const sixth = await checkSource(env.DB, other.id, at, deps(blocked, bot.notify));
-		expect(sixth.alerts).toEqual({ types: ['store_blocked'] });
-		// Esperas de 30 min, 1 h, 2 h, 2 h e 2 h, e mais 2 h depois da sexta: 30/11 9h + 9h30 = 30/11 18h30.
-		expect(sixth.storeBlock).toEqual({ streak: 6, until: NOW + 9.5 * HOUR });
-		expect(bot.sent).toHaveLength(1);
-		expect(bot.sent[0].html).toBe(
-			[
-				'<b>Loja bloqueando o robô: Loja Exemplo</b>',
-				'6 tentativas seguidas bloqueadas (HTTP 429). O robô tenta de novo em 30/11 às 18:30; até lá, os 2 links dessa loja ficam sem checagem.',
-			].join('\n'),
-		);
-		expect(await listActiveAlertTypes(env.DB, 'store', store.id)).toEqual(new Set(['store_blocked']));
-		expect(await listActiveAlertTypes(env.DB, 'source', source.id)).toEqual(new Set());
+		expect(bot.sent).toEqual([]);
+		expect(await listActiveAlertTypes(env.DB, 'store', store.id)).toEqual(new Set());
 
-		await checkSource(env.DB, source.id, sixth.nextCheckAt, deps(blocked, bot.notify));
-		expect(bot.sent).toHaveLength(1);
+		// Mais de 12 h depois da última leitura, ela aparece na conferência.
+		const checks = { products: await listProducts(env.DB), sources: await listSourcesWithStore(env.DB) };
+		expect(assessChecks(checks, at)).toEqual([
+			{ kind: 'store_unread', storeName: 'Loja Exemplo', lastReadAt: NOW, blocked: true, closed: false },
+		]);
+	});
 
-		// A loja volta a responder: o alerta encerra em silêncio.
-		const ok = await checkSource(env.DB, source.id, sixth.nextCheckAt + 7 * HOUR, deps(page(), bot.notify));
+	it('alerta de bloqueio aberto por uma versão antiga: encerra quando a loja responde', async () => {
+		const { store, source } = await seedTwo();
+		await openAlert(env.DB, { subjectType: 'store', subjectId: store.id, type: 'store_blocked' }, 'HTTP 429', NOW - HOUR);
+		await checkSource(env.DB, source.id, NOW, deps(blocked, telegram().notify));
+		const ok = await checkSource(env.DB, source.id, NOW + HOUR, deps(page(), telegram().notify));
 		expect(ok.storeReleased).toBe(true);
 		expect(await listActiveAlertTypes(env.DB, 'store', store.id)).toEqual(new Set());
-		expect(bot.sent).toHaveLength(1);
 	});
 });

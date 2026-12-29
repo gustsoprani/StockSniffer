@@ -47,7 +47,7 @@ export const OUTCOME_LABELS: Record<Outcome, string> = {
 	suspect: 'leitura que não bate com a anterior',
 };
 
-const ALERT_LABELS: Record<AlertType, string> = {
+export const ALERT_LABELS: Record<AlertType, string> = {
 	target_price: 'preço-alvo',
 	price_drop: 'queda de preço',
 	restock: 'reposição',

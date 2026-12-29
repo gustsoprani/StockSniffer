@@ -11,8 +11,9 @@ export function findSize(sizes: SizeState[], label: string): SizeState | undefin
 /**
  * Estado da fonte a partir da página. Tamanho que não aparece na página conta
  * como esgotado. Com mais de um tamanho, qualquer um serve: a fonte está
- * disponível se um deles estiver, o estoque é a soma dos que dá para comprar e
- * o preço é o do mais barato deles (com preço por tamanho).
+ * disponível se um deles estiver, o estoque é o maior entre os que dá para
+ * comprar e o preço é o do mais barato deles (com preço por tamanho). Com a soma
+ * dos estoques, duas unidades de cada tamanho não contariam como estoque baixo.
  */
 export function toSourceState(snapshot: ProductSnapshot, sizeLabel: string): SourceState {
 	const labels = splitSizeLabel(sizeLabel);
@@ -28,7 +29,7 @@ export function toSourceState(snapshot: ProductSnapshot, sizeLabel: string): Sou
 		pixPriceCents: prices.pixPriceCents ?? null,
 		listPriceCents: prices.listPriceCents ?? null,
 		available: inStock.length > 0,
-		stock: counted ? pool.reduce((sum, s) => sum + (s.stock ?? 0), 0) : null,
+		stock: counted ? Math.max(...pool.map((s) => s.stock ?? 0)) : null,
 	};
 	if (labels.length > 1) {
 		state.availableSizes = inStock.map((s) => s.label);

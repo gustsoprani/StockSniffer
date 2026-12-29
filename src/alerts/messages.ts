@@ -26,6 +26,7 @@ function triggerLine(trigger: SourceTrigger): string {
 		case 'restock':
 			return trigger.sizes?.length ? `Voltou ao estoque: ${trigger.sizes.join(', ')}` : 'Voltou ao estoque';
 		case 'low_stock':
+			if (trigger.perSize) return `Estoque baixo: no máximo ${units(trigger.stock)} de cada tamanho`;
 			return trigger.stock <= 1 ? 'Última unidade' : `Últimas ${trigger.stock} unidades`;
 		case 'target_price':
 			return `Chegou no preço-alvo de ${formatBrl(trigger.targetCents)}`;
@@ -113,7 +114,7 @@ export function sourceAlertMessage(
 		...(state.pixPriceCents !== null ? [`Pix: ${formatBrl(state.pixPriceCents)}`] : []),
 		`Cartão: ${formatBrl(state.priceCents)}`,
 		...(state.listPriceCents !== null ? [`De: ${formatBrl(state.listPriceCents)}`] : []),
-		// Fonte com vários tamanhos: cada um com o seu estoque, em vez da soma.
+		// Fonte com vários tamanhos: cada um com o seu estoque.
 		...(state.sizes
 			? [`Tamanhos: ${escapeHtml(sizeReadingsText(state.sizes))}`]
 			: state.stock !== null
@@ -171,41 +172,17 @@ export function storeClosedMessage(store: Pick<Store, 'name' | 'domain'>, closur
 	return { html, buttons: [[{ text: 'Abrir na loja', url: `https://${store.domain}/` }]] };
 }
 
-/** A loja bloqueou o robô em BLOCKED_FAILING_ALERT_AT tentativas seguidas. `waiting`: as fontes dela que ficam sem checagem. */
-export function storeBlockedMessage(
+/** `late`: o aviso não saiu na hora da reabertura, e este é de uma tentativa seguinte. */
+export function storeReopenedMessage(
 	store: Pick<Store, 'name' | 'domain'>,
-	block: {
-		streak: number;
-		until: number;
-		error: LastError;
-		waiting: number;
-		/** Última resposta da loja sem bloqueio; nula quando ainda não se sabe (antes da v2.10). */
-		lastReadAt?: number | null;
-		/** Loja que já estava fechada: desde quando. */
-		closedSince?: number | null;
-	},
+	reopening: { closedForMs: number; reopenedAt: number; late?: boolean },
 ): TelegramMessage {
-	const waiting = block.waiting === 1 ? 'o link dessa loja fica' : `os ${block.waiting} links dessa loja ficam`;
-	const closed =
-		block.closedSince == null
-			? []
-			: [`Para o robô, ela está fechada desde ${formatDateTime(block.closedSince)}. Confira na loja se já reabriu.`];
-	const lastRead = block.lastReadAt == null ? [] : [`Última leitura da loja: ${formatDateTime(block.lastReadAt)}.`];
-	const html = [
-		`<b>Loja bloqueando o robô: ${escapeHtml(store.name)}</b>`,
-		escapeHtml(
-			`${block.streak} tentativas seguidas bloqueadas (${block.error.message}). O robô tenta de novo em ${formatDateTime(block.until)}; até lá, ${waiting} sem checagem.`,
-		),
-		...lastRead,
-		...closed,
-	].join('\n');
-	return { html, buttons: [[{ text: 'Abrir na loja', url: `https://${store.domain}/` }]] };
-}
-
-export function storeReopenedMessage(store: Pick<Store, 'name' | 'domain'>, closedForMs: number): TelegramMessage {
+	const closedFor = `Ficou fechada por ${formatDuration(reopening.closedForMs)}`;
 	const html = [
 		`<b>Loja reabriu: ${escapeHtml(store.name)}</b>`,
-		`Ficou fechada por ${formatDuration(closedForMs)}. As fontes ativas dela entram na fila agora.`,
+		reopening.late
+			? `${closedFor} e reabriu em ${formatDateTime(reopening.reopenedAt)}. O aviso não saiu na hora; as peças dela já voltaram a ser checadas.`
+			: `${closedFor}. As fontes ativas dela entram na fila agora.`,
 	].join('\n');
 	return { html, buttons: [[{ text: 'Abrir na loja', url: `https://${store.domain}/` }]] };
 }

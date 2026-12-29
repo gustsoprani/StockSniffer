@@ -55,6 +55,8 @@ describe('heartbeatFailures', () => {
 			heartbeatFailures([
 				{ kind: 'store_unread', storeName: 'Loja A', lastReadAt: NOW, blocked: true, closed: false },
 				{ kind: 'closure_unconfirmed', product, storeName: 'Loja A' },
+				{ kind: 'alert_waiting', product, storeName: 'Loja A', alert: { types: ['restock'], since: NOW }, reason: 'closed' },
+				{ kind: 'alert_lost', product, storeName: 'Loja A', sourceId: 1, alert: { types: ['restock'], since: NOW } },
 			]),
 		).toEqual([]);
 	});

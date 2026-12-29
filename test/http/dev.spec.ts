@@ -113,8 +113,8 @@ describe('rotas /dev/*', () => {
 		};
 		const response = await handleRequest(request('/dev/telegram', { token: TOKEN }), devEnv(), { ...DEPS, notify });
 		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ sent: 12 });
-		expect(sent).toHaveLength(12);
+		expect(await response.json()).toEqual({ sent: 11 });
+		expect(sent).toHaveLength(11);
 		expect(sent[0].html).toContain('Teste do StockSniffer');
 		expect(sent.map((m) => m.html.split('\n')[0])).toEqual([
 			'<b>Teste do StockSniffer</b>',
@@ -123,34 +123,20 @@ describe('rotas /dev/*', () => {
 			'<b>Calça de exemplo</b>',
 			'<b>Calça de exemplo</b>',
 			'<b>Fonte com problema: Calça de exemplo</b>',
-			'<b>Loja bloqueando o robô: Loja Exemplo</b>',
 			'<b>Loja fechou: Loja Exemplo</b>',
 			'<b>Loja reabriu: Loja Exemplo</b>',
 			'<b>Calça de exemplo</b>',
 			'<b>2 produtos</b>',
 			'<b>#0 Calça de exemplo</b>',
 		]);
-		expect(sent.map((m) => m.photoUrl !== undefined)).toEqual([
-			false,
-			true,
-			true,
-			false,
-			false,
-			false,
-			false,
-			false,
-			false,
-			false,
-			false,
-			false,
-		]);
+		expect(sent.map((m) => m.photoUrl !== undefined)).toEqual([false, true, true, false, false, false, false, false, false, false, false]);
 		expect(sent[4].html).toContain('nenhum tamanho em comum (antes: 40, 42, 44; agora: P, M, G)');
 		expect(sent[4].buttons?.at(-1)).toEqual([{ text: 'Manter', callbackData: 'keep:0' }]);
 		// Fonte com dois tamanhos: cada um com o seu estoque.
-		expect(sent[9].html).toContain('Tamanhos: M 4 unidades · G esgotado');
+		expect(sent[8].html).toContain('Tamanhos: M 4 unidades · G esgotado');
 		// O cartão do painel: a foto como prévia de link, para a mensagem poder ser editada no lugar.
-		expect(sent[11]).toMatchObject({ previewUrl: 'https://placehold.co/600x800.jpg' });
-		expect(sent[11]).not.toHaveProperty('photoUrl');
+		expect(sent[10]).toMatchObject({ previewUrl: 'https://placehold.co/600x800.jpg' });
+		expect(sent[10]).not.toHaveProperty('photoUrl');
 		expect((await handleRequest(request('/dev/telegram', { method: 'GET', token: TOKEN }), devEnv(), DEPS)).status).toBe(405);
 	});
 
