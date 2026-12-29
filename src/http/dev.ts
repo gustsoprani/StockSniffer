@@ -61,10 +61,10 @@ export async function handleDev(request: Request, env: DevEnv, pathname: string,
 	const id = Number(match[2]);
 	if (match[1] === 'store') {
 		if (!(await getStore(env.DB, id))) return notFound();
-		return Response.json(await deps.checker.checkStoreOne(id, deps.now()));
+		return Response.json(await deps.checker.checkStoreOne(id, deps.now(), 'dev'));
 	}
 	if (!(await getSource(env.DB, id))) return notFound();
-	return Response.json(await deps.checker.checkOne(id, deps.now()));
+	return Response.json(await deps.checker.checkOne(id, deps.now(), 'dev'));
 }
 
 async function isAuthorized(request: Request, token: string | undefined): Promise<boolean> {

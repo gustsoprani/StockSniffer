@@ -103,7 +103,17 @@ export async function getSourceByUrl(db: D1Database, url: string): Promise<Sourc
 /** O que as respostas do bot e a conferência diária usam da loja de cada fonte. */
 export type SourceStore = Pick<
 	Store,
-	'id' | 'name' | 'domain' | 'status' | 'statusSince' | 'blockStreak' | 'blockedUntil' | 'lastReadAt' | 'lastCheckedAt' | 'homeCheckedAt'
+	| 'id'
+	| 'name'
+	| 'domain'
+	| 'status'
+	| 'statusSince'
+	| 'nextCheckAt'
+	| 'blockStreak'
+	| 'blockedUntil'
+	| 'lastReadAt'
+	| 'lastCheckedAt'
+	| 'homeCheckedAt'
 >;
 
 export interface SourceWithStore extends Source {
@@ -116,7 +126,8 @@ export async function listSourcesWithStore(db: D1Database, productId?: number): 
 		.prepare(
 			`SELECT s.*, st.name AS store_name, st.domain AS store_domain, st.status AS store_status, st.status_since AS store_status_since,
 			   st.block_streak AS store_block_streak, st.blocked_until AS store_blocked_until, st.last_read_at AS store_last_read_at,
-			   st.last_checked_at AS store_last_checked_at, st.home_checked_at AS store_home_checked_at
+			   st.last_checked_at AS store_last_checked_at, st.home_checked_at AS store_home_checked_at,
+			   st.next_check_at AS store_next_check_at
 			 FROM sources s JOIN stores st ON st.id = s.store_id
 			 WHERE ?1 IS NULL OR s.product_id = ?1
 			 ORDER BY s.product_id, s.id`,
@@ -133,6 +144,7 @@ export async function listSourcesWithStore(db: D1Database, productId?: number): 
 				store_last_read_at: number | null;
 				store_last_checked_at: number | null;
 				store_home_checked_at: number | null;
+				store_next_check_at: number | null;
 			}
 		>();
 	return results.map((row) => ({
@@ -143,6 +155,7 @@ export async function listSourcesWithStore(db: D1Database, productId?: number): 
 			domain: row.store_domain,
 			status: row.store_status,
 			statusSince: row.store_status_since,
+			nextCheckAt: row.store_next_check_at,
 			blockStreak: row.store_block_streak,
 			blockedUntil: row.store_blocked_until,
 			lastReadAt: row.store_last_read_at,

@@ -210,7 +210,7 @@ describe('checkSource: headers no relatório', () => {
 		expect(semResposta).not.toHaveProperty('headers');
 	});
 
-	it('bloqueio na Shopify espera pelo menos o intervalo do módulo (1 h)', async () => {
+	it('bloqueio na Shopify espera 1 h, mais que o intervalo normal dela', async () => {
 		const { store, source } = await seed(env.DB);
 		await env.DB.prepare("UPDATE stores SET adapter_id = 'shopify' WHERE id = ?").bind(store.id).run();
 		const report = await checkSource(env.DB, source.id, NOW, deps(fakeFetcher({ status: 429, html: '' })));

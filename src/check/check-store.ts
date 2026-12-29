@@ -121,7 +121,7 @@ export async function checkStore(db: D1Database, storeId: number, now: number, d
 	// checadas.
 	const next =
 		home.verdict === 'blocked'
-			? storeBlockedUntil(1, now, random, adapter.checkIntervalMs, retryAfterMs(home.retryAfter, now))
+			? storeBlockedUntil(1, now, random, adapter.blockWaitMs, retryAfterMs(home.retryAfter, now))
 			: nextStoreCheckAt(now, random);
 	await rescheduleStoreCheck(db, storeId, next, now);
 	return { ...reading, change: 'none', nextCheckAt: next };

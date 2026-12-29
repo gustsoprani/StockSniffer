@@ -3,8 +3,12 @@
 	"name": "stock-sniffer",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-06-29",
+	// Issues junta por causa as exceções e os console.error. Ligado aqui porque o deploy desfaz o que foi ligado só no painel.
 	"observability": {
 		"enabled": true,
+		"issues": {
+			"enabled": true,
+		},
 	},
 	"upload_source_maps": true,
 	"compatibility_flags": ["nodejs_compat"],

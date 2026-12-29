@@ -45,6 +45,7 @@ export function source(overrides: Partial<SourceWithStore> = {}): SourceWithStor
 			domain: 'loja.example',
 			status: 'open',
 			statusSince: NOW - 30 * DAY,
+			nextCheckAt: null,
 			blockStreak: 0,
 			blockedUntil: null,
 			lastReadAt: null,

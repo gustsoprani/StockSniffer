@@ -12,6 +12,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:backup": "node scripts/backup-db.mjs",
     "cf-typegen": "wrangler types"
   },
   "devDependencies": {

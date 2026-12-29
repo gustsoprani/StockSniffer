@@ -26,7 +26,7 @@ export async function holdStore(
 	now: number,
 ): Promise<StoreBlock> {
 	const streak = store.blockStreak + 1;
-	const until = storeBlockedUntil(streak, now, random, adapter.checkIntervalMs, retryAfterMs(retryAfter, now));
+	const until = storeBlockedUntil(streak, now, random, adapter.blockWaitMs, retryAfterMs(retryAfter, now));
 	await blockStore(db, store.id, { streak, until });
 	return { streak, until };
 }

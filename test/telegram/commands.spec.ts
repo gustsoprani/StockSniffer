@@ -555,9 +555,10 @@ describe('/checar', () => {
 		const checkOne = s.ctx.checker.checkOne;
 		s.ctx.checker = {
 			...s.ctx.checker,
-			checkOne: async (id, now) => {
+			checkOne: async (id, now, origin) => {
+				expect(origin).toBe('bot');
 				nextBeforeCheck = (await getSource(env.DB, id))?.nextCheckAt;
-				return checkOne(id, now);
+				return checkOne(id, now, origin);
 			},
 		};
 

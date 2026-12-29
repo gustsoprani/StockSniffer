@@ -11,12 +11,13 @@ I built it for my own use, for a few Brazilian online shops. The bot messages an
 ## What it does
 
 - `/add <link>` in Telegram, or just pasting the link, shows a preview of the product (photo, prices, sizes) and asks which sizes to watch. One store link can watch several sizes, and the bot shows each of them with its own stock.
-- Each store link is checked about every 30 minutes. Low stock shortens the interval to 10 minutes. A sold-out size is checked every 2 hours by default (every 30 minutes on Uoou and Nuvemshop). Shopify stores are checked every hour, because some of them answer frequent checks with an anti-bot page. Failures back off up to 6 hours. A block puts the whole store on hold, and the scheduler checks none of its links until the wait ends. `/checar` and the panel's check button still visit it, and a reply takes the store off hold. The wait starts at the store's normal interval and doubles with each block in a row, up to 2 hours. A 429 with `Retry-After` waits at least as long as the store asks, up to 6 hours. The bot also checks a store's home page when it suspects the store has closed, and while it stays closed. If that page doesn't look open, the bot also reads one of the store's products, and a product page that opens is enough to treat the store as open. If the home page blocks the bot and the product doesn't open, a closed store goes on hold the same way. For an open store, only the next home page check waits, and its links keep their schedule.
+- Each store link is checked about every 30 minutes. Low stock shortens the interval to 10 minutes. A sold-out size is checked every 2 hours by default (every 30 minutes on Uoou, Nuvemshop and Shopify). Failures back off up to 6 hours. A block puts the whole store on hold, and the scheduler checks none of its links until the wait ends. `/checar` and the panel's check button still visit it, and a reply takes the store off hold. The wait starts at 30 minutes (one hour on Shopify, where some stores answer with an anti-bot page) and doubles with each block in a row, up to 2 hours. A 429 with `Retry-After` waits at least as long as the store asks, up to 6 hours. The bot also checks a store's home page when it suspects the store has closed, and while it stays closed. If that page doesn't look open, the bot also reads one of the store's products, and a product page that opens is enough to treat the store as open. If the home page blocks the bot and the product doesn't open, a closed store goes on hold the same way. For an open store, only the next home page check waits, and its links keep their schedule.
 - Alerts: target price reached, price drop of at least 3% from the price in the last alert (small drops add up, the sale price shows up with it, and a price that stays higher for a week becomes the new reference), size back in stock, low stock, a store link failing three times in a row, a store blocking the bot six times in a row (one alert per store, since those blocks come and go during the day), and a store closing or reopening.
 - If my size stays off the page for two days, usually because the store renamed it, the bot sends one alert with the sizes the page shows now. Tapping one switches the link to that size; "Keep" leaves it as it is.
 - A reading that doesn't match the previous one (no size in common, or the same sizes under new variant ids) sends no alert and saves nothing. On the third in a row, the new reading becomes the baseline and the bot says so, with the size buttons if my size is gone from the new grid. New ids get a second reading two to three minutes later, which is enough if it shows the same ones, because some stores recreate the product when they restock it. A big jump (the price falling by half or doubling, or the whole product selling out while my size was in stock) only counts after a second read, 2 to 3 minutes later, shows the same thing. If the second read shows a different jump, the bot waits for two reads in a row that match, for up to an hour, and then takes the current one.
 - If Telegram doesn't take an alert, the check keeps the old state, so the next check sees the same change and tries again. That next check comes early: 2, 4, 8, 16 and 32 minutes later, never past the normal interval, and never before the wait Telegram asks for when it rate-limits the bot.
-- A daily self-check at 9:00 (Brasília time) only sends a message when something is wrong: a store link the scheduler stopped checking, an alert still not sent after five tries, a store the bot hasn't been able to read for over a day, a link that redirects while the store's home page doesn't answer (so the bot can't tell whether the store closed), or Telegram failing to deliver to the webhook. On Mondays it sends a weekly summary instead, with the week's price and stock changes, each store's last check and any problems. The summary is silent when there are no problems. If the summary doesn't arrive, either the bot has stopped or Telegram didn't take the message.
+- A daily self-check at 9:00 (Brasília time) only sends a message when something is wrong: a store link the scheduler stopped checking, a closed store it stopped visiting, an alert still not sent after five tries, a store the bot hasn't been able to read for over a day, a link that redirects while the store's home page doesn't answer (so the bot can't tell whether the store closed), or Telegram failing to deliver to the webhook. On Mondays it sends a weekly summary instead, with the week's price and stock changes, each store's last check and any problems. The summary is silent when there are no problems. The first summary of each month reminds me to back up the database.
+- Every 10 minutes the bot pings an outside monitor ([healthchecks.io](https://healthchecks.io)), which e-mails me if the pings stop for an hour. The ping goes out as a failure when two checks in a row find a link nobody is visiting or an alert that won't send, so I hear about it even if Telegram is the part that broke. It carries counts only, never a store or product name.
 - `/lista` opens a single message that works as a panel: one page of products at a time, and tapping one turns the same message into its card, with check, history, pause and remove buttons.
 - Other commands: `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
 
@@ -43,6 +44,7 @@ flowchart LR
     DO --> D1[(D1)]
     W --> D1
     DO -- alerts --> TG
+    DO -- ping every 10 min --> HC[healthchecks.io]
 ```
 
 The Worker is thin. It answers `/health`, receives the Telegram webhook (checked against a secret header and my chat id) and forwards the cron tick to the `Checker` Durable Object. Telegram sends an update again when the reply is slow, which can happen during `/add`, so the webhook records each update id in D1 and runs a command only once. The checker picks up to three store links that are due, fetches them, parses them with the store's module, writes a snapshot and decides which alerts to send.
@@ -78,7 +80,7 @@ A store that is not in any module's domain list is recognized from its page (`de
 | Store links   |                              | about 90 at one check every 30 minutes             |
 | D1 reads      | 5 million rows a day         | grows with price history; the first limit to watch |
 | D1 writes     | 100,000 rows a day           | low, because of the snapshot rule above            |
-| Worker bundle | 64 MiB uncompressed          | about 180 KB, 48 KB compressed                     |
+| Worker bundle | 64 MiB uncompressed          | about 195 KB, 51 KB compressed                     |
 
 ## Running locally
 
@@ -100,17 +102,25 @@ npm run typecheck
 npm run format:check
 ```
 
+## Monitor and backup
+
+Both are optional and only make sense in production.
+
+For the outside monitor, create a check on healthchecks.io with a 10 minute period and a 1 hour grace time, then store its ping URL as a secret with `npx wrangler secret put HEALTHCHECK_URL`. Without the secret, the bot pings nothing.
+
+`npm run db:backup` exports the production D1 to `local/`, which Git ignores, then restores the file into an empty local database and prints how many rows came back. D1's own Time Travel only goes back 7 days on the free plan.
+
 ## CI/CD
 
 [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) runs on every pull request and on every push to `main`: typecheck, Prettier, tests, and a `wrangler deploy --dry-run` that catches build errors and prints the bundle size. The 64 MiB limit itself is only enforced by Cloudflare on the real deploy.
 
-A push to `main` also deploys, in the `production` environment, which holds the Cloudflare secrets and only accepts `main`. Before deploying, it lists the migrations already applied to the remote D1 and runs [`scripts/check-migrations.mjs`](scripts/check-migrations.mjs). A pending migration with `DROP`, `DELETE`, `TRUNCATE`, `RENAME`, `UPDATE` or `REPLACE` stops the deploy; those are applied by hand. For safe ones, the job prints a D1 Time Travel bookmark first, then applies the migrations, then deploys the Worker.
+A push to `main` also deploys, in the `production` environment, which holds the Cloudflare secrets and only accepts `main`. Before deploying, it lists the migrations already applied to the remote D1 and runs [`scripts/check-migrations.mjs`](scripts/check-migrations.mjs). A pending migration with `DROP`, `DELETE`, `TRUNCATE`, `RENAME`, `UPDATE` or `REPLACE` stops the deploy; those are applied by hand. For safe ones, the job prints a D1 Time Travel bookmark first, then applies the migrations, then deploys the Worker, tagged with the commit.
 
 ## Adding a store module
 
 1. Save the page of a product you don't track (or the store's product JSON) to `test/fixtures/raw/`, which Git ignores.
 2. Reduce it to a small fixture with only what the parser reads, and replace names, ids, prices and dates (see `scripts/reduce-*-fixture.mjs` and `scripts/fixture-rules.mjs`). A test fails if a fixture still has a value that looks real.
-3. Write `src/stores/<platform>.ts` implementing `StoreAdapter` from [`src/stores/types.ts`](src/stores/types.ts): `isProductPage`, `parse`, and optionally `detect`, `dataUrl`, `detectClosed`, `soldOutIntervalMs` and `checkIntervalMs`.
+3. Write `src/stores/<platform>.ts` implementing `StoreAdapter` from [`src/stores/types.ts`](src/stores/types.ts): `isProductPage`, `parse`, and optionally `detect`, `dataUrl`, `detectClosed`, `soldOutIntervalMs`, `checkIntervalMs` and `blockWaitMs`.
 4. Add it to `ADAPTERS` in [`src/stores/registry.ts`](src/stores/registry.ts) and write the tests in `test/stores/`.
 
 The bot only sees what an anonymous visitor sees. Modules never use store accounts, tokens or invite links.

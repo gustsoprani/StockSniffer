@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDate, formatDateTime, formatDuration, weekdayInSaoPaulo } from '../../src/lib/time';
+import { dayOfMonthInSaoPaulo, formatDate, formatDateTime, formatDuration, weekdayInSaoPaulo } from '../../src/lib/time';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -33,6 +33,13 @@ describe('weekdayInSaoPaulo', () => {
 	it('segue o dia de Brasília perto da meia-noite UTC', () => {
 		// Terça 01/12 às 01:00 UTC ainda é segunda 30/11 às 22:00 em Brasília.
 		expect(weekdayInSaoPaulo(Date.UTC(2026, 11, 1, 1, 0))).toBe(1);
+	});
+});
+
+describe('dayOfMonthInSaoPaulo', () => {
+	it('dia do mês em Brasília, também perto da meia-noite UTC', () => {
+		expect(dayOfMonthInSaoPaulo(Date.UTC(2027, 0, 4, 12, 0))).toBe(4);
+		expect(dayOfMonthInSaoPaulo(Date.UTC(2027, 0, 1, 2, 0))).toBe(31);
 	});
 });
 

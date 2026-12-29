@@ -16,7 +16,7 @@ import {
 import type { Outcome, SourceState } from '../db/types';
 
 /** O que decide a próxima checagem: o estado do meu tamanho, ou as falhas seguidas, já contando a atual. */
-export type CheckSummary = { outcome: 'ok'; state: SourceState } | { outcome: Exclude<Outcome, 'ok'>; failCount: number };
+export type CheckSummary = { outcome: 'ok'; state: SourceState } | { outcome: Exclude<Outcome, 'ok' | 'blocked'>; failCount: number };
 
 /**
  * Intervalo até a próxima checagem, antes da variação aleatória (seção 7.1 do
@@ -35,12 +35,6 @@ export function baseInterval(summary: CheckSummary, soldOutIntervalMs = SOLD_OUT
 			return CLOSED_STORE_INTERVAL_MS;
 		case 'product_removed':
 			return backoff(summary.failCount, REMOVED_BACKOFF_MAX_MS);
-		// Bloqueado pela loja (`failCount` é a contagem da loja, v2.7): voltar antes do intervalo normal só insiste
-		// mais. A espera começa nele (1 h na Shopify, 30 min no padrão) e dobra até o teto de 2 h (v2.10).
-		case 'blocked': {
-			const start = Math.max(FAILURE_BACKOFF_START_MS, checkIntervalMs);
-			return backoff(summary.failCount, Math.max(STORE_BLOCK_MAX_MS, start), start);
-		}
 		default:
 			return backoff(summary.failCount, FAILURE_BACKOFF_MAX_MS);
 	}
@@ -82,18 +76,18 @@ export function notifyRetryAt(attempts: number, normalAt: number, now: number, r
 
 /**
  * Fim da espera de uma loja que bloqueou o robô, na tentativa `streak` (1 na
- * primeira). A espera começa no intervalo normal do módulo (`checkIntervalMs`)
- * e dobra até o teto de 2 h (STORE_BLOCK_MAX_MS); se a loja pediu mais
+ * primeira). A espera começa em `firstWaitMs`, que vem do módulo quando ele
+ * define, e dobra até o teto de 2 h (STORE_BLOCK_MAX_MS); se a loja pediu mais
  * (`askedMs`, do Retry-After), espera o que ela pediu, até 6 h.
  */
 export function storeBlockedUntil(
 	streak: number,
 	now: number,
 	random: () => number,
-	checkIntervalMs?: number,
+	firstWaitMs = CHECK_INTERVAL_MS,
 	askedMs: number | null = null,
 ): number {
-	const backoffAt = nextCheckAt({ outcome: 'blocked', failCount: streak }, now, random, undefined, checkIntervalMs);
+	const backoffAt = now + withJitter(backoff(streak, STORE_BLOCK_MAX_MS, firstWaitMs), random);
 	return askedMs === null ? backoffAt : Math.max(backoffAt, now + Math.min(askedMs, FAILURE_BACKOFF_MAX_MS));
 }
 

@@ -25,7 +25,7 @@ const MINUTE = 60 * 1000;
  * uma fonte gasta até 8 buscas externas: a página, 5 redirecionamentos e o alerta,
  * que pode ir com foto e, se a foto falhar, de novo só com o texto. A da home
  * gasta até 13, porque pode ler também uma peça (v2.19), mais um alerta para
- * cada outro link com problema. O limite é de 50 por chamada.
+ * cada outro link com problema. O sinal de vida soma uma. O limite é de 50 por chamada.
  */
 export const SOURCES_PER_RUN = 3;
 
@@ -61,12 +61,16 @@ export const UOOU_SOLD_OUT_INTERVAL_MS = 30 * MINUTE;
 export const NUVEMSHOP_SOLD_OUT_INTERVAL_MS = 30 * MINUTE;
 
 /**
- * Shopify, com o meu tamanho disponível ou esgotado. Algumas lojas Shopify
- * respondem 429 com página anti-robô quando a checagem é frequente, então
- * elas ficam com 1 h nos dois casos (decisão de 14/12).
+ * Shopify, com o meu tamanho disponível ou esgotado. Era 1 h, porque algumas
+ * lojas Shopify respondem 429 com página anti-robô. O bloqueio parece vir da
+ * saída compartilhada dos Workers, e não do ritmo das visitas. Se, com 30 min,
+ * mais de 20% das visitas voltarem bloqueadas, o certo é voltar para 1 h.
  */
-export const SHOPIFY_CHECK_INTERVAL_MS = 60 * MINUTE;
-export const SHOPIFY_SOLD_OUT_INTERVAL_MS = 60 * MINUTE;
+export const SHOPIFY_CHECK_INTERVAL_MS = 30 * MINUTE;
+export const SHOPIFY_SOLD_OUT_INTERVAL_MS = 30 * MINUTE;
+
+/** Primeira espera de uma loja Shopify que bloqueou o robô. Separada do intervalo, para a visita mais frequente não virar insistência. */
+export const SHOPIFY_BLOCK_WAIT_MS = 60 * MINUTE;
 
 /** Espera depois da primeira falha; dobra a cada falha seguida, até FAILURE_BACKOFF_MAX_MS. */
 export const FAILURE_BACKOFF_START_MS = 15 * MINUTE;
@@ -74,7 +78,7 @@ export const FAILURE_BACKOFF_MAX_MS = 6 * 60 * MINUTE;
 
 /**
  * Teto da espera de uma loja que bloqueou o robô (decisão de 20/12). A espera
- * começa no intervalo do módulo e dobra até aqui. Em dezembro, a Shopify
+ * começa em 30 min, ou no `blockWaitMs` do módulo, e dobra até aqui. Em dezembro, a Shopify
  * bloqueava mais ou menos 60% das visitas, também depois de 5 a 6 h parada:
  * esperar mais não diminuía o bloqueio, só tirava as chances de leitura. Um
  * `Retry-After` maior ainda vale, até FAILURE_BACKOFF_MAX_MS.
@@ -195,6 +199,13 @@ export const STORE_UNREAD_ALERT_MS = 24 * 60 * MINUTE;
 
 /** Erro de entrega do webhook mais novo que isto entra no aviso. */
 export const HEALTH_WEBHOOK_ERROR_WINDOW_MS = 24 * 60 * MINUTE;
+
+/**
+ * Sinal de vida: de quantos em quantos minutos o robô chama o vigia externo.
+ * Tem que ser igual ao período configurado no vigia, e dividir 60 sem resto.
+ */
+export const HEARTBEAT_EVERY_MINUTES = 10;
+export const HEARTBEAT_TIMEOUT_MS = 10_000;
 
 /** Tempo máximo de um envio ao Telegram. */
 export const TELEGRAM_TIMEOUT_MS = 10_000;
