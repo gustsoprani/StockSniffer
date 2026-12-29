@@ -5,12 +5,14 @@ import { LIST_PAGE_SIZE, PENDING_ACTION_TTL_MS, RESERVATION_MS } from '../../src
 import { openAlert } from '../../src/db/alerts';
 import { getProduct, setProductActive } from '../../src/db/products';
 import { insertSnapshot } from '../../src/db/snapshots';
-import { getSource } from '../../src/db/sources';
+import { getSource, listSourcesWithStore } from '../../src/db/sources';
 import { blockStore, getStore } from '../../src/db/stores';
 import type { PageFetcher } from '../../src/fetcher';
 import { type BotContext, handleUpdate } from '../../src/telegram/commands';
 import type { InlineButton } from '../../src/telegram/client';
+import type { Snapshot } from '../../src/db/types';
 import { HISTORY_READ_LIMIT } from '../../src/telegram/product-actions';
+import { historyMessage } from '../../src/telegram/views/product';
 import { NOW, createProduct, createSource, seed } from '../db/helpers';
 import partial from '../fixtures/uoou-produto-parcial.html?raw';
 import { CHAT_ID, callbackUpdate, fakeBot, messageUpdate } from './helpers';
@@ -167,8 +169,8 @@ describe('/lista: painel', () => {
 		await run(`/status ${product.id}`);
 		const lines = sent[1].html.split('\n');
 		expect(lines).toContain('Loja bloqueando o robô até 30/11 às 09:40 (1 tentativa bloqueada; última leitura em 30/11 às 09:00)');
-		expect(lines).toContain('Última checagem: 30/11 às 09:10 (robô bloqueado)');
-		expect(lines).toContain('Próxima checagem: 30/11 às 09:40');
+		// O relógio do teste está em 09:00, mas o dia é o mesmo: basta a hora.
+		expect(lines).toContain('Última tentativa às 09:10: robô bloqueado · próxima às 09:40');
 	});
 
 	it('loja em espera por causa de outra peça: a peça lida antes também fica com problema, até a espera acabar', async () => {
@@ -191,7 +193,7 @@ describe('/lista: painel', () => {
 		const { run, sent, ctx } = setup();
 		ctx.now = NOW + 24 * HOUR;
 		await run(`/status ${product.id}`);
-		expect(sent[0].html).toContain('Última checagem: 30/11 às 09:10 (robô bloqueado)');
+		expect(sent[0].html).toContain('Última tentativa em 30/11 às 09:10: robô bloqueado');
 		expect(sent[0].html).not.toContain('bloqueando o robô até');
 	});
 
@@ -207,8 +209,8 @@ describe('/lista: painel', () => {
 
 		const { run, sent } = setup();
 		await run(`/status ${product.id}`);
-		const nextLines = sent[0].html.split('\n').filter((line) => line.startsWith('Próxima checagem'));
-		expect(nextLines).toEqual(['Próxima checagem: 30/11 às 09:20', 'Próxima checagem: 30/11 às 09:20']);
+		const nextLines = sent[0].html.split('\n').filter((line) => line.includes('próxima'));
+		expect(nextLines).toEqual(['Última tentativa às 08:50: robô bloqueado · próxima às 09:20', 'Ainda não checada · próxima às 09:20']);
 	});
 
 	it('última checagem com erro: problema, com o último preço conhecido', async () => {
@@ -350,7 +352,7 @@ describe('/lista: painel', () => {
 		await s.click(`pp:${product.id}:0`);
 		expect((await getProduct(env.DB, product.id))?.active).toBe(false);
 		expect(s.texts[0].message.buttons?.[3][0]).toEqual({ text: 'Retomar', callbackData: `pp:${product.id}:0` });
-		expect(s.texts[0].message.html).toContain('Tamanho 42 · sem preço-alvo · pausado');
+		expect(s.texts[0].message.html).toContain('<b>Loja Exemplo</b> · tamanho 42 · sem preço-alvo · pausado');
 		expect(s.answers[0].text).toBe('Pausado: Calça de teste');
 
 		await s.click(`pp:${product.id}:0`);
@@ -372,7 +374,7 @@ describe('/lista: painel', () => {
 			'',
 		]);
 		expect(lines[3]).toBe(`<b>#${product.id} Calça de teste</b>`);
-		expect(lines).toContain('Última checagem: 30/11 às 09:00 (ok)');
+		expect(lines).toContain('Checada às 09:00 · próxima às 09:10');
 	});
 
 	it('Checar com a loja bloqueando: visita mesmo assim e diz o que aconteceu', async () => {
@@ -399,6 +401,7 @@ describe('/lista: painel', () => {
 		const s = setup();
 		await s.click(`ph:${product.id}:2`);
 		expect(s.texts[0].message.html.split('\n')[0]).toBe(`<b>Histórico: #${product.id} Calça de teste</b>`);
+		expect(s.texts[0].message.richHtml).toContain('<table compact striped>');
 		expect(s.texts[0].message.buttons).toEqual([[{ text: '‹ Voltar', callbackData: `pv:${product.id}:2` }]]);
 	});
 
@@ -445,7 +448,7 @@ describe('/lista: painel', () => {
 		expect(s.texts[0].message.html).toContain(`<b>Remover #${product.id} Calça de teste?</b>`);
 		expect(s.texts[0].message.buttons).toEqual([
 			[
-				{ text: 'Remover', callbackData: `px:${product.id}:0` },
+				{ text: 'Remover', callbackData: `px:${product.id}:0`, style: 'danger' },
 				{ text: 'Cancelar', callbackData: `pv:${product.id}:0` },
 			],
 		]);
@@ -476,17 +479,13 @@ describe('/status', () => {
 		expect(sent[0].html).toBe(
 			[
 				`<b>#${product.id} Calça de teste</b>`,
-				'Tamanho 42 · sem preço-alvo',
-				'Cadastrado em 30/11 às 09:00',
+				'<b>Loja Exemplo</b> · tamanho 42 · sem preço-alvo',
 				'',
-				'<b>Loja Exemplo</b> · tamanho 42',
-				'Pix: R$ 190,00',
-				'Cartão: R$ 200,00',
-				'De: R$ 235,30',
-				'Preço de referência: R$ 190,00 no Pix',
-				'Meu tamanho: 2 unidades',
-				'Última checagem: 30/11 às 09:00 (ok)',
-				'Próxima checagem: 30/11 às 09:10',
+				'<b>2 unidades</b>',
+				'Pix R$ 190,00 · cartão R$ 200,00',
+				'De R$ 235,30',
+				'',
+				'Checada às 09:00 · próxima às 09:10',
 				'Alertas ativos: estoque baixo',
 			].join('\n'),
 		);
@@ -499,6 +498,66 @@ describe('/status', () => {
 		]);
 	});
 
+	it('preço de referência só quando é diferente do preço de agora, e do mesmo tipo dele', async () => {
+		const { product, source } = await seed(env.DB);
+		await checkAtNow(source.id);
+		const { run, sent } = setup();
+		const reference = async (set: string) => {
+			await env.DB.prepare(`UPDATE sources SET ${set} WHERE id = ?`).bind(source.id).run();
+			await run(`/status ${product.id}`);
+			return sent
+				.at(-1)
+				?.html.split('\n')
+				.find((line) => line.startsWith('Preço de referência'));
+		};
+		expect(await reference('anchor_pix_cents = 21000, anchor_card_cents = 22000')).toBe('Preço de referência: R$ 210,00 no Pix');
+		expect(await reference('anchor_pix_cents = 19000')).toBeUndefined();
+		expect(await reference('pix_price_cents = NULL')).toBe('Preço de referência: R$ 220,00 no cartão');
+		expect(await reference('anchor_card_cents = NULL')).toBeUndefined();
+	});
+
+	it('com dois links, cada um tem a sua loja e o seu tamanho, e o preço-alvo fica no topo', async () => {
+		const { product, store, source } = await seed(env.DB);
+		await createSource(
+			env.DB,
+			{ productId: product.id, storeId: store.id, url: 'https://www.loja-exemplo.com.br/produto/outra', sizeLabel: 'M' },
+			NOW,
+		);
+		await checkAtNow(source.id);
+		await env.DB.batch([
+			env.DB.prepare('UPDATE products SET target_price_cents = 18000'),
+			env.DB.prepare("UPDATE sources SET active = 0 WHERE size_label = 'M'"),
+			env.DB.prepare('UPDATE sources SET available = 0, list_price_cents = NULL, pix_price_cents = NULL WHERE id = ?').bind(source.id),
+			env.DB.prepare('DELETE FROM alerts'),
+		]);
+		const { run, sent } = setup();
+		await run(`/status ${product.id}`);
+		expect(sent[0].html).toBe(
+			[
+				`<b>#${product.id} Calça de teste</b>`,
+				'alvo R$ 180,00',
+				'',
+				'<b>Loja Exemplo</b> · tamanho 42',
+				'<b>Esgotado</b>',
+				'Cartão R$ 200,00',
+				'',
+				'Checada às 09:00 · próxima às 09:10',
+				'',
+				'<b>Loja Exemplo</b> · tamanho M · fonte pausada',
+				'Ainda não checada',
+			].join('\n'),
+		);
+	});
+
+	it('peça vencida na fila', async () => {
+		const { product, source } = await seed(env.DB);
+		await checkAtNow(source.id);
+		const s = setup();
+		s.ctx.now = NOW + 10 * MINUTE;
+		await s.run(`/status ${product.id}`);
+		expect(s.sent[0].html).toContain('Checada às 09:00 · próxima na fila agora');
+	});
+
 	it('fonte com falha mostra o erro; produto pausado ganha o botão Retomar', async () => {
 		const { product, source } = await seed(env.DB);
 		await checkSource(env.DB, source.id, NOW, { fetcher: fixtureFetcher(BROKEN), random: () => 0.5 });
@@ -507,10 +566,10 @@ describe('/status', () => {
 		const { run, sent } = setup();
 		await run(`/status #${product.id}`);
 		const html = sent[0].html;
-		expect(html).toContain('Última checagem: 30/11 às 09:00 (o módulo não conseguiu ler a página, 1 falha)');
+		expect(html).toContain('Última tentativa às 09:00: o módulo não conseguiu ler a página, 1 falha\n');
 		expect(html).toMatch(/\nErro: .+/);
-		expect(html).not.toContain('Próxima checagem');
-		expect(html).not.toContain('Pix:');
+		expect(html).not.toContain('próxima');
+		expect(html).not.toContain('Pix');
 		expect(sent[0].photoUrl).toBeUndefined();
 		expect(sent[0].buttons?.[0][1]).toEqual({ text: 'Retomar', callbackData: `resume:${product.id}` });
 	});
@@ -541,11 +600,12 @@ describe('fonte com mais de um tamanho', () => {
 		const s = setup();
 		await s.run(`/status ${product.id}`);
 		const status = s.sent[0].html.split('\n');
-		expect(status).toContain('Meus tamanhos: 42 2 unidades · 48 3 unidades');
+		expect(status).toContain('<b>42 2 unidades · 48 3 unidades</b>');
 		expect(status.some((line) => line.startsWith('Meu tamanho:'))).toBe(false);
 
 		await s.run(`/historico ${product.id}`);
 		expect(s.sent[1].html).toContain('30/11 às 09:00 · 42 2 unidades · 48 3 unidades · Pix R$ 190,00 · cartão R$ 200,00');
+		expect(s.sent[1].richHtml).toContain('<td align="left">42 2 un.<br>48 3 un.</td>');
 	});
 
 	it('o /checar mostra cada tamanho', async () => {
@@ -636,7 +696,7 @@ describe('/historico', () => {
 		const older = lines.indexOf('30/11 às 09:00 · 2 unidades · Pix R$ 190,00 · cartão R$ 200,00');
 		expect(newer).toBeGreaterThan(0);
 		expect(older).toBeGreaterThan(newer);
-		expect(lines.at(-1)).toMatch(/^Menor preço desde o início: Pix R\$ [\d.,]+ · cartão R\$ 188,00$/);
+		expect(lines.at(-1)).toMatch(/^Menor preço: Pix R\$ [\d.,]+ · cartão R\$ 188,00$/);
 	});
 
 	describe('períodos', () => {
@@ -717,6 +777,64 @@ describe('/historico', () => {
 				'01/12 às 09:00 · esgotado · cartão R$ 200,00',
 				'até 30/11 · 2 unidades · cartão R$ 200,00',
 			]);
+		});
+	});
+
+	describe('tabela', () => {
+		const snapshot = (hours: number, overrides: Partial<Snapshot>): Snapshot => ({
+			id: 0,
+			sourceId: 0,
+			checkedAt: NOW + hours * HOUR,
+			priceCents: 120000,
+			pixPriceCents: null,
+			listPriceCents: null,
+			available: true,
+			stock: null,
+			sizes: [],
+			...overrides,
+		});
+		/** As células de cada linha, sem as tags. */
+		const cells = (html: string) =>
+			[...html.matchAll(/<tr>(.*?)<\/tr>/g)].map(([, row]) => [...row.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/g)].map(([, text]) => text));
+
+		async function history(snapshots: Snapshot[], name = 'Calça de teste') {
+			const { product, source } = await seed(env.DB);
+			const [loaded] = await listSourcesWithStore(env.DB, product.id);
+			expect(loaded.id).toBe(source.id);
+			const lowest = { lowestPixCents: null, lowestCardCents: 120000, recentPixCents: null, recentCardCents: null };
+			return historyMessage({ ...product, id: 7, name }, [{ source: loaded, snapshots, truncated: false, lowest }]);
+		}
+
+		it('título, loja, uma linha por período com os preços à direita e o menor preço', async () => {
+			const { richHtml = '' } = await history(
+				[snapshot(1, { stock: 2, pixPriceCents: 114000 }), snapshot(0, { available: false })],
+				'A & B',
+			);
+			expect(richHtml).toBe(
+				[
+					'<p><b>Histórico: #7 A &amp; B</b></p><p><b>Loja Exemplo</b> · tamanho 42</p><table compact striped>',
+					'<tr><th align="left">Período</th><th align="left">Estoque</th><th align="right">Pix</th><th align="right">Cartão</th></tr>',
+					'<tr><td align="left">30/11 às 10:00</td><td align="left">2 un.</td><td align="right">1.140,00</td><td align="right">1.200,00</td></tr>',
+					'<tr><td align="left">30/11 às 09:00</td><td align="left">esgotado</td><td align="right">-</td><td align="right">1.200,00</td></tr>',
+					'</table><p>Menor preço: cartão R$ 1.200,00</p>',
+				].join(''),
+			);
+		});
+
+		it('loja sem preço no Pix não tem a coluna; sem a contagem, o estoque é "disponível"', async () => {
+			expect(cells((await history([snapshot(0, {})])).richHtml ?? '')).toEqual([
+				['Período', 'Estoque', 'Cartão'],
+				['30/11 às 09:00', 'disponível', '1.200,00'],
+			]);
+		});
+
+		it('só os 10 períodos mais novos', async () => {
+			const snapshots = Array.from({ length: 12 }, (_, i) => snapshot(-i, { stock: 1 + (i % 2) }));
+			expect(cells((await history(snapshots)).richHtml ?? '')).toHaveLength(11);
+		});
+
+		it('sem nenhum registro, vai só o texto', async () => {
+			expect(await history([])).not.toHaveProperty('richHtml');
 		});
 	});
 
@@ -882,16 +1000,22 @@ describe('/alvo', () => {
 		const s = setup();
 		await s.run(`/alvo ${product.id}`);
 		await s.run('barato');
+		// Foto ou figurinha: chega sem texto.
+		await s.run('');
 		await s.run('189,90');
 		await s.run('199,90');
 		expect(s.sent.map((m) => m.html)).toEqual([
 			`Qual o preço-alvo de #${product.id} Calça de teste (hoje sem alvo)? Mande o valor, como 189,90, ou off para tirar.`,
 			'Preço inválido: barato. Mande de novo, como 189,90, ou /cancelar para desistir.',
+			'Mande o preço-alvo em texto, como 189,90, ou /cancelar para desistir.',
 			`Preço-alvo de #${product.id} Calça de teste: R$ 189,90. Vale a partir da próxima checagem.`,
 			// Respondida a pergunta, texto solto volta a não ser entendido.
 			'Não entendi. O /ajuda mostra os comandos.',
 		]);
 		expect((await getProduct(env.DB, product.id))?.targetPriceCents).toBe(18990);
+		// O campo de resposta abre nas perguntas, e não na confirmação.
+		const open = '189,90, ou off para tirar';
+		expect(s.sent.map((m) => m.replyPlaceholder)).toEqual([open, open, open, undefined, undefined]);
 	});
 
 	it('pela escolha por botão também pergunta o valor', async () => {
@@ -977,7 +1101,7 @@ describe('/remover e botões', () => {
 		expect(s.sent[0].html).toContain(`<b>Remover #${product.id} Calça de teste?</b>`);
 		expect(s.sent[0].buttons).toEqual([
 			[
-				{ text: 'Remover', callbackData: `remove:${product.id}` },
+				{ text: 'Remover', callbackData: `remove:${product.id}`, style: 'danger' },
 				{ text: 'Cancelar', callbackData: `cancel:${product.id}` },
 			],
 		]);

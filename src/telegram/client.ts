@@ -4,11 +4,17 @@
  */
 import { TELEGRAM_TIMEOUT_MS } from '../config';
 
-export type InlineButton = { text: string; url: string } | { text: string; callbackData: string };
+/** `style: 'danger'` deixa o botão vermelho. Só para o toque que apaga algo e não tem volta. */
+export type InlineButton = { text: string; url: string } | { text: string; callbackData: string; style?: 'danger' };
 
 export interface TelegramMessage {
 	/** Texto no HTML do Telegram (`parse_mode: HTML`): só algumas tags, e `&`, `<` e `>` escapados. */
 	html: string;
+	/**
+	 * A mesma mensagem com tabela, no formato rico do Telegram: outro conjunto de
+	 * tags, começando por um `<p>`. Se o Telegram recusar, vai o `html`.
+	 */
+	richHtml?: string;
 	/** Linhas de botões abaixo da mensagem. */
 	buttons?: InlineButton[][];
 	/**
@@ -22,6 +28,11 @@ export interface TelegramMessage {
 	 * painel do /lista). Se o Telegram não montar a prévia, fica só o texto.
 	 */
 	previewUrl?: string;
+	/**
+	 * Abre o campo de resposta no celular, com este texto de exemplo (até 64
+	 * caracteres). Para perguntas sem botões: o Telegram aceita um ou outro.
+	 */
+	replyPlaceholder?: string;
 	/** Chega sem som nem vibração (`disable_notification`). */
 	silent?: boolean;
 }
@@ -51,8 +62,11 @@ export const CAPTION_MAX_LENGTH = 1024;
 /** O teste local usa o mesmo chat da produção. Sem a marca, um aviso do banco local passaria por um de verdade. */
 const TEST_MARK = '[teste] ';
 
-function withMark<T extends { html: string }>(message: T, { testing }: TelegramConfig): T {
-	return testing ? { ...message, html: `${TEST_MARK}${message.html}` } : message;
+function withMark<T extends { html: string; richHtml?: string }>(message: T, { testing }: TelegramConfig): T {
+	if (!testing) return message;
+	const { html, richHtml } = message;
+	// No formato rico, texto fora de um parágrafo viraria um bloco à parte: a marca entra no primeiro.
+	return { ...message, html: `${TEST_MARK}${html}`, ...(richHtml && { richHtml: richHtml.replace(/^<p>/, `<p>${TEST_MARK}`) }) };
 }
 
 interface TelegramConfig {
@@ -69,7 +83,7 @@ export function telegramNotifier(config: TelegramConfig): Notifier {
 	const { chatId } = config;
 	return async (original) => {
 		const message = withMark(original, config);
-		const markup = message.buttons && { reply_markup: inlineKeyboard(message.buttons) };
+		const markup = replyMarkup(message);
 		const silent = message.silent && { disable_notification: true };
 		if (message.photoUrl && message.html.length <= CAPTION_MAX_LENGTH) {
 			try {
@@ -89,15 +103,33 @@ export function telegramNotifier(config: TelegramConfig): Notifier {
 				console.warn({ message: 'foto recusada pelo Telegram', photoUrl: message.photoUrl, error: e.message });
 			}
 		}
-		await callApi(config, 'sendMessage', {
-			chat_id: chatId,
-			text: message.html,
-			parse_mode: 'HTML',
-			link_preview_options: linkPreview(message),
-			...markup,
-			...silent,
-		});
+		await richOrText(
+			message,
+			(rich) => callApi(config, 'sendRichMessage', { chat_id: chatId, ...rich, ...markup, ...silent }),
+			(text) => callApi(config, 'sendMessage', { chat_id: chatId, ...text, ...markup, ...silent }),
+		);
 	};
+}
+
+/**
+ * Com `richHtml`, tenta o formato rico; sem ele, ou se o Telegram o recusar
+ * (400), manda o texto. Outros erros derrubariam o texto também e sobem direto.
+ */
+async function richOrText(
+	message: TelegramMessage,
+	sendRich: (content: Record<string, unknown>) => Promise<void>,
+	sendText: (content: Record<string, unknown>) => Promise<void>,
+): Promise<void> {
+	if (message.richHtml) {
+		try {
+			// Sem a detecção, um nome de peça com cara de link ou de @usuário fica como texto.
+			return await sendRich({ rich_message: { html: message.richHtml, skip_entity_detection: true } });
+		} catch (e) {
+			if (!(e instanceof TelegramError && e.status === 400) || isNotModified(e)) throw e;
+			console.warn({ message: 'formato rico recusado pelo Telegram', error: e.message });
+		}
+	}
+	await sendText({ text: message.html, parse_mode: 'HTML', link_preview_options: linkPreview(message) });
 }
 
 /** Sem `previewUrl`, nenhuma prévia: os links do texto (a URL da loja no aviso de página desconhecida) não viram cartão. */
@@ -159,21 +191,23 @@ export function telegramBot(config: TelegramConfig): TelegramBot {
 			callApi(config, 'answerCallbackQuery', { callback_query_id: callbackQueryId, ...(text && { text }) }),
 		editButtons: (messageId, buttons) =>
 			callApi(config, 'editMessageReplyMarkup', { chat_id: config.chatId, message_id: messageId, reply_markup: inlineKeyboard(buttons) }),
-		editText: (messageId, message) =>
-			callApi(config, 'editMessageText', {
-				chat_id: config.chatId,
-				message_id: messageId,
-				text: withMark(message, config).html,
-				parse_mode: 'HTML',
-				link_preview_options: linkPreview(message),
-				reply_markup: inlineKeyboard(message.buttons ?? []),
-			}).catch((e: unknown) => {
+		editText: (messageId, message) => {
+			const edit = (content: Record<string, unknown>) =>
+				callApi(config, 'editMessageText', {
+					chat_id: config.chatId,
+					message_id: messageId,
+					...content,
+					reply_markup: inlineKeyboard(message.buttons ?? []),
+				});
+			return richOrText(withMark(message, config), edit, edit).catch((e: unknown) => {
 				if (!isNotModified(e)) throw e;
-			}),
+			});
+		},
 	};
 }
 
-type ApiMethod = 'sendMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup' | 'editMessageText' | 'getWebhookInfo';
+type ApiMethod =
+	'sendMessage' | 'sendRichMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup' | 'editMessageText' | 'getWebhookInfo';
 
 /** Chama um método do Bot API e devolve o `result` da resposta. */
 async function callApi<T = void>(
@@ -216,12 +250,18 @@ async function callApi<T = void>(
 	}
 }
 
+function replyMarkup({ buttons, replyPlaceholder }: TelegramMessage) {
+	if (buttons) return { reply_markup: inlineKeyboard(buttons) };
+	return replyPlaceholder && { reply_markup: { force_reply: true, input_field_placeholder: replyPlaceholder } };
+}
+
 function inlineKeyboard(buttons: InlineButton[][]) {
 	return { inline_keyboard: buttons.map((row) => row.map(toApiButton)) };
 }
 
 function toApiButton(button: InlineButton) {
-	return 'url' in button ? { text: button.text, url: button.url } : { text: button.text, callback_data: button.callbackData };
+	if ('url' in button) return { text: button.text, url: button.url };
+	return { text: button.text, callback_data: button.callbackData, ...(button.style && { style: button.style }) };
 }
 
 type TelegramEnv = { TELEGRAM_TOKEN?: string; TELEGRAM_CHAT_ID?: string; DEV_ROUTES?: string };

@@ -19,6 +19,16 @@ export function formatDateTime(ms: number): string {
 	return `${parts.day}/${parts.month} às ${parts.hour}:${parts.minute}`;
 }
 
+/**
+ * O horário, com o dia só quando não é o de `now`, para encaixar numa frase.
+ *
+ * formatMoment(..., now) === 'às 18:39', ou 'em 07/12 às 18:39'
+ */
+export function formatMoment(ms: number, now: number): string {
+	const dateTime = formatDateTime(ms);
+	return formatDate(ms) === formatDate(now) ? dateTime.slice(dateTime.indexOf('às')) : `em ${dateTime}`;
+}
+
 const DATE_PARTS = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
 
 /**

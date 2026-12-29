@@ -2,7 +2,7 @@
 import { referencePrice } from '../../alerts/rules';
 import { LIST_PAGE_SIZE } from '../../config';
 import type { AlertType, Product } from '../../db/types';
-import { formatBrl } from '../../lib/money';
+import { formatAmount } from '../../lib/money';
 import { formatDateTime } from '../../lib/time';
 import { panelButton, panelListButton } from '../callbacks';
 import type { InlineButton, TelegramMessage } from '../client';
@@ -63,7 +63,7 @@ function listPrice({ sources }: ProductView): number | null {
 function listButtonText(view: ProductView, now: number): string {
 	const price = listPrice(view);
 	const start = `${STATUS_SYMBOLS[listStatus(view, now)]} `;
-	const end = price === null ? '' : ` · ${formatBrl(price).replace(/^R\$\s*/, '')}`;
+	const end = price === null ? '' : ` · ${formatAmount(price)}`;
 	return `${start}${shorten(view.product.name, LIST_BUTTON_MAX_LENGTH - start.length - end.length)}${end}`;
 }
 
@@ -141,6 +141,11 @@ export function panelHistoryMessage(product: Product, histories: readonly Source
 export function panelRemoveMessage(product: Product, page: number): TelegramMessage {
 	return {
 		html: removeConfirmMessage(product).html,
-		buttons: [[panelButton('Remover', 'confirm_remove', product.id, page), panelButton('Cancelar', 'card', product.id, page)]],
+		buttons: [
+			[
+				{ ...panelButton('Remover', 'confirm_remove', product.id, page), style: 'danger' },
+				panelButton('Cancelar', 'card', product.id, page),
+			],
+		],
 	};
 }

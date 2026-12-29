@@ -5,9 +5,9 @@ import { mySizeReadings, snapshotForSizes } from '../../check/source-state';
 import type { PriceHistory } from '../../db/snapshots';
 import type { SourceWithStore } from '../../db/sources';
 import type { AlertType, Product, Snapshot } from '../../db/types';
-import { formatBrl } from '../../lib/money';
+import { formatAmount, formatBrl } from '../../lib/money';
 import { sizeLabelText, splitSizeLabel } from '../../lib/size-label';
-import { formatDate, formatDateTime } from '../../lib/time';
+import { formatDate, formatDateTime, formatMoment } from '../../lib/time';
 import { type PickableCommand, cancelRemoveButton, pickButton, removeButton } from '../callbacks';
 import type { TelegramMessage } from '../client';
 import {
@@ -15,15 +15,14 @@ import {
 	OUTCOME_LABELS,
 	type ProductView,
 	activeBlock,
+	capitalize,
 	isScheduled,
 	mySizesText,
 	nextVisitAt,
 	pricesText,
 	productButtons,
-	productLine,
 	productTitle,
 	sizeText,
-	when,
 } from './common';
 
 export function helpMessage(): TelegramMessage {
@@ -61,39 +60,59 @@ export function productStatusMessage(
 	return withPhoto(view, { html: statusHtml(view, activeAlerts, now), buttons: productButtons(view) });
 }
 
-/** O texto do /status, que o cartão do painel também usa. */
+/**
+ * O texto do /status, que o cartão do painel também usa. O estoque vem antes do
+ * preço, que é o que se abre o cartão para ver. Com um link só, a loja, o
+ * tamanho e o preço-alvo ficam numa linha.
+ */
 export function statusHtml(view: ProductView, activeAlerts: ReadonlyMap<number, ReadonlySet<AlertType>>, now: number): string {
 	const { product, sources } = view;
-	const lines = [productTitle(product), productLine(product), `Cadastrado em ${formatDateTime(product.createdAt)}`];
-	for (const s of sources) {
-		lines.push('', `<b>${escapeHtml(s.store.name)}</b> · ${escapeHtml(sizeLabelText(s.sizeLabel))}${s.active ? '' : ' · fonte pausada'}`);
-		if (s.store.status === 'closed') lines.push(`Loja fechada desde ${formatDateTime(s.store.statusSince)}`);
-		const blockedUntil = activeBlock(s.store, now);
-		if (blockedUntil !== null) lines.push(storeBlockedLine(blockedUntil, s.store.blockStreak, s.store.lastReadAt));
-		if (s.priceCents !== null) {
-			if (s.pixPriceCents !== null) lines.push(`Pix: ${formatBrl(s.pixPriceCents)}`);
-			lines.push(`Cartão: ${formatBrl(s.priceCents)}`);
-			if (s.listPriceCents !== null) lines.push(`De: ${formatBrl(s.listPriceCents)}`);
-			const anchor = anchorPrice(s);
-			if (anchor) lines.push(`Preço de referência: ${anchor}`);
-			lines.push(
-				s.mySizes ? `Meus tamanhos: ${escapeHtml(sizeReadingsText(s.mySizes))}` : `Meu tamanho: ${sizeText(s.available ?? false, s.stock)}`,
-			);
-		}
-		lines.push(lastCheckLine(s));
-		if (s.lastOutcome !== null && s.lastOutcome !== 'ok' && s.lastError) lines.push(`Erro: ${escapeHtml(s.lastError.message)}`);
-		if (isScheduled(product, s)) lines.push(`Próxima checagem: ${when(nextVisitAt(s), now)}`);
-		const alerts = activeAlerts.get(s.id);
-		if (alerts && alerts.size > 0) lines.push(`Alertas ativos: ${[...alerts].map((t) => ALERT_LABELS[t]).join(', ')}`);
-	}
+	const single = sources.length === 1;
+	const summary = [
+		...(single ? [sourceName(sources[0])] : []),
+		product.targetPriceCents === null ? 'sem preço-alvo' : `alvo ${formatBrl(product.targetPriceCents)}`,
+		...(product.active ? [] : ['pausado']),
+	];
+	const lines = [productTitle(product), summary.join(' · ')];
+	for (const s of sources) lines.push('', ...(single ? [] : [sourceName(s)]), ...sourceLines(product, s, activeAlerts.get(s.id), now));
 	if (sources.length === 0) lines.push('', 'Nenhuma fonte cadastrada.');
 	return lines.join('\n');
 }
 
-/** A âncora da queda de preço, do mesmo tipo do preço de referência. Nula antes da primeira checagem. */
+function sourceName(s: SourceWithStore): string {
+	return `<b>${escapeHtml(s.store.name)}</b> · ${escapeHtml(sizeLabelText(s.sizeLabel))}${s.active ? '' : ' · fonte pausada'}`;
+}
+
+/** O estado de um link: problemas da loja, estoque e preços, e as checagens. */
+function sourceLines(product: Product, s: SourceWithStore, alerts: ReadonlySet<AlertType> | undefined, now: number): string[] {
+	const lines: string[] = [];
+	if (s.store.status === 'closed') lines.push(`Loja fechada desde ${formatDateTime(s.store.statusSince)}`);
+	const blockedUntil = activeBlock(s.store, now);
+	if (blockedUntil !== null) lines.push(storeBlockedLine(blockedUntil, s.store.blockStreak, s.store.lastReadAt));
+	if (s.priceCents !== null) {
+		lines.push(
+			`<b>${capitalize(escapeHtml(mySizesText(s.available ?? false, s.stock, s.mySizes)))}</b>`,
+			capitalize(pricesText({ priceCents: s.priceCents, pixPriceCents: s.pixPriceCents })),
+		);
+		if (s.listPriceCents !== null) lines.push(`De ${formatBrl(s.listPriceCents)}`);
+		const anchor = anchorPrice(s);
+		if (anchor) lines.push(`Preço de referência: ${anchor}`);
+	}
+	if (lines.length > 0) lines.push('');
+	lines.push(checksLine(product, s, now));
+	if (s.lastOutcome !== null && s.lastOutcome !== 'ok' && s.lastError) lines.push(`Erro: ${escapeHtml(s.lastError.message)}`);
+	if (alerts && alerts.size > 0) lines.push(`Alertas ativos: ${[...alerts].map((t) => ALERT_LABELS[t]).join(', ')}`);
+	return lines;
+}
+
+/**
+ * A âncora da queda de preço, do mesmo tipo do preço de referência. Nula antes
+ * da primeira checagem e quando é igual ao preço de agora, que já está no cartão.
+ */
 function anchorPrice(s: SourceWithStore): string | null {
-	if (s.pixPriceCents !== null) return s.anchorPixCents === null ? null : `${formatBrl(s.anchorPixCents)} no Pix`;
-	return s.anchorCardCents === null ? null : `${formatBrl(s.anchorCardCents)} no cartão`;
+	const [current, anchor, kind] =
+		s.pixPriceCents !== null ? [s.pixPriceCents, s.anchorPixCents, 'no Pix'] : [s.priceCents, s.anchorCardCents, 'no cartão'];
+	return anchor === null || anchor === current ? null : `${formatBrl(anchor)} ${kind}`;
 }
 
 function storeBlockedLine(until: number, streak: number, lastReadAt: number | null): string {
@@ -102,10 +121,20 @@ function storeBlockedLine(until: number, streak: number, lastReadAt: number | nu
 	return `Loja bloqueando o robô até ${formatDateTime(until)} (${attempts}${lastRead})`;
 }
 
-function lastCheckLine(s: SourceWithStore): string {
+/** `Checada às 17:08 · próxima às 17:38`; com a última tentativa sem leitura, diz o que houve. */
+function checksLine(product: Product, s: SourceWithStore, now: number): string {
+	const next = nextVisitAt(s);
+	const parts = [lastCheckText(s, now)];
+	if (isScheduled(product, s)) parts.push(next <= now ? 'próxima na fila agora' : `próxima ${formatMoment(next, now)}`);
+	return parts.join(' · ');
+}
+
+function lastCheckText(s: SourceWithStore, now: number): string {
 	if (s.lastCheckedAt === null || s.lastOutcome === null) return 'Ainda não checada';
+	const at = formatMoment(s.lastCheckedAt, now);
+	if (s.lastOutcome === 'ok') return `Checada ${at}`;
 	const failures = s.failCount === 0 ? '' : s.failCount === 1 ? ', 1 falha' : `, ${s.failCount} falhas seguidas`;
-	return `Última checagem: ${formatDateTime(s.lastCheckedAt)} (${OUTCOME_LABELS[s.lastOutcome]}${failures})`;
+	return `Última tentativa ${at}: ${OUTCOME_LABELS[s.lastOutcome]}${failures}`;
 }
 
 /** A foto da primeira fonte que tem uma. O Telegram baixa pela URL; se não conseguir, a mensagem sai só com o texto. */
@@ -133,6 +162,8 @@ const HISTORY_MAX_PERIODS = 10;
 interface HistoryPeriod {
 	/** Tamanhos e preços, como aparecem na tela. */
 	state: string;
+	/** Um registro do período, só com os meus tamanhos. */
+	seen: Snapshot;
 	from: number;
 	to: number;
 }
@@ -148,7 +179,7 @@ function historyPeriods(snapshots: readonly Snapshot[], sizeLabel: string): Hist
 		const state = `${snapshotSizesText(seen, sizeLabel)} · ${pricesText(seen)}`;
 		const last = periods.at(-1);
 		if (last?.state === state) last.from = snap.checkedAt;
-		else periods.push({ state, from: snap.checkedAt, to: snap.checkedAt });
+		else periods.push({ state, seen, from: snap.checkedAt, to: snap.checkedAt });
 	}
 	return periods;
 }
@@ -159,24 +190,75 @@ function periodText({ from, to }: HistoryPeriod, startUnknown: boolean): string 
 	return formatDate(from) === formatDate(to) ? formatDateTime(from) : `${formatDate(from)} a ${formatDate(to)}`;
 }
 
+/** O histórico numa tabela por link. O `html` traz os mesmos dados em linhas, para se o Telegram recusar a tabela. */
 export function historyMessage(product: Product, histories: readonly SourceHistory[]): TelegramMessage {
-	const lines = [`<b>Histórico: #${product.id} ${escapeHtml(product.name)}</b>`];
+	const title = `<b>Histórico: #${product.id} ${escapeHtml(product.name)}</b>`;
+	const lines = [title];
+	const blocks = [paragraph(title)];
 	for (const { source, snapshots, truncated, lowest } of histories) {
-		lines.push('', `<b>${escapeHtml(source.store.name)}</b> · ${escapeHtml(sizeLabelText(source.sizeLabel))}`);
-		if (snapshots.length === 0) lines.push('Sem registros ainda.');
+		const name = `<b>${escapeHtml(source.store.name)}</b> · ${escapeHtml(sizeLabelText(source.sizeLabel))}`;
+		lines.push('', name);
+		blocks.push(paragraph(name));
 		const periods = historyPeriods(snapshots, source.sizeLabel);
-		for (const [i, period] of periods.slice(0, HISTORY_MAX_PERIODS).entries()) {
+		const shown = periods.slice(0, HISTORY_MAX_PERIODS).map((period, i) => ({
+			...period,
 			// O período mais antigo da leitura pode ter começado antes dela.
-			lines.push(`${periodText(period, truncated && i === periods.length - 1)} · ${period.state}`);
+			when: periodText(period, truncated && i === periods.length - 1),
+		}));
+		if (shown.length === 0) {
+			lines.push('Sem registros ainda.');
+			blocks.push(paragraph('Sem registros ainda.'));
+		} else {
+			lines.push(...shown.map(({ when, state }) => `${when} · ${state}`));
+			blocks.push(historyTable(shown, source.sizeLabel));
 		}
 		const lowestParts = [
 			...(lowest.lowestPixCents !== null ? [`Pix ${formatBrl(lowest.lowestPixCents)}`] : []),
 			...(lowest.lowestCardCents !== null ? [`cartão ${formatBrl(lowest.lowestCardCents)}`] : []),
 		];
-		if (lowestParts.length > 0) lines.push('', `Menor preço desde o início: ${lowestParts.join(' · ')}`);
+		if (lowestParts.length > 0) {
+			const text = `Menor preço: ${lowestParts.join(' · ')}`;
+			lines.push('', text);
+			blocks.push(paragraph(text));
+		}
 	}
 	if (histories.length === 0) lines.push('', 'Nenhuma fonte cadastrada.');
-	return { html: lines.join('\n') };
+	const hasTable = histories.some(({ snapshots }) => snapshots.length > 0);
+	return { html: lines.join('\n'), ...(hasTable && { richHtml: blocks.join('') }) };
+}
+
+function paragraph(html: string): string {
+	return `<p>${html}</p>`;
+}
+
+/**
+ * Uma linha por período. Os preços ficam à direita, para os centavos alinharem,
+ * e sem o "R$", para a linha caber no celular. Loja sem preço no Pix não ganha a coluna.
+ */
+function historyTable(periods: ReadonlyArray<{ when: string; seen: Snapshot }>, sizeLabel: string): string {
+	const hasPix = periods.some(({ seen }) => seen.pixPriceCents !== null);
+	const row = (tag: 'th' | 'td', [when, stock, pix, card]: readonly [string, string, string, string]) => {
+		const cell = (html: string, align: 'left' | 'right') => `<${tag} align="${align}">${html}</${tag}>`;
+		return `<tr>${cell(when, 'left')}${cell(stock, 'left')}${hasPix ? cell(pix, 'right') : ''}${cell(card, 'right')}</tr>`;
+	};
+	const body = periods.map(({ when, seen }) => {
+		const pix = seen.pixPriceCents === null ? '-' : formatAmount(seen.pixPriceCents);
+		return row('td', [when, stockCell(seen, sizeLabel), pix, formatAmount(seen.priceCents)]);
+	});
+	return `<table compact striped>${row('th', ['Período', 'Estoque', 'Pix', 'Cartão'])}${body.join('')}</table>`;
+}
+
+/** Com mais de um tamanho meu, um por linha dentro da célula. */
+function stockCell(snap: Snapshot, sizeLabel: string): string {
+	if (splitSizeLabel(sizeLabel).length === 1) return shortStock(snap);
+	return mySizeReadings(snap.sizes, sizeLabel)
+		.map((size) => `${escapeHtml(size.label)} ${shortStock(size)}`)
+		.join('<br>');
+}
+
+function shortStock({ available, stock }: Pick<Snapshot, 'available' | 'stock'>): string {
+	if (!available) return 'esgotado';
+	return stock === null ? 'disponível' : `${stock} un.`;
 }
 
 /** O histórico guarda a grade da página: com mais de um tamanho meu, mostra cada um. */
