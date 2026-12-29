@@ -3,6 +3,13 @@
 /** Tempo máximo de uma busca, contando os redirecionamentos e o download do HTML. */
 export const FETCH_TIMEOUT_MS = 15_000;
 
+/**
+ * Tamanho máximo do corpo de uma resposta, já descomprimido. A maior página de
+ * peça vista até hoje tem menos de 1 MB. Sem limite, um link errado no /add (um
+ * vídeo, um arquivo) encheria a memória do Worker, que é de 128 MB.
+ */
+export const MAX_BODY_BYTES = 5 * 1024 * 1024;
+
 /** Redirecionamentos seguidos por busca. Cada salto é um fetch e conta no limite de 50 por execução do Worker. */
 export const MAX_REDIRECTS = 5;
 
@@ -23,7 +30,8 @@ const MINUTE = 60 * 1000;
 /**
  * Visitas por execução do Cron (uma por minuto), nunca duas na mesma loja. A de
  * uma fonte gasta até 8 buscas externas: a página, 5 redirecionamentos e o alerta,
- * que pode ir com foto e, se a foto falhar, de novo só com o texto. A da home
+ * que pode ir com foto e, se a foto falhar, de novo só com o texto. Na Shopify, um
+ * salto de preço lê também o HTML da peça, com até 6 buscas a mais. A da home
  * gasta até 13, porque pode ler também uma peça (v2.19), mais um alerta para
  * cada outro link com problema. O sinal de vida soma uma. O limite é de 50 por chamada.
  */

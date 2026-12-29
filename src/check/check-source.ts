@@ -18,6 +18,7 @@ import { jumpRecheckAt, nextCheckAt, nextStoreCheckAt, notifyRetryAt } from '../
 import { getAdapter } from '../stores/registry';
 import type { ProductSnapshot, StoreAdapter } from '../stores/types';
 import { type ClassifiedFailure, showsStoreOpen } from './classify';
+import { currencyFailure, fetchForeignCurrency } from './currency';
 import { type CheckDeps, loggedHeaders, resolveDeps } from './deps';
 import { readProduct } from './read-product';
 import { type SuspectReading, type ValueJump, jumpValue, suspectReading, valueJump } from './reading-checks';
@@ -73,7 +74,8 @@ export async function checkSource(db: D1Database, sourceId: number, now: number,
 	let headers: Record<string, string> | undefined;
 	const fetcher: CheckDeps['fetcher'] = async (url) => {
 		const page = await resolved.fetcher(url);
-		headers = loggedHeaders(page.headers);
+		// Só os da primeira busca, que é a dos dados; a conferência da moeda busca outra página.
+		headers ??= loggedHeaders(page.headers);
 		return page;
 	};
 	const report = await runCheck(db, sourceId, now, { ...resolved, fetcher });
@@ -151,11 +153,12 @@ interface AcceptedReading {
 
 async function saveReading(
 	db: D1Database,
-	{ source, store, adapter, deps, now }: CheckContext,
+	ctx: CheckContext,
 	snapshot: ProductSnapshot,
 	latest: Snapshot | null,
 	baseline?: AcceptedReading,
 ): Promise<CheckReport> {
+	const { source, store, adapter, deps, now } = ctx;
 	const { random, notify } = deps;
 	const sourceId = source.id;
 	const state = toSourceState(snapshot, source.sizeLabel);
@@ -183,6 +186,11 @@ async function saveReading(
 		const waiting = { jumpSeenAt: source.jumpSeenAt ?? now, jumpSeenValue: jumpSeen };
 		await saveCheckOkKeepingState(db, sourceId, { ...keep, ...waiting, nextCheckAt: recheckAt }, now);
 		return { ...report, nextCheckAt: recheckAt, snapshotRecorded: false, jump: { type: jumpType, confirmed: false } };
+	}
+	if (jumpType === 'price_drop' || jumpType === 'price_rise') {
+		// O salto se repetiu: antes de valer, confere se não foi a loja que trocou a moeda.
+		const currency = await fetchForeignCurrency(source.url, adapter, deps.fetcher);
+		if (currency !== null) return saveFailure(db, ctx, { outcome: 'module_broken', error: currencyFailure(currency).error });
 	}
 	const jump = jumpType ? { jump: { type: jumpType, confirmed: true } } : {};
 

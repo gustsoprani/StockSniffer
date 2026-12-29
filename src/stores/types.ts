@@ -47,6 +47,11 @@ export interface StoreAdapter {
 	domains: string[];
 	/** Marcadores do módulo: dá para afirmar que é a página de um produto. */
 	isProductPage(html: string): boolean;
+	/**
+	 * O que identifica a peça dentro da loja, tirado do link. Dois links da mesma
+	 * peça (com `?variant=`, dentro de uma coleção) dão a mesma chave.
+	 */
+	productKey(productUrl: string): string;
 	/** Extrai o snapshot do corpo buscado (HTML, ou o JSON do `dataUrl`). Lança ParseError dizendo qual dado faltou. */
 	parse(html: string): ProductSnapshot;
 	/**
@@ -61,6 +66,11 @@ export interface StoreAdapter {
 	 * fica gravada com o módulo.
 	 */
 	detect?(html: string): boolean;
+	/**
+	 * Moeda dos preços, lida no HTML da peça (opcional), para a plataforma que
+	 * mostra o preço na moeda do visitante. null se a página não diz.
+	 */
+	priceCurrency?(html: string): string | null;
 	/** Detecção própria de loja fechada (opcional). */
 	detectClosed?(page: FetchedPage): boolean;
 	/** Intervalo com o meu tamanho esgotado, se for diferente do padrão (SOLD_OUT_INTERVAL_MS). */

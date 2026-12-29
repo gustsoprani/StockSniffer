@@ -1,17 +1,16 @@
 /** Texto das respostas aos comandos, no HTML do Telegram. Funções puras. */
 import { escapeHtml, sizeReadingsText } from '../alerts/messages';
 import type { CheckReport } from '../check/check-source';
-import { mySizeReadings } from '../check/source-state';
+import { mySizeReadings, snapshotForSizes } from '../check/source-state';
 import { LIST_PAGE_SIZE } from '../config';
 import type { ClassifiedFailure } from '../check/classify';
-import type { AddDraft } from '../db/pending';
+import type { AddDraft, PendingAction, SizeOption } from '../db/pending';
 import type { PriceHistory } from '../db/snapshots';
 import type { SourceWithStore } from '../db/sources';
-import type { AlertType, Outcome, Product, SizeReading, Snapshot, SourceState, Store } from '../db/types';
+import type { AlertType, Outcome, Product, SizeReading, Snapshot, Source, SourceState, Store } from '../db/types';
 import { formatBrl } from '../lib/money';
-import { sizeLabelText, splitSizeLabel } from '../lib/size-label';
+import { isOneSizeLabel, sizeLabelText, splitSizeLabel } from '../lib/size-label';
 import { formatDateTime } from '../lib/time';
-import type { SizeState } from '../stores/types';
 import {
 	type PickableCommand,
 	addCancelButton,
@@ -19,6 +18,12 @@ import {
 	addSizeButton,
 	addSkipButton,
 	cancelRemoveButton,
+	changeCancelButton,
+	changeDoneButton,
+	changeSizeButton,
+	changeSizesButton,
+	dismissButton,
+	openStoreButton,
 	panelButton,
 	panelListButton,
 	pauseButton,
@@ -74,6 +79,7 @@ export function helpMessage(): TelegramMessage {
 		'/historico: últimos registros de preço e estoque',
 		'/checar: checa agora',
 		'/alvo: define o preço-alvo (off tira)',
+		'/tamanhos: troca os tamanhos vigiados',
 		'/pausar e /retomar',
 		'/remover: apaga o produto e o histórico',
 		'/cancelar: desiste de uma pergunta do bot',
@@ -219,7 +225,8 @@ export function historyMessage(product: Product, histories: readonly SourceHisto
 		lines.push('', `<b>${escapeHtml(source.store.name)}</b> · ${escapeHtml(sizeLabelText(source.sizeLabel))}`);
 		if (snapshots.length === 0) lines.push('Sem registros ainda.');
 		for (const snap of snapshots) {
-			lines.push(`${formatDateTime(snap.checkedAt)} · ${snapshotSizesText(snap, source.sizeLabel)} · ${pricesText(snap)}`);
+			const seen = snapshotForSizes(snap, source.sizeLabel);
+			lines.push(`${formatDateTime(snap.checkedAt)} · ${snapshotSizesText(seen, source.sizeLabel)} · ${pricesText(seen)}`);
 		}
 		const lowestParts = [
 			...(lowest.lowestPixCents !== null ? [`Pix ${formatBrl(lowest.lowestPixCents)}`] : []),
@@ -275,19 +282,28 @@ export function removeConfirmMessage(product: Product): TelegramMessage {
 
 /** Prévia do /add: foto, nome, preços e um botão por tamanho, que marca e desmarca. */
 export function addPreviewMessage(draft: AddDraft, productName: string): TelegramMessage {
-	const { snapshot, token } = draft;
+	const html = `${addPreviewHeader(draft, productName)}\n\nMarque o seu tamanho (pode ser mais de um) e toque em Continuar.`;
+	return withDraftPhoto(draft, { html, buttons: addSizeButtons(draft, []) });
+}
+
+/** Prévia da peça de tamanho único, que já traz a pergunta do preço-alvo. */
+export function addOneSizeMessage(draft: AddDraft, productName: string, state: SourceState): TelegramMessage {
+	const question = addTargetQuestion(draft.token, draft.snapshot.sizes[0].label, state);
+	return withDraftPhoto(draft, { ...question, html: `${addPreviewHeader(draft, productName)}\n\n${question.html}` });
+}
+
+function withDraftPhoto({ snapshot }: AddDraft, message: TelegramMessage): TelegramMessage {
+	return snapshot.imageUrl ? { ...message, photoUrl: snapshot.imageUrl } : message;
+}
+
+/** Nome da peça, loja e preços. */
+function addPreviewHeader(draft: AddDraft, productName: string): string {
+	const { snapshot } = draft;
 	const prices = [pricesText({ priceCents: snapshot.priceCents, pixPriceCents: snapshot.pixPriceCents ?? null })];
 	// Preço por tamanho: o do produto é o mais barato, e o do tamanho escolhido aparece na pergunta do alvo.
 	if (snapshot.sizes.some((s) => s.priceCents !== undefined)) prices[0] = `a partir de ${prices[0]}`;
 	if (snapshot.listPriceCents !== undefined) prices.push(`De ${formatBrl(snapshot.listPriceCents)}`);
-	const html = [
-		`<b>${escapeHtml(productName)}</b>`,
-		`${escapeHtml(draft.storeName)} · ${prices.join(' · ')}`,
-		'',
-		'Marque o seu tamanho (pode ser mais de um) e toque em Continuar.',
-	].join('\n');
-	const buttons = addSizeButtons(draft, []);
-	return snapshot.imageUrl ? { html, buttons, photoUrl: snapshot.imageUrl } : { html, buttons };
+	return `<b>${escapeHtml(productName)}</b>\n${escapeHtml(draft.storeName)} · ${prices.join(' · ')}`;
 }
 
 /** Botões da prévia, com ✓ nos tamanhos marcados. */
@@ -315,6 +331,46 @@ export function addedMessage(view: ProductView, now: number, onTarget: boolean):
 	return { html: lines.join('\n'), buttons: productButtons(view) };
 }
 
+/** O link é de uma peça que já está no banco. Peça de tamanho único não tem o que trocar. */
+export function alreadyRegisteredMessage(product: Product, source: Source): TelegramMessage {
+	const message = text(
+		`Essa peça já está cadastrada: #${product.id} ${product.name}, ${sizeLabelText(source.sizeLabel)}. O /status ${product.id} mostra os detalhes.`,
+	);
+	return isOneSizeLabel(source.sizeLabel) ? message : { ...message, buttons: [[changeSizesButton(source.id), dismissButton()]] };
+}
+
+type SizeChange = Pick<Extract<PendingAction, { kind: 'change_sizes' }>, 'token' | 'sizes' | 'selected'>;
+
+/** A troca de tamanhos: os vigiados hoje e um botão por tamanho da última leitura, com os de hoje já marcados. */
+export function changeSizesMessage(product: Product, source: SourceWithStore, change: SizeChange, readAt: number): TelegramMessage {
+	const html = [
+		productTitle(product),
+		`${escapeHtml(source.store.name)} · hoje: ${escapeHtml(sizeLabelText(source.sizeLabel))}`,
+		'',
+		`Marque os tamanhos que quer vigiar e toque em Salvar. O estoque é o da leitura de ${formatDateTime(readAt)}.`,
+	].join('\n');
+	return { html, buttons: changeSizesButtons(change) };
+}
+
+export function changeSizesButtons({ token, sizes, selected }: SizeChange): InlineButton[][] {
+	const buttons = sizes.map((size, i) => changeSizeButton(token, i, `${selected.includes(i) ? '✓ ' : ''}${sizeButtonText(size)}`));
+	return [...rows(buttons, SIZE_BUTTONS_PER_ROW), [changeDoneButton(token), changeCancelButton(token)]];
+}
+
+/** Peça com mais de uma loja: os tamanhos são de cada link. */
+export function pickSourceMessage(product: Product, sources: readonly SourceWithStore[]): TelegramMessage {
+	return {
+		html: `${productTitle(product)}\nTrocar os tamanhos em qual loja?`,
+		buttons: sources.map((s) => [changeSizesButton(s.id, `${s.store.name}: ${sizeLabelText(s.sizeLabel)}`)]),
+	};
+}
+
+export function sizesChangedMessage(product: Product, sizeLabel: string): TelegramMessage {
+	const article = splitSizeLabel(sizeLabel).length === 1 ? 'o' : 'os';
+	const next = product.active ? 'A próxima checagem já usa a escolha nova.' : `A peça está pausada; para voltar, /retomar ${product.id}.`;
+	return text(`Pronto: agora o robô vigia ${article} ${sizeLabelText(sizeLabel)} de #${product.id} ${product.name}. ${next}`);
+}
+
 const PREVIEW_FAILURES: Record<ClassifiedFailure['outcome'], string> = {
 	network_error: 'Não consegui abrir a página',
 	blocked: 'A loja bloqueou o robô',
@@ -331,7 +387,8 @@ export function previewFailureMessage(failure: ClassifiedFailure): TelegramMessa
 /** Os rótulos de tamanho são curtos, então cabem dois botões por linha mesmo com o "esgotado". */
 const SIZE_BUTTONS_PER_ROW = 2;
 
-function sizeButtonText(size: SizeState): string {
+function sizeButtonText(size: SizeOption): string {
+	if (size.missing) return `${size.label} · fora da página`;
 	if (!size.available) return `${size.label} · esgotado`;
 	return size.stock === undefined ? size.label : `${size.label} · ${size.stock} un.`;
 }
@@ -356,7 +413,7 @@ function productBlock(view: ProductView, now: number): string {
 /** "Abrir na loja" de cada fonte e "Pausar" (ou "Retomar"). Com uma fonte só, tudo numa linha, como nos alertas. */
 function productButtons({ product, sources }: ProductView): InlineButton[][] {
 	const toggle = product.active ? pauseButton(product.id) : resumeButton(product.id);
-	if (sources.length === 1) return [[{ text: 'Abrir na loja', url: sources[0].url }, toggle]];
+	if (sources.length === 1) return [[openStoreButton(sources[0].url), toggle]];
 	return [...sources.map((s): InlineButton[] => [{ text: `Abrir na ${s.store.name}`, url: s.url }]), [toggle]];
 }
 

@@ -6,15 +6,16 @@ import { PENDING_ACTION_TTL_MS } from '../../src/config';
 import { listActiveAlertTypes } from '../../src/db/alerts';
 import { getPendingAction, setPendingAction } from '../../src/db/pending';
 import { createProduct, createTrackedProduct, listProducts } from '../../src/db/products';
-import { createSource, getSourceByUrl } from '../../src/db/sources';
+import { createSource } from '../../src/db/sources';
 import { blockStore, closeStore, createStore, getStore, getStoreByDomain } from '../../src/db/stores';
 import type { PageFetcher } from '../../src/fetcher';
 import { getAdapter } from '../../src/stores/registry';
 import { productName } from '../../src/telegram/add';
 import type { InlineButton } from '../../src/telegram/client';
 import { type BotContext, handleUpdate } from '../../src/telegram/commands';
-import { NOW } from '../db/helpers';
+import { NOW, getSourceByUrl } from '../db/helpers';
 import nuvemshopPrecos from '../fixtures/nuvemshop-precos-por-tamanho.html?raw';
+import nuvemshopUnico from '../fixtures/nuvemshop-tamanho-unico.html?raw';
 import shopifyPagina from '../fixtures/shopify-pagina.html?raw';
 import shopifyProduto from '../fixtures/shopify-produto.json?raw';
 import categoria from '../fixtures/uoou-categoria.html?raw';
@@ -30,6 +31,14 @@ const SENHA = 'https://www.loja-uoou.com.br/senha';
 /** og:image da fixture parcial. */
 const PHOTO =
 	'https://adaptive-images.uooucdn.com.br/tr:w-1100,h-1594,c-at_max,pr-true,q-90/a00001-teste00001/pv/00/00/00/00000000000000000000000001.jpg';
+
+/** Botões da resposta de loja bloqueando o robô. O link fica no "Abrir na loja". */
+const BLOCKED_BUTTONS: InlineButton[][] = [
+	[
+		{ text: 'Tentar de novo', callbackData: 'retry_add' },
+		{ text: 'Abrir na loja', url: URL_PRODUTO },
+	],
+];
 
 const PRICES = 'Pix R$ 190,00 · cartão R$ 200,00';
 
@@ -56,6 +65,7 @@ function setup(html: string | ((url: string) => string) = parcial, status = 200,
 				adapterIds.push(adapterId);
 				return previewPage(url, adapterId === undefined ? undefined : getAdapter(adapterId), fetcher);
 			},
+			visitSettled: async () => {},
 		},
 		chatId: CHAT_ID,
 		now: NOW,
@@ -342,6 +352,25 @@ describe('/add: prévia', () => {
 			`Essa peça já está cadastrada: #${product.id} Produto de teste, tamanho 42. O /status ${product.id} mostra os detalhes.`,
 		]);
 		expect(s.previewed).toEqual([]);
+
+		const [trocar, deixar] = s.sent[0].buttons?.[0] ?? [];
+		expect(trocar).toMatchObject({ text: 'Trocar tamanhos', callbackData: expect.stringMatching(/^sizes:\d+$/) });
+		await s.click((deixar as { callbackData: string }).callbackData, s.sent[0].buttons);
+		expect(s.edits).toEqual([{ messageId: 50, buttons: [] }]);
+		expect(s.answers.at(-1)?.text).toBe('Nada mudou.');
+	});
+
+	it.each([
+		['uoou', 'https://www.loja.example/calca-teste?cor=preto', 'https://loja.example/calca-teste/'],
+		['shopify', 'https://loja.example/products/calca', 'https://www.loja.example/collections/jeans/products/calca?variant=1'],
+	])('peça da %s já cadastrada, por outro link', async (adapterId, registered, url) => {
+		const store = await createStore(env.DB, { domain: 'loja.example', adapterId, name: 'Loja' }, NOW);
+		const product = await createProduct(env.DB, { name: 'Calça', desiredSize: '42' }, NOW);
+		await createSource(env.DB, { productId: product.id, storeId: store.id, url: registered, sizeLabel: '42' }, NOW);
+		const s = setup();
+		await s.run(url);
+		expect(s.sent[0].html).toContain(`Essa peça já está cadastrada: #${product.id} Calça`);
+		expect(s.previewed).toEqual([]);
 	});
 
 	describe('loja fechada', () => {
@@ -385,8 +414,111 @@ describe('/add: prévia', () => {
 		await blockStore(env.DB, store.id, { streak: 3, until: NOW + 90 * MINUTE });
 		const s = setup();
 		await s.run(`/add ${URL_PRODUTO}`);
-		expect(s.sent.map((m) => m.html)).toEqual(['A loja Loja Uoou está bloqueando o robô até 30/11 às 10:30. Tente de novo depois disso.']);
+		expect(s.sent).toEqual([
+			{
+				html: 'A loja Loja Uoou está bloqueando o robô até 30/11 às 10:30. Tente de novo depois disso, ou agora.',
+				buttons: BLOCKED_BUTTONS,
+			},
+		]);
 		expect(s.previewed).toEqual([]);
+	});
+
+	describe('Tentar de novo', () => {
+		it('visita a loja mesmo em espera; se ela responde, sai da espera e a prévia abre', async () => {
+			const store = await seedUoouStore();
+			await blockStore(env.DB, store.id, { streak: 3, until: NOW + 90 * MINUTE });
+			const s = setup();
+			await s.click('retry_add', BLOCKED_BUTTONS);
+			expect(s.previewed).toEqual([URL_PRODUTO]);
+			expect(s.edits).toEqual([{ messageId: 50, buttons: [[{ text: 'Abrir na loja', url: URL_PRODUTO }]] }]);
+			expect(s.sent[0].html).toContain('Marque o seu tamanho');
+			expect(await getStore(env.DB, store.id)).toMatchObject({ blockStreak: 0, blockedUntil: null, lastReadAt: NOW });
+		});
+
+		it('se ela ainda bloqueia, a resposta traz o botão de novo, e a espera continua a mesma', async () => {
+			const store = await seedUoouStore();
+			await blockStore(env.DB, store.id, { streak: 3, until: NOW + 90 * MINUTE });
+			const s = setup('', 429);
+			await s.click('retry_add', BLOCKED_BUTTONS);
+			expect(s.previewed).toHaveLength(1);
+			expect(s.sent).toEqual([{ html: 'A loja bloqueou o robô (HTTP 429). Nada foi cadastrado.', buttons: BLOCKED_BUTTONS }]);
+			expect(await getStore(env.DB, store.id)).toMatchObject({ blockStreak: 3, blockedUntil: NOW + 90 * MINUTE });
+		});
+
+		it('loja desconhecida que bloqueia também ganha o botão', async () => {
+			const s = setup('', 403);
+			await s.run(`/add ${URL_PRODUTO}`);
+			expect(s.sent[0].buttons).toEqual(BLOCKED_BUTTONS);
+		});
+
+		it('erro de rede não tira a loja da espera nem ganha o botão', async () => {
+			const store = await seedUoouStore();
+			await blockStore(env.DB, store.id, { streak: 3, until: NOW + 90 * MINUTE });
+			const s = setup('', 503);
+			await s.click('retry_add', BLOCKED_BUTTONS);
+			expect(s.sent).toEqual([{ html: 'Não consegui abrir a página (HTTP 503). Nada foi cadastrado.' }]);
+			expect((await getStore(env.DB, store.id))?.blockStreak).toBe(3);
+		});
+
+		it('link encurtado: visita a loja de chegada mesmo em espera', async () => {
+			const store = await seedUoouStore();
+			await blockStore(env.DB, store.id, { streak: 3, until: NOW + 90 * MINUTE });
+			const s = setup(parcial, 200, URL_PRODUTO);
+			await s.click('retry_add', [[{ text: 'Abrir na loja', url: 'https://curto.example/abc' }]]);
+			expect(s.previewed).toEqual(['https://curto.example/abc', URL_PRODUTO]);
+			expect(s.sent[0].html).toContain('Marque o seu tamanho');
+		});
+
+		it('mensagem sem o link pede ele de novo', async () => {
+			const s = setup();
+			await s.click('retry_add');
+			expect(s.answers.at(-1)?.text).toBe('Não achei o link nesta mensagem. Mande ele de novo.');
+			expect(s.previewed).toEqual([]);
+		});
+	});
+
+	describe('tamanho único', () => {
+		it('a prévia já pergunta o preço-alvo, e o cadastro guarda o tamanho único', async () => {
+			const s = setup(nuvemshopUnico);
+			const url = 'https://loja.exemplo.com.br/produtos/pingente/';
+			await s.run(`/add ${url}`);
+			const token = tokenOf(s.sent[0].buttons);
+			expect(s.sent).toHaveLength(1);
+			expect(s.sent[0]).toMatchObject({
+				html: [
+					'<b>Produto de teste</b>',
+					`loja.exemplo.com.br · ${PRICES}`,
+					'',
+					`Tamanho único: disponível · ${PRICES}.`,
+					'Qual o preço-alvo? O bot avisa quando o preço (no Pix, se a loja tiver) chegar nele. Mande o valor, como 189,90, ou toque em Pular.',
+				].join('\n'),
+				photoUrl: expect.stringContaining('mitiendanube.com'),
+			});
+			await s.click(`add:${token}:skip`);
+			expect(await getSourceByUrl(env.DB, url)).toMatchObject({ sizeLabel: 'Único', available: true });
+			expect(s.sent.at(-1)?.html).toContain('Tamanho único · sem preço-alvo');
+
+			// O link de novo: não há tamanho para trocar.
+			await s.run(url);
+			expect(s.sent.at(-1)?.html).toContain('tamanho único');
+			expect(s.sent.at(-1)?.buttons).toBeUndefined();
+		});
+
+		it('tamanho "U" ao lado de outros é um tamanho como os demais, e o bot pergunta', async () => {
+			const s = setup();
+			const sizes = [
+				{ label: 'U', available: true },
+				{ label: 'GG', available: true },
+			];
+			s.ctx.checker.preview = async () => ({
+				outcome: 'ok',
+				adapterId: 'uoou',
+				siteName: 'Loja Uoou',
+				snapshot: { title: 'Boné', priceCents: 9000, sizes },
+			});
+			await s.run(`/add ${URL_PRODUTO}`);
+			expect(s.sent[0].html).toContain('Marque o seu tamanho');
+		});
 	});
 
 	it.each([

@@ -14,6 +14,14 @@ export function isSizeOption(name: string): boolean {
 	return SIZE_OPTION.test(name.trim());
 }
 
+/** Tamanho dado a uma peça que a loja vende sem opção de tamanho, como um boné. */
+export const ONE_SIZE_LABEL = 'Único';
+
+/** Diz se o rótulo é o de uma peça de tamanho único: o nosso, ou os que as lojas usam ("Tamanho Único", "U"). */
+export function isOneSizeLabel(label: string): boolean {
+	return /^(?:(?:tamanho )?[uú]nico|u)$/i.test(label.trim());
+}
+
 export function splitSizeLabel(sizeLabel: string): string[] {
 	return sizeLabel.split(SEPARATOR);
 }
@@ -30,5 +38,6 @@ export function joinSizeLabels(labels: readonly string[]): string {
 /** "tamanho GG" ou "tamanhos GG, XG", para as mensagens. */
 export function sizeLabelText(sizeLabel: string): string {
 	const labels = splitSizeLabel(sizeLabel);
+	if (labels.length === 1 && isOneSizeLabel(labels[0])) return 'tamanho único';
 	return labels.length === 1 ? `tamanho ${labels[0]}` : `tamanhos ${labels.join(', ')}`;
 }

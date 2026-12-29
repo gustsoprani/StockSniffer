@@ -43,7 +43,7 @@ required(/<meta name="generator" content="Loja Integrada"/, 'meta generator');
 const pageUrl = new URL(required(/<meta property="og:url" content="([^"]+)"/, 'og:url')[1]);
 const origin = pageUrl.origin;
 const sku = required(/class="acoes-produto[^"]*\bSKU-(\d+)\b/, 'SKU')[1];
-const grades = required(/var grades\s*=\s*(\[[^\]]*\]);/, 'var grades')[1];
+const grades = required(/var grades\s*=\s*(\[[^\]]*\]|undefined);/, 'var grades')[1];
 const price = required(/var produto_preco\s*=\s*([\d.]+);/, 'var produto_preco')[1];
 
 // Ids de produto (um por variação) viram 1, 2, 3...

@@ -1,8 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { NO_PRICE_HISTORY, getLatestSnapshot, getPriceHistory, insertSnapshot } from '../../src/db/snapshots';
-import { createSource, getSource, getSourceByUrl, saveCheckSuccess } from '../../src/db/sources';
-import { NOW, seed } from './helpers';
+import { createSource, getSource, saveCheckSuccess } from '../../src/db/sources';
+import { NOW, getSourceByUrl, seed } from './helpers';
 
 describe('sources', () => {
 	it('a foto vem da última checagem ok que trouxe uma', async () => {

@@ -6,7 +6,7 @@ export interface BotContext {
 	db: D1Database;
 	bot: TelegramBot;
 	/** O próprio Checker, que roda os comandos. O /checar passa por ele para não repetir uma visita que o Cron já começou. */
-	checker: Pick<CheckerApi, 'checkOne' | 'preview'>;
+	checker: Pick<CheckerApi, 'checkOne' | 'preview' | 'visitSettled'>;
 	/** Chat do dono. Chave da pergunta que o bot espera responder (`pending_actions`). */
 	chatId: string;
 	now: number;

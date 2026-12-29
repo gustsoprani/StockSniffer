@@ -12,6 +12,11 @@ export class InFlight<T> {
 		return this.running.has(id);
 	}
 
+	/** Espera o trabalho em andamento terminar, com ou sem erro. Sem nenhum, volta na hora. */
+	async settled(id: number): Promise<void> {
+		await this.running.get(id)?.catch(() => undefined);
+	}
+
 	run(id: number, start: () => Promise<T>): Promise<T> {
 		const current = this.running.get(id);
 		if (current) return current;

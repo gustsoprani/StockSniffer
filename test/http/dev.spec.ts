@@ -42,6 +42,7 @@ const CHECKER: RouterDeps['checker'] = {
 	preview: async () => {
 		throw new Error('as rotas /dev não usam a prévia');
 	},
+	visitSettled: async () => {},
 	receiveUpdate: async () => {
 		throw new Error('as rotas /dev não recebem updates');
 	},

@@ -1,6 +1,7 @@
 /** Texto do aviso de saúde e do resumo semanal, no HTML do Telegram. Funções puras. */
 import { escapeHtml } from '../alerts/messages';
 import { referencePrice } from '../alerts/rules';
+import { snapshotForSizes } from '../check/source-state';
 import type { SourceWithStore } from '../db/sources';
 import type { HeldAlert, Product, Snapshot } from '../db/types';
 import { formatBrl } from '../lib/money';
@@ -42,7 +43,7 @@ export function weeklySummaryMessage(input: WeeklyInput, now: number): TelegramM
 
 	const changes = watched.flatMap((s) => {
 		const start = weekStart.get(s.id);
-		const change = start ? changeText(start, s) : null;
+		const change = start ? changeText(snapshotForSizes(start, s.sizeLabel), s) : null;
 		return change === null ? [] : [`${productRef(active.get(s.productId)!)} (${escapeHtml(s.store.name)}): ${change}`];
 	});
 	lines.push('', '<b>Mudanças</b>', ...(changes.length > 0 ? changes : ['Nenhuma mudança de preço ou estoque.']));

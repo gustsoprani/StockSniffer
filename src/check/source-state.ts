@@ -66,6 +66,26 @@ export function availableSizeLabels(sizes: SizeState[], sizeLabel: string): stri
 }
 
 /**
+ * O registro do histórico visto pelos tamanhos de hoje. A linha guarda o estado
+ * dos tamanhos vigiados na época e a grade inteira; depois de uma troca de
+ * tamanhos, vale a grade. Se nenhum dos de hoje estava nela, fica como foi gravado.
+ */
+export function snapshotForSizes(snapshot: Snapshot, sizeLabel: string): Snapshot {
+	if (splitSizeLabel(sizeLabel).every((label) => findSize(snapshot.sizes, label) === undefined)) return snapshot;
+	const { sizes, priceCents, pixPriceCents, listPriceCents } = snapshot;
+	const page = { title: '', sizes, priceCents, pixPriceCents: pixPriceCents ?? undefined, listPriceCents: listPriceCents ?? undefined };
+	const state = toSourceState(page, sizeLabel);
+	return {
+		...snapshot,
+		priceCents: state.priceCents,
+		pixPriceCents: state.pixPriceCents,
+		listPriceCents: state.listPriceCents,
+		available: state.available,
+		stock: state.stock,
+	};
+}
+
+/**
  * Diz se a checagem vira uma linha em `snapshots`, comparando com o último
  * registro da fonte (`previous`, nulo na primeira checagem). Grava quando muda
  * um preço ou um dos meus tamanhos, e uma vez por dia mesmo sem mudança, para o

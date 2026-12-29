@@ -7,8 +7,9 @@ import { clearPendingAction, getPendingAction, setPendingAction } from '../db/pe
 import { deleteProduct, getProduct, listProducts, setProductActive, setTargetPrice } from '../db/products';
 import type { Product } from '../db/types';
 import { formatBrl, parsePriceInput } from '../lib/money';
-import { askForUrl, handleAddCallback, handleAddText, startAdd } from './add';
+import { askForUrl, handleAddCallback, handleAddText, handleRetryAdd, startAdd } from './add';
 import { type PickableCommand, parseCallbackData, pauseButton, resumeButton } from './callbacks';
+import { askSizes, askSourceSizes, handleChangeSizesCallback, handleChangeSizesText } from './change-sizes';
 import type { InlineButton, TelegramMessage } from './client';
 import { type BotContext, type Reply, editButtons, editTextOrSend, sendAll, toList } from './context';
 import { handlePanelCallback } from './panel';
@@ -53,6 +54,7 @@ const COMMANDS: Record<string, Handler> = {
 	historico: withProduct('historico', history),
 	checar: withProduct('checar', check),
 	alvo: withProduct('alvo', target),
+	tamanhos: withProduct('tamanhos', (product, _args, ctx) => askSizes(product, ctx)),
 	pausar: withProduct('pausar', pause),
 	retomar: withProduct('retomar', resume),
 	remover: withProduct('remover', async (product) => removeConfirmMessage(product)),
@@ -155,6 +157,7 @@ async function handleText(message: string, ctx: BotContext): Promise<TelegramMes
 	// Link fora de um /add vira um /add com ele. Encerra a pergunta pendente, como qualquer comando.
 	if (PASTED_LINK.test(message) && pending?.kind !== 'add_url') return runCommand({ name: 'add', args: [message.trim()] }, ctx);
 	if (!pending) return [text('Não entendi. O /ajuda mostra os comandos.')];
+	if (pending.kind === 'change_sizes') return [await handleChangeSizesText(message, pending, ctx)];
 	if (pending.kind !== 'target_price') return toList(await handleAddText(message, pending, ctx));
 	const product = await getProduct(db, pending.productId);
 	if (!product) {
@@ -190,8 +193,22 @@ async function handleCallback(update: Extract<BotUpdate, { kind: 'callback' }>, 
 	console.log({ message: 'botão', action: action?.action ?? 'desconhecido' });
 	if (!action) return answer('Esse botão não faz nada.');
 	if (action.action === 'add') return handleAddCallback(update, action, ctx, answer);
+	if (action.action === 'retry_add') return handleRetryAdd(update, ctx, answer);
+	if (action.action === 'change') return handleChangeSizesCallback(update, action, ctx, answer);
 	if (action.action === 'size' || action.action === 'keep') return handleSizeCallback(update, action, ctx, answer);
 	if (action.action === 'panel' || action.action === 'panel_list') return handlePanelCallback(update, action, ctx, answer);
+
+	if (action.action === 'dismiss') {
+		await editButtons(bot, update.messageId, []);
+		return answer('Nada mudou.');
+	}
+
+	if (action.action === 'change_sizes') {
+		// Sem os botões, a mesma pergunta não abre duas vezes.
+		await editButtons(bot, update.messageId, []);
+		await answer();
+		return sendAll(bot, [await askSourceSizes(action.sourceId, ctx)]);
+	}
 
 	if (action.action === 'command') {
 		// Responde ao toque antes: o /checar leva uns segundos, e o botão ficaria girando.

@@ -25,4 +25,19 @@ describe('InFlight', () => {
 		expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected']);
 		expect(await inFlight.run(1, async () => 'agora foi')).toBe('agora foi');
 	});
+
+	it('settled espera o trabalho em andamento, sem repassar o erro dele, e volta na hora se não há nenhum', async () => {
+		const inFlight = new InFlight<string>();
+		await inFlight.settled(1);
+		const { promise, reject } = Promise.withResolvers<string>();
+		const work = inFlight.run(1, () => promise);
+		const done = vi.fn();
+		const waiting = inFlight.settled(1).then(done);
+		await Promise.resolve();
+		expect(done).not.toHaveBeenCalled();
+		reject(new Error('a loja caiu'));
+		await expect(work).rejects.toThrow('a loja caiu');
+		await waiting;
+		expect(done).toHaveBeenCalledOnce();
+	});
 });

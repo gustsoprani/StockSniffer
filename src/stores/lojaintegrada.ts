@@ -15,12 +15,17 @@
  *   tudo esgotado, ele mostra o "Avise-me" no lugar dos preços;
  * - título: `og:title`; foto: `og:image`.
  *
+ * Peça sem grade (`var grades = undefined`, como um boné) vira tamanho único, com
+ * a disponibilidade do bloco do produto.
+ *
  * A página não mostra a quantidade em estoque, então o alerta de estoque baixo
  * não vale nessas lojas. Produto com mais de uma grade (cor e tamanho) dá
  * ParseError: o estoque de um tamanho dependeria da cor.
  */
 import { decodeEntities, metaContent, ogImageUrl, readBalancedDiv } from '../lib/html';
 import { parseBrl } from '../lib/money';
+import { ONE_SIZE_LABEL } from '../lib/size-label';
+import { pathProductKey } from '../lib/url';
 import { ParseError, type ProductSnapshot, type SizeState, type StoreAdapter } from './types';
 
 interface Prices {
@@ -99,14 +104,18 @@ function readLabels(html: string): Array<{ id: string; label: string }> {
 }
 
 function readGradeCount(html: string): number {
-	const match = /\bvar grades\s*=\s*\[([^\]]*)\]/.exec(html);
+	const match = /\bvar grades\s*=\s*(?:\[([^\]]*)\]|undefined\b)/.exec(html);
 	if (!match) throw new ParseError('tamanhos', 'var grades não encontrada');
-	return match[1].split(',').filter((id) => id.trim() !== '').length;
+	return (match[1] ?? '').split(',').filter((id) => id.trim() !== '').length;
 }
 
 function buildSizes(html: string, blocks: Map<string, Block>): SizeState[] {
 	const grades = readGradeCount(html);
-	if (grades === 0) throw new ParseError('tamanhos', 'produto sem grade de tamanhos');
+	if (grades === 0) {
+		const product = blocks.get('');
+		if (!product) throw new ParseError('tamanhos', 'produto sem grade e sem o bloco acoes-produto dele');
+		return [{ label: ONE_SIZE_LABEL, available: product.available }];
+	}
 	if (grades > 1) throw new ParseError('grade', `produto com ${grades} grades; o módulo ainda não separa o estoque por elas`);
 
 	const labels = readLabels(html);
@@ -164,5 +173,6 @@ export const lojaintegrada: StoreAdapter = {
 	domains: [],
 	isProductPage: (html) => isLojaIntegrada(html) && PRODUCT_ID.test(html) && html.includes('class="acoes-produto'),
 	detect: isLojaIntegrada,
+	productKey: pathProductKey,
 	parse: parseLojaIntegrada,
 };

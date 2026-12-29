@@ -24,13 +24,14 @@ function setup(envOverrides: Partial<RouterEnv> = {}, { db = env.DB, receive }: 
 			runDaily: notUsed,
 			runDue: notUsed,
 			preview: notUsed,
+			visitSettled: notUsed,
 			receiveUpdate:
 				receive ??
 				((update, now) =>
 					receiveUpdate(update, {
 						db,
 						bot: telegram.bot,
-						checker: { checkOne: notUsed, preview: notUsed },
+						checker: { checkOne: notUsed, preview: notUsed, visitSettled: notUsed },
 						chatId: update.chatId,
 						now,
 					})),
