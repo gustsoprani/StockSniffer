@@ -658,6 +658,20 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 		expect(await listActiveAlertTypes(env.DB, 'source', source!.id)).toEqual(new Set(['low_stock']));
 	});
 
+	it('loja que passou a bloquear entre a prévia e o fim: o cartão diz até quando', async () => {
+		const { s, token, store } = await untilTarget();
+		await blockStore(env.DB, store.id, { streak: 1, until: NOW + 90 * MINUTE });
+		await s.click(`add:${token}:skip`);
+		expect(s.sent.at(-1)?.html.split('\n')).toContain(`Loja Uoou: 2 unidades · ${PRICES} · loja bloqueando o robô até 30/11 às 10:30`);
+	});
+
+	it('loja que fechou entre a prévia e o fim: o cartão diz desde quando', async () => {
+		const { s, token, store } = await untilTarget();
+		await env.DB.prepare("UPDATE stores SET status = 'closed', status_since = ? WHERE id = ?").bind(NOW, store.id).run();
+		await s.click(`add:${token}:skip`);
+		expect(s.sent.at(-1)?.html.split('\n')).toContain('Loja Uoou: loja fechada desde 30/11 às 09:00');
+	});
+
 	it('"pular" escrito também segue sem alvo; preço inválido pergunta de novo', async () => {
 		const { s } = await untilTarget();
 		await s.run('barato');

@@ -2,11 +2,9 @@
  * Comandos e botões do bot. O update chega aqui já conferido pelo webhook
  * (secret e chat do dono), e as respostas vão para o mesmo chat.
  */
-import { PENDING_ACTION_TTL_MS } from '../config';
-import { clearPendingAction, getPendingAction, setPendingAction } from '../db/pending';
-import { deleteProduct, getProduct, listProducts, setProductActive, setTargetPrice } from '../db/products';
+import { clearPendingAction, getPendingAction } from '../db/pending';
+import { deleteProduct, getProduct, listProducts, setProductActive } from '../db/products';
 import type { Product } from '../db/types';
-import { formatBrl, parsePriceInput } from '../lib/money';
 import { askForUrl, handleAddCallback, handleAddText, handleRetryAdd, startAdd } from './add';
 import { type PickableCommand, parseCallbackData, pauseButton, resumeButton } from './callbacks';
 import { askSizes, askSourceSizes, handleChangeSizesCallback, handleChangeSizesText } from './change-sizes';
@@ -15,6 +13,7 @@ import { type BotContext, type Reply, editButtons, editTextOrSend, sendAll, toLi
 import { handlePanelCallback } from './panel';
 import { checkProduct, loadHistories, loadProductViews, loadStatus } from './product-actions';
 import { handleSizeCallback } from './size-choice';
+import { applyTarget, askTarget, handleTargetText } from './target-price';
 import { type BotUpdate, type Command, parseCommand } from './update';
 import { text } from './views/common';
 import { listPageMessage } from './views/panel';
@@ -122,35 +121,18 @@ async function check(product: Product, _args: string[], ctx: BotContext): Promis
 }
 
 /** Sem o valor, pergunta e espera a próxima mensagem (`handleText`). */
-async function target(product: Product, args: string[], { db, chatId, now }: BotContext): Promise<Reply> {
+async function target(product: Product, args: string[], ctx: BotContext): Promise<Reply> {
 	const value = args.join(' ');
-	if (value) return (await applyTarget(db, product, value)).reply;
-	await setPendingAction(db, chatId, { kind: 'target_price', productId: product.id }, now + PENDING_ACTION_TTL_MS, now);
-	const current = product.targetPriceCents === null ? 'hoje sem alvo' : `hoje ${formatBrl(product.targetPriceCents)}`;
-	return text(`Qual o preço-alvo de #${product.id} ${product.name} (${current})? Mande o valor, como 189,90, ou off para tirar.`);
+	return value ? (await applyTarget(ctx.db, product, value)).reply : askTarget(product, ctx);
 }
 
-const REMOVE_TARGET = /^(off|nenhum|tirar|remover)$/i;
-
-async function applyTarget(db: D1Database, product: Product, value: string): Promise<{ ok: boolean; reply: TelegramMessage }> {
-	const label = `#${product.id} ${product.name}`;
-	if (REMOVE_TARGET.test(value)) {
-		await setTargetPrice(db, product.id, null);
-		return { ok: true, reply: text(`Preço-alvo de ${label} removido.`) };
-	}
-	const cents = parsePriceInput(value);
-	if (cents === null || cents === 0) return { ok: false, reply: text(`Preço inválido: ${value}. Exemplos: 189,90, 189 ou R$ 1.189,90.`) };
-	await setTargetPrice(db, product.id, cents);
-	return { ok: true, reply: text(`Preço-alvo de ${label}: ${formatBrl(cents)}. Vale a partir da próxima checagem.`) };
-}
+/** Link com http(s) no texto: colado sozinho ou compartilhado pelo app da loja, no meio de uma frase. */
+const PASTED_LINK = /https?:\/\/\S+/i;
 
 /**
  * Texto sem comando: é a resposta à pergunta que o bot fez, se houver uma
  * ainda válida. Resposta inválida mantém a pergunta, para tentar de novo.
  */
-/** Link com http(s) no texto: colado sozinho ou compartilhado pelo app da loja, no meio de uma frase. */
-const PASTED_LINK = /https?:\/\/\S+/i;
-
 async function handleText(message: string, ctx: BotContext): Promise<TelegramMessage[]> {
 	const { db, chatId, now } = ctx;
 	const pending = await getPendingAction(db, chatId, now);
@@ -158,18 +140,8 @@ async function handleText(message: string, ctx: BotContext): Promise<TelegramMes
 	if (PASTED_LINK.test(message) && pending?.kind !== 'add_url') return runCommand({ name: 'add', args: [message.trim()] }, ctx);
 	if (!pending) return [text('Não entendi. O /ajuda mostra os comandos.')];
 	if (pending.kind === 'change_sizes') return [await handleChangeSizesText(message, pending, ctx)];
-	if (pending.kind !== 'target_price') return toList(await handleAddText(message, pending, ctx));
-	const product = await getProduct(db, pending.productId);
-	if (!product) {
-		await clearPendingAction(db, chatId, now);
-		return [text('Esse produto não existe mais.')];
-	}
-	const value = message.trim();
-	if (!value) return [text('Mande o preço-alvo em texto, como 189,90, ou /cancelar para desistir.')];
-	const { ok, reply } = await applyTarget(db, product, value);
-	if (!ok) return [text(`Preço inválido: ${value}. Mande de novo, como 189,90, ou /cancelar para desistir.`)];
-	await clearPendingAction(db, chatId, now);
-	return [reply];
+	if (pending.kind === 'target_price') return [await handleTargetText(message, pending, ctx)];
+	return toList(await handleAddText(message, pending, ctx));
 }
 
 async function pause(product: Product, _args: string[], { db, now }: BotContext): Promise<Reply> {

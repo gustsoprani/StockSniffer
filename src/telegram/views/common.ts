@@ -54,27 +54,6 @@ export function productLine(product: Product): string {
 	return [escapeHtml(capitalize(sizeLabelText(product.desiredSize))), target, ...(product.active ? [] : ['pausado'])].join(' · ');
 }
 
-/** O último estado conhecido da fonte numa linha, mais o problema, se houver. */
-export function sourceSummary(s: SourceWithStore, now: number): string {
-	if (s.store.status === 'closed') return `loja fechada desde ${formatDateTime(s.store.statusSince)}`;
-	const parts: string[] = [];
-	if (s.priceCents !== null) {
-		parts.push(
-			escapeHtml(mySizesText(s.available ?? false, s.stock, s.mySizes)),
-			pricesText({ priceCents: s.priceCents, pixPriceCents: s.pixPriceCents }),
-		);
-	}
-	const blockedUntil = activeBlock(s.store, now);
-	if (s.lastOutcome === null) parts.push('ainda não checada');
-	// Com a loja em espera, o bloqueio aparece uma vez só, com o fim da espera.
-	else if (s.lastOutcome !== 'ok' && !(s.lastOutcome === 'blocked' && blockedUntil !== null)) {
-		parts.push(`última checagem: ${OUTCOME_LABELS[s.lastOutcome]}`);
-	}
-	if (blockedUntil !== null) parts.push(`loja bloqueando o robô até ${formatDateTime(blockedUntil)}`);
-	if (!s.active) parts.push('fonte pausada');
-	return parts.join(' · ');
-}
-
 /** "Abrir na loja" de cada fonte e "Pausar" (ou "Retomar"). Com uma fonte só, tudo numa linha, como nos alertas. */
 export function productButtons({ product, sources }: ProductView): InlineButton[][] {
 	const toggle = product.active ? pauseButton(product.id) : resumeButton(product.id);

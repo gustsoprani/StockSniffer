@@ -2,13 +2,16 @@
 import { escapeHtml } from '../../alerts/messages';
 import type { ClassifiedFailure } from '../../check/classify';
 import type { AddDraft } from '../../db/pending';
+import type { SourceWithStore } from '../../db/sources';
 import type { Product, Source, SourceState } from '../../db/types';
 import { formatBrl } from '../../lib/money';
 import { isOneSizeLabel, sizeLabelText, splitSizeLabel } from '../../lib/size-label';
+import { formatDateTime } from '../../lib/time';
 import { addCancelButton, addDoneButton, addSizeButton, addSkipButton, changeSizesButton, dismissButton } from '../callbacks';
 import type { InlineButton, TelegramMessage } from '../client';
 import {
 	type ProductView,
+	activeBlock,
 	capitalize,
 	isScheduled,
 	mySizesText,
@@ -19,7 +22,6 @@ import {
 	productTitle,
 	rows,
 	sizeText,
-	sourceSummary,
 	text,
 	when,
 } from './common';
@@ -80,6 +82,17 @@ export function addedMessage(view: ProductView, now: number, onTarget: boolean):
 	const lines = ['Cadastrado.', productBlock(view, now)];
 	if (onTarget) lines.push('O preço já está no alvo.');
 	return { html: lines.join('\n'), buttons: productButtons(view) };
+}
+
+/** A leitura que acabou de cadastrar a peça e, se a loja estiver fechada ou em espera, por que a próxima demora. */
+function sourceSummary(s: SourceWithStore, now: number): string {
+	if (s.store.status === 'closed') return `loja fechada desde ${formatDateTime(s.store.statusSince)}`;
+	const blockedUntil = activeBlock(s.store, now);
+	return [
+		escapeHtml(mySizesText(s.available ?? false, s.stock, s.mySizes)),
+		...(s.priceCents === null ? [] : [pricesText({ priceCents: s.priceCents, pixPriceCents: s.pixPriceCents })]),
+		...(blockedUntil === null ? [] : [`loja bloqueando o robô até ${formatDateTime(blockedUntil)}`]),
+	].join(' · ');
 }
 
 function productBlock(view: ProductView, now: number): string {

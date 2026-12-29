@@ -12,8 +12,8 @@ import { type BotContext, errorMessage } from './context';
 import type { ProductView } from './views/common';
 import type { SourceCheck, SourceHistory } from './views/product';
 
-/** Registros por fonte no histórico. */
-const HISTORY_LIMIT = 10;
+/** Registros lidos por fonte para montar os períodos do histórico. Sai pelo menos um por dia, então cobre uns três meses sem mudança. */
+export const HISTORY_READ_LIMIT = 100;
 
 /** Todos os produtos com as fontes, na ordem do /lista. */
 export async function loadProductViews(db: D1Database): Promise<ProductView[]> {
@@ -37,10 +37,10 @@ export async function loadHistories(db: D1Database, product: Product, now: numbe
 	return Promise.all(
 		sources.map(async (source) => {
 			const [snapshots, lowest] = await Promise.all([
-				listRecentSnapshots(db, source.id, HISTORY_LIMIT),
+				listRecentSnapshots(db, source.id, HISTORY_READ_LIMIT + 1),
 				getPriceHistory(db, source.id, now),
 			]);
-			return { source, snapshots, lowest };
+			return { source, snapshots: snapshots.slice(0, HISTORY_READ_LIMIT), truncated: snapshots.length > HISTORY_READ_LIMIT, lowest };
 		}),
 	);
 }
