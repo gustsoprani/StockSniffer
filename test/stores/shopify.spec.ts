@@ -4,13 +4,13 @@ import { toSourceState } from '../../src/check/source-state';
 import { detectAdapter } from '../../src/stores/registry';
 import { parseShopify, shopify, shopifyDataUrl } from '../../src/stores/shopify';
 import { ParseError } from '../../src/stores/types';
-import nuvemshopProduto from '../fixtures/nuvemshop-produto.html?raw';
-import cores from '../fixtures/shopify-cores.json?raw';
-import esgotado from '../fixtures/shopify-esgotado.json?raw';
-import pagina from '../fixtures/shopify-pagina.html?raw';
-import produto from '../fixtures/shopify-produto.json?raw';
+import nuvemshopProduct from '../fixtures/nuvemshop-produto.html?raw';
+import colors from '../fixtures/shopify-cores.json?raw';
+import soldOut from '../fixtures/shopify-esgotado.json?raw';
+import productPage from '../fixtures/shopify-pagina.html?raw';
+import productBody from '../fixtures/shopify-produto.json?raw';
 import promo from '../fixtures/shopify-promo.json?raw';
-import unico from '../fixtures/shopify-tamanho-unico.json?raw';
+import oneSize from '../fixtures/shopify-tamanho-unico.json?raw';
 
 function expectParseError(body: string, field: string) {
 	try {
@@ -32,7 +32,7 @@ function withJson(body: string, change: (p: Record<string, unknown>) => void): s
 
 describe('parseShopify', () => {
 	it('lê título, preço, foto e a disponibilidade de cada tamanho, sem quantidade', () => {
-		const s = parseShopify(produto);
+		const s = parseShopify(productBody);
 		expect(s.title).toBe('PRODUTO DE TESTE');
 		expect(s.priceCents).toBe(20000);
 		expect(s.listPriceCents).toBeUndefined();
@@ -64,7 +64,7 @@ describe('parseShopify', () => {
 	});
 
 	it('tudo esgotado', () => {
-		const s = parseShopify(esgotado);
+		const s = parseShopify(soldOut);
 		expect(s.priceCents).toBe(20000);
 		expect(s.sizes.map((z) => z.label)).toEqual(['S', 'M', 'L', 'XL', '2XL', '3XL']);
 		expect(s.sizes.some((z) => z.available)).toBe(false);
@@ -72,19 +72,19 @@ describe('parseShopify', () => {
 	});
 
 	it('produto com várias cores dá ParseError', () => {
-		expectParseError(cores, 'cores');
+		expectParseError(colors, 'cores');
 	});
 
 	it('sem opção de tamanho, JSON quebrado ou preço inválido dá ParseError', () => {
 		expectParseError(
-			withJson(produto, (p) => {
+			withJson(productBody, (p) => {
 				(p.options as Array<{ name: string }>)[0].name = 'Title';
 			}),
 			'tamanhos',
 		);
 		expectParseError('{"variants": [', 'produto');
 		expectParseError(
-			withJson(produto, (p) => {
+			withJson(productBody, (p) => {
 				(p.variants as Array<{ price: unknown }>)[0].price = '200.00';
 			}),
 			'produto',
@@ -94,13 +94,13 @@ describe('parseShopify', () => {
 
 describe('parseShopify: tamanho único', () => {
 	it('peça sem opção de tamanho, com uma variante só', () => {
-		const s = parseShopify(unico);
+		const s = parseShopify(oneSize);
 		expect(s.priceCents).toBe(20000);
 		expect(s.sizes).toEqual([{ label: 'Único', available: true, variantId: '9000001' }]);
 	});
 
 	it('mais de uma variante sem opção de tamanho continua recusada', () => {
-		const two = withJson(unico, (p) => {
+		const two = withJson(oneSize, (p) => {
 			const [variant] = p.variants as Array<Record<string, unknown>>;
 			p.variants = [variant, { ...variant, id: 9000002, option1: 'Outra' }];
 		});
@@ -127,18 +127,18 @@ describe('shopify (módulo)', () => {
 	});
 
 	it('o /add reconhece a plataforma pela página; páginas de outras plataformas ficam com o módulo delas', () => {
-		expect(detectAdapter(pagina)?.id).toBe('shopify');
-		expect(detectAdapter(nuvemshopProduto)?.id).toBe('nuvemshop');
+		expect(detectAdapter(productPage)?.id).toBe('shopify');
+		expect(detectAdapter(nuvemshopProduct)?.id).toBe('nuvemshop');
 	});
 
 	it('lê a moeda no HTML, e null quando ele não diz', () => {
-		expect(shopify.priceCurrency?.(pagina)).toBe('BRL');
+		expect(shopify.priceCurrency?.(productPage)).toBe('BRL');
 		expect(shopify.priceCurrency?.('<html></html>')).toBeNull();
 	});
 
 	it('o JSON é a página de produto; HTML não é', () => {
-		expect(shopify.isProductPage(produto)).toBe(true);
-		expect(shopify.isProductPage(pagina)).toBe(false);
+		expect(shopify.isProductPage(productBody)).toBe(true);
+		expect(shopify.isProductPage(productPage)).toBe(false);
 	});
 
 	it('loja com senha (redireciona para /password) fecha direto', () => {

@@ -54,10 +54,10 @@ interface StoreVisit {
 }
 
 /**
- * Visita a loja e aplica o resultado (seção 7.4): fecha, reabre, confirma
- * aberta ou só reagenda. Quando a home não mostra a loja aberta, lê também uma
- * peça, e a peça lida vale mais que a home (v2.19). Na loja fechada, home que
- * bloqueia o robô segue a regra de bloqueio da loja (v2.7); na aberta, só a home
+ * Visita a loja e aplica o resultado: fecha, reabre, confirma aberta ou só
+ * reagenda. Quando a home não mostra a loja aberta, lê também uma
+ * peça, e a peça lida vale mais que a home. Na loja fechada, home que bloqueia
+ * o robô segue a regra de bloqueio da loja (`store-block.ts`); na aberta, só a home
  * é adiada. Com `deps.notify`, avisa quando a loja fecha, quando reabre e quando
  * um link que redireciona junta falhas.
  */
@@ -108,7 +108,7 @@ export async function checkStore(db: D1Database, storeId: number, now: number, d
 		await rescheduleStoreCheck(db, storeId, block.until, now);
 		return { ...reading, change: 'none', nextCheckAt: block.until, storeBlock: block };
 	}
-	// Na loja aberta, as páginas das peças podem estar respondendo, e são elas que dizem se a loja bloqueia o robô (v2.16).
+	// Na loja aberta, as páginas das peças podem estar respondendo, e são elas que dizem se a loja bloqueia o robô.
 	// Pôr a loja em espera aqui faria a home, que vai antes, gastar a visita no fim de cada espera, e as peças nunca seriam
 	// checadas.
 	const next =

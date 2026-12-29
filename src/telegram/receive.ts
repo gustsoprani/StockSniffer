@@ -7,7 +7,7 @@ import { claimUpdate } from '../db/telegram-updates';
 import { handleUpdate } from './commands';
 import { type BotContext, errorMessage } from './context';
 import type { BotUpdate } from './update';
-import { text } from './views';
+import { text } from './views/common';
 
 /** Roda o comando uma vez só. O erro dele vai para o log e para o chat, e não sobe: com erro, o Telegram mandaria o update de novo. */
 export async function receiveUpdate(update: BotUpdate, ctx: BotContext): Promise<void> {

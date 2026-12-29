@@ -66,7 +66,7 @@ O Worker faz pouco. Responde o `/health`, confere os webhooks do Telegram (um ca
 | `shopify`       | o JSON público `/products/<handle>.js`, pelo `dataUrl` opcional | sem quantidade em estoque; reconhece loja fechada com senha  |
 | `lojaintegrada` | um bloco `acoes-produto` por tamanho no HTML                    | sem quantidade em estoque; uma grade de tamanhos por produto |
 
-Uma loja que não está na lista de domínios de nenhum módulo é reconhecida pela página (`detect`) durante o `/add` e fica gravada com o módulo que a reconheceu.
+Uma loja nova é reconhecida pela página (`detect`) durante o `/add` e fica gravada com o módulo que a reconheceu.
 
 **O parse é uma função pura.** Cada módulo transforma o corpo da página num snapshot. Os testes usam cópias reduzidas de páginas reais (`test/fixtures/`), com nomes, ids, preços e datas trocados por valores inventados. Toda requisição às lojas passa pelo `fetchPage` (`src/fetcher.ts`), que cuida do tempo limite, dos redirecionamentos, do limite de 5 MB por resposta e do user agent. Nesse user agent o robô se identifica (`StockSniffer/1.0` e o link deste repositório) e não se passa por navegador. Num teste saindo da Cloudflare, todas as plataformas aceitaram, e uma delas recusou com 403 o user agent de um Chrome comum.
 

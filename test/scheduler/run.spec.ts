@@ -2,19 +2,19 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import type { CheckDeps } from '../../src/check/check-source';
 import { RESERVATION_MS } from '../../src/config';
-import { createSource, getSource } from '../../src/db/sources';
-import { closeStore, createStore, getStore, getStoreByDomain } from '../../src/db/stores';
-import { createProduct, createTrackedProduct, setProductActive } from '../../src/db/products';
+import { getSource } from '../../src/db/sources';
+import { closeStore, getStore, getStoreByDomain } from '../../src/db/stores';
+import { createTrackedProduct, setProductActive } from '../../src/db/products';
 import { runDailyReport } from '../../src/report/run';
 import { homeHtml } from '../check/home-html';
-import { NOW, seed } from '../db/helpers';
+import { NOW, createProduct, createSource, createStore, seed } from '../db/helpers';
 import { runDue } from './helpers';
-import parcial from '../fixtures/uoou-produto-parcial.html?raw';
+import partial from '../fixtures/uoou-produto-parcial.html?raw';
 
 const MINUTE = 60 * 1000;
 
 const DEPS: CheckDeps = {
-	fetcher: async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html: parcial }),
+	fetcher: async (url) => ({ requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html: partial }),
 	random: () => 0.5,
 };
 
@@ -100,7 +100,7 @@ describe('runDueChecks', () => {
 const WITH_HOME: CheckDeps = {
 	...DEPS,
 	fetcher: async (url) => {
-		const html = new URL(url).pathname === '/' ? homeHtml(40) : parcial;
+		const html = new URL(url).pathname === '/' ? homeHtml(40) : partial;
 		return { requestedUrl: url, finalUrl: url, status: 200, headers: new Headers(), html };
 	},
 };
@@ -126,14 +126,14 @@ describe('runDueChecks: estado da loja', () => {
 		await closeStore(env.DB, a, { closedUrl: 'https://a.com.br/senha', nextCheckAt: NOW + 15 * MINUTE }, NOW);
 		await env.DB.prepare('UPDATE sources SET available = 0 WHERE id = ?').bind(a2.id).run();
 
-		const reabertura = await runDue(NOW + 15 * MINUTE, WITH_HOME);
-		expect(reabertura.stores).toMatchObject([{ storeId: a, change: 'reopened' }]);
-		expect(reabertura.checked.map((r) => r.sourceId)).toEqual([b.id, c.id]);
+		const reopening = await runDue(NOW + 15 * MINUTE, WITH_HOME);
+		expect(reopening.stores).toMatchObject([{ storeId: a, change: 'reopened' }]);
+		expect(reopening.checked.map((r) => r.sourceId)).toEqual([b.id, c.id]);
 		expect((await getStore(env.DB, a))?.status).toBe('open');
 
-		const rodada = await runDue(NOW + 16 * MINUTE, WITH_HOME);
-		expect(rodada.stores).toEqual([]);
-		expect(rodada.checked.map((r) => r.sourceId)).toEqual([d.id, a2.id, a1.id]);
+		const round = await runDue(NOW + 16 * MINUTE, WITH_HOME);
+		expect(round.stores).toEqual([]);
+		expect(round.checked.map((r) => r.sourceId)).toEqual([d.id, a2.id, a1.id]);
 	});
 
 	it('home bloqueada com a loja aberta: as outras peças seguem no intervalo normal', async () => {
@@ -204,7 +204,7 @@ describe('runDueChecks: home que parece fechada para sempre', () => {
 		const { store } = await seed(env.DB);
 		const product = await createProduct(env.DB, { name: 'Peça removida', desiredSize: '42' }, NOW);
 		await createSource(env.DB, { productId: product.id, storeId: store.id, url: REMOVED, sizeLabel: '42' }, NOW);
-		const site = { closed: false, homeLinks: 40, removed: false, html: parcial };
+		const site = { closed: false, homeLinks: 40, removed: false, html: partial };
 		/** O título de cada mensagem mandada. */
 		const sent: string[] = [];
 		const fetcher: CheckDeps['fetcher'] = async (url) => {
@@ -239,7 +239,7 @@ describe('runDueChecks: home que parece fechada para sempre', () => {
 		expect(sent.slice(1)).toEqual(['<b>Loja reabriu: Loja Exemplo</b>', '<b>Fonte com problema: Peça removida</b>']);
 		expect((await getStore(env.DB, store.id))?.status).toBe('open');
 
-		site.html = parcial.replaceAll('R$ 190,00', 'R$ 170,00');
+		site.html = partial.replaceAll('R$ 190,00', 'R$ 170,00');
 		await run(2 * HOUR);
 		expect(sent.slice(3)).toHaveLength(1);
 		expect(sent[3]).toContain('Calça de teste');

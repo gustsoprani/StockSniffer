@@ -65,8 +65,8 @@ export interface CheckReport {
  * Checa uma fonte: busca a página, classifica e grava o resultado e a próxima
  * checagem na fonte e no histórico. Com `store_closed`, mexe também na loja:
  * fecha direto quando o módulo reconheceu a página de bloqueio; senão, marca a
- * confirmação pela home. Com `deps.notify`, manda os alertas da seção 7.2.
- * Uma leitura ok ainda passa pelas conferências da v2.6 (`reading-checks.ts`).
+ * confirmação pela home. Com `deps.notify`, manda os alertas (`alerts/rules.ts`).
+ * Uma leitura ok ainda passa pelas conferências do `reading-checks.ts`.
  */
 export async function checkSource(db: D1Database, sourceId: number, now: number, deps: Partial<CheckDeps> = {}): Promise<CheckReport> {
 	const resolved = resolveDeps(deps);
@@ -115,7 +115,7 @@ async function runCheck(db: D1Database, sourceId: number, now: number, deps: Che
 	};
 }
 
-/** Leitura ok: passa pelas conferências da v2.6 antes de valer. */
+/** Leitura ok: passa pelas conferências do `reading-checks.ts` antes de valer. */
 async function checkReading(db: D1Database, ctx: CheckContext, snapshot: ProductSnapshot): Promise<CheckReport> {
 	const { source } = ctx;
 	const latest = await getLatestSnapshot(db, source.id);

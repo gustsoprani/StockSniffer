@@ -17,7 +17,8 @@ import type { TelegramMessage } from './client';
 import { type BotContext, editButtons, editTextOrSend } from './context';
 import { newToken, sizesInText, toggleIndex } from './size-input';
 import type { BotUpdate } from './update';
-import { changeSizesButtons, changeSizesMessage, pickSourceMessage, sizesChangedMessage, text } from './views';
+import { text } from './views/common';
+import { changeSizesButtons, changeSizesMessage, pickSourceMessage, sizesChangedMessage } from './views/sizes';
 
 type ChangePending = Extract<PendingAction, { kind: 'change_sizes' }>;
 

@@ -165,12 +165,11 @@ const isLojaIntegrada = (html: string): boolean => metaContent(html, 'generator'
 /**
  * Sem `soldOutIntervalMs`: com o meu tamanho esgotado, a checagem fica no
  * padrão de 120 min (`SOLD_OUT_INTERVAL_MS`), e não nos 30 min da Uoou e da
- * Nuvemshop. Decisão de 14/12/2026: nas lojas monitoradas desta plataforma, a
- * reposição não esgota logo depois de chegar, então 2 h ainda dão tempo.
+ * Nuvemshop. Nas lojas monitoradas desta plataforma, a reposição não esgota
+ * logo depois de chegar, então 2 h ainda dão tempo.
  */
 export const lojaintegrada: StoreAdapter = {
 	id: 'lojaintegrada',
-	domains: [],
 	isProductPage: (html) => isLojaIntegrada(html) && PRODUCT_ID.test(html) && html.includes('class="acoes-produto'),
 	detect: isLojaIntegrada,
 	productKey: pathProductKey,

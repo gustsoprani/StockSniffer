@@ -1,8 +1,7 @@
 /**
  * Único ponto de acesso às lojas. O robô se identifica no User-Agent e só vê o
  * que um visitante anônimo vê. Se uma loja bloquear os IPs da Cloudflare, ela
- * fica sem suporte: trocar de IP para contornar o bloqueio está fora do projeto
- * (decisão de 14/12/2026).
+ * fica sem suporte: o robô não troca de IP para contornar bloqueio.
  */
 import { FETCH_TIMEOUT_MS, MAX_BODY_BYTES, MAX_REDIRECTS, USER_AGENT } from './config';
 import type { FetchedPage } from './stores/types';

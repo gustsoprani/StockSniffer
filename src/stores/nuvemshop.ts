@@ -31,6 +31,7 @@ import { decodeEntities, metaContent, ogImageUrl } from '../lib/html';
 import { parseBrl } from '../lib/money';
 import { ONE_SIZE_LABEL, isSizeOption } from '../lib/size-label';
 import { pathProductKey } from '../lib/url';
+import { asRecord, invalid } from './fields';
 import { ParseError, type ProductSnapshot, type SizeState, type StoreAdapter } from './types';
 
 interface Variant {
@@ -46,13 +47,8 @@ interface Variant {
 const PRODUCT_TYPE = 'nuvemshop:product';
 const VARIANTS_ATTR = 'data-variants="';
 
-function invalid(path: string, expected: string): never {
-	throw new Error(`${path}: esperava ${expected}`);
-}
-
 function toVariant(raw: unknown, i: number): Variant {
-	if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) invalid(`[${i}]`, 'objeto');
-	const v = raw as Record<string, unknown>;
+	const v = asRecord(raw, `[${i}]`);
 	const int = (key: string): number => {
 		if (!Number.isInteger(v[key])) invalid(`[${i}].${key}`, 'inteiro');
 		return v[key] as number;
@@ -179,7 +175,6 @@ const isNuvemshopProduct = (html: string): boolean => metaContent(html, 'og:type
 
 export const nuvemshop: StoreAdapter = {
 	id: 'nuvemshop',
-	domains: [],
 	isProductPage: (html) => isNuvemshopProduct(html) && html.includes(VARIANTS_ATTR),
 	detect: isNuvemshopProduct,
 	// Só o `/produtos/<peça>` conta: a mesma peça pode abrir por mais de um caminho.

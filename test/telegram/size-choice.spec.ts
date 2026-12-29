@@ -2,11 +2,11 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { getActiveAlert, listActiveAlertTypes, openAlert } from '../../src/db/alerts';
 import { getProduct } from '../../src/db/products';
-import { createSource, getSource, saveCheckSuccess } from '../../src/db/sources';
+import { getSource, saveCheckSuccess } from '../../src/db/sources';
 import type { InlineButton } from '../../src/telegram/client';
 import { handleUpdate } from '../../src/telegram/commands';
 import type { BotContext } from '../../src/telegram/context';
-import { NOW, seed } from '../db/helpers';
+import { NOW, createSource, seed } from '../db/helpers';
 import { CHAT_ID, callbackUpdate, fakeBot } from './helpers';
 
 const DAY = 24 * 60 * 60 * 1000;

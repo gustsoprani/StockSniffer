@@ -21,7 +21,6 @@ export type Preview =
 /** Módulo vazio: com ele, o classify só diz o que dá para saber sem módulo (rede, bloqueio, 404, 5xx). */
 const NO_ADAPTER: StoreAdapter = {
 	id: '',
-	domains: [],
 	isProductPage: () => false,
 	productKey: (productUrl) => productUrl,
 	parse: () => {

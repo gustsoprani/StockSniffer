@@ -72,9 +72,9 @@ describe('planSourceAlerts', () => {
 		});
 
 		it('com o meu tamanho esgotado, não avisa e encerra o ativo', () => {
-			const esgotado = state({ available: false, stock: 0 });
-			expect(types(plan({ current: esgotado, targetPriceCents: 29000 }))).toEqual([]);
-			expect(plan({ current: esgotado, targetPriceCents: 29000, active: new Set(['target_price']) }).clear).toEqual(['target_price']);
+			const soldOut = state({ available: false, stock: 0 });
+			expect(types(plan({ current: soldOut, targetPriceCents: 29000 }))).toEqual([]);
+			expect(plan({ current: soldOut, targetPriceCents: 29000, active: new Set(['target_price']) }).clear).toEqual(['target_price']);
 		});
 	});
 
@@ -133,15 +133,15 @@ describe('planSourceAlerts', () => {
 		it('compara Pix com Pix e cartão com cartão', () => {
 			// O Pix voltou depois de sumir: o Pix novo é menor que o cartão antigo, mas não é queda.
 			expect(types(plan({ previous: state({ pixPriceCents: null }), current: state({ pixPriceCents: 25000 }) }))).toEqual([]);
-			const semPix = state({ pixPriceCents: null, listPriceCents: null });
-			expect(plan({ previous: semPix, current: { ...semPix, priceCents: 27000 } }).notify).toEqual([
+			const noPix = state({ pixPriceCents: null, listPriceCents: null });
+			expect(plan({ previous: noPix, current: { ...noPix, priceCents: 27000 } }).notify).toEqual([
 				{ type: 'price_drop', kind: 'card', fromCents: 30000, toCents: 27000, lowestEver: true },
 			]);
 		});
 
 		it('com o meu tamanho esgotado, não avisa', () => {
-			const esgotado = state({ available: false, stock: 0 });
-			expect(types(plan({ previous: esgotado, current: { ...esgotado, pixPriceCents: 20000 } }))).toEqual([]);
+			const soldOut = state({ available: false, stock: 0 });
+			expect(types(plan({ previous: soldOut, current: { ...soldOut, pixPriceCents: 20000 } }))).toEqual([]);
 		});
 	});
 
@@ -171,7 +171,7 @@ describe('planSourceAlerts', () => {
 			expect(step(29000, 30000, 28100).notify).toMatchObject([{ fromCents: 29000, toCents: 28100 }]);
 		});
 
-		describe('preço acima da âncora há 7 dias (v2.20)', () => {
+		describe('preço acima da âncora há 7 dias', () => {
 			/** O último aviso saiu com o Pix a 200; o preço voltou a 285 e ficou lá. */
 			const peak = (currentPix: number, recentPixCents: number | null) =>
 				plan({
@@ -234,14 +234,14 @@ describe('planSourceAlerts', () => {
 		});
 
 		it('o Pix que some não apaga a âncora dele', () => {
-			const esgotadoInteiro = state({ available: false, stock: 0, pixPriceCents: null, listPriceCents: null });
-			const p = plan({ previous: BASE, current: esgotadoInteiro, anchor: { pixCents: 28500, cardCents: 30000 } });
+			const fullySoldOut = state({ available: false, stock: 0, pixPriceCents: null, listPriceCents: null });
+			const p = plan({ previous: BASE, current: fullySoldOut, anchor: { pixCents: 28500, cardCents: 30000 } });
 			expect(p.anchor).toEqual({ pixCents: 28500, cardCents: 30000 });
 		});
 
 		it('mensagem sem o Pix também não: a âncora dele fica, e a queda conta quando ele voltar', () => {
-			const semPix = state({ stock: 2, pixPriceCents: null });
-			const p = plan({ current: semPix, anchor: { pixCents: 28500, cardCents: 31000 } });
+			const noPix = state({ stock: 2, pixPriceCents: null });
+			const p = plan({ current: noPix, anchor: { pixCents: 28500, cardCents: 31000 } });
 			expect(types(p)).toEqual(['low_stock', 'price_drop']);
 			expect(p.anchor).toEqual({ pixCents: 28500, cardCents: 30000 });
 		});
@@ -266,10 +266,10 @@ describe('planSourceAlerts', () => {
 		});
 
 		it('vai junto da queda só quando o "De" é maior que o preço do cartão', () => {
-			const queda = state({ pixPriceCents: 25000 });
-			expect(plan({ current: queda }).notify[0]).toMatchObject({ promo: { listPriceCents: 35000, priceCents: 30000 } });
-			expect(plan({ current: { ...queda, listPriceCents: 30000 } }).notify[0]).not.toHaveProperty('promo');
-			expect(plan({ current: { ...queda, listPriceCents: null } }).notify[0]).not.toHaveProperty('promo');
+			const drop = state({ pixPriceCents: 25000 });
+			expect(plan({ current: drop }).notify[0]).toMatchObject({ promo: { listPriceCents: 35000, priceCents: 30000 } });
+			expect(plan({ current: { ...drop, listPriceCents: 30000 } }).notify[0]).not.toHaveProperty('promo');
+			expect(plan({ current: { ...drop, listPriceCents: null } }).notify[0]).not.toHaveProperty('promo');
 		});
 	});
 
@@ -355,11 +355,11 @@ describe('avisos que não saíram', () => {
 });
 
 describe('planSourceAlerts: tamanho sumido', () => {
-	const esgotado = state({ available: false, stock: null });
+	const soldOut = state({ available: false, stock: null });
 	const missing = (since: number) => ({ missing: ['52'], since, onPage: ['P', 'M', 'G'] });
 
 	it('com menos de 2 dias fora da página, nada', () => {
-		expect(plan({ previous: esgotado, current: esgotado, sizes: missing(NOW - DAY), now: NOW })).toMatchObject({
+		expect(plan({ previous: soldOut, current: soldOut, sizes: missing(NOW - DAY), now: NOW })).toMatchObject({
 			notify: [],
 			open: [],
 			clear: [],
@@ -367,14 +367,14 @@ describe('planSourceAlerts: tamanho sumido', () => {
 	});
 
 	it('com 2 dias, avisa uma vez, com os tamanhos da página', () => {
-		const p = plan({ previous: esgotado, current: esgotado, sizes: missing(NOW - 2 * DAY), now: NOW });
+		const p = plan({ previous: soldOut, current: soldOut, sizes: missing(NOW - 2 * DAY), now: NOW });
 		expect(p.notify).toEqual([{ type: 'size_missing', labels: ['52'], since: NOW - 2 * DAY, onPage: ['P', 'M', 'G'] }]);
 		expect(p.open).toEqual([{ type: 'size_missing', value: '52' }]);
 	});
 
 	it('não repete enquanto estiver ativo', () => {
 		const active = new Set<AlertType>(['size_missing']);
-		expect(plan({ previous: esgotado, current: esgotado, sizes: missing(NOW - 9 * DAY), now: NOW, active }).notify).toEqual([]);
+		expect(plan({ previous: soldOut, current: soldOut, sizes: missing(NOW - 9 * DAY), now: NOW, active }).notify).toEqual([]);
 	});
 
 	it('todos os tamanhos de volta à página: encerra em silêncio', () => {
@@ -420,9 +420,9 @@ describe('planSourceAlerts: leitura nova como base', () => {
 	});
 
 	it('o meu tamanho fora da grade nova: o aviso de tamanho sumido sai junto, sem esperar os 2 dias', () => {
-		const esgotado = state({ available: false, stock: null });
+		const soldOut = state({ available: false, stock: null });
 		const sizes = { missing: ['42'], since: NOW, onPage: ['P', 'M'] };
-		const p = plan({ current: esgotado, sizes, now: NOW, newBaseline });
+		const p = plan({ current: soldOut, sizes, now: NOW, newBaseline });
 		expect(p.notify).toEqual([
 			{ type: 'new_baseline', ...newBaseline },
 			{ type: 'size_missing', labels: ['42'], since: NOW, onPage: ['P', 'M'] },

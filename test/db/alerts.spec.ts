@@ -10,8 +10,8 @@ describe('alerts', () => {
 		expect(await openAlert(env.DB, restock, '2', NOW)).toBe(true);
 		expect(await openAlert(env.DB, restock, '3', NOW + 1)).toBe(false);
 
-		const ativo = await getActiveAlert(env.DB, restock);
-		expect(ativo).toMatchObject({ ...restock, value: '2', sentAt: NOW, clearedAt: null });
+		const activeAlert = await getActiveAlert(env.DB, restock);
+		expect(activeAlert).toMatchObject({ ...restock, value: '2', sentAt: NOW, clearedAt: null });
 	});
 
 	it('volta a disparar depois de encerrado', async () => {
@@ -30,19 +30,19 @@ describe('alerts', () => {
 	});
 
 	it('rejeita subject_type inválido em vez de ignorar', async () => {
-		const invalido = { ...restock, subjectType: 'user' } as unknown as AlertKey;
-		await expect(openAlert(env.DB, invalido, null, NOW)).rejects.toThrow(/CHECK/);
+		const invalidKey = { ...restock, subjectType: 'user' } as unknown as AlertKey;
+		await expect(openAlert(env.DB, invalidKey, null, NOW)).rejects.toThrow(/CHECK/);
 	});
 });
 
 describe('listActiveAlertTypes e applyAlertChanges', () => {
-	const fonte = { subjectType: 'source', subjectId: 1 } as const;
+	const subject = { subjectType: 'source', subjectId: 1 } as const;
 
 	it('abre e encerra de uma vez; abrir o que já está ativo não faz nada', async () => {
-		await openAlert(env.DB, { ...fonte, type: 'low_stock' }, '2', NOW);
+		await openAlert(env.DB, { ...subject, type: 'low_stock' }, '2', NOW);
 		await applyAlertChanges(
 			env.DB,
-			fonte,
+			subject,
 			{
 				open: [
 					{ type: 'target_price', value: '19000' },
@@ -53,14 +53,14 @@ describe('listActiveAlertTypes e applyAlertChanges', () => {
 			NOW + 1,
 		);
 		expect(await listActiveAlertTypes(env.DB, 'source', 1)).toEqual(new Set(['low_stock', 'target_price']));
-		expect(await getActiveAlert(env.DB, { ...fonte, type: 'low_stock' })).toMatchObject({ value: '2', sentAt: NOW });
+		expect(await getActiveAlert(env.DB, { ...subject, type: 'low_stock' })).toMatchObject({ value: '2', sentAt: NOW });
 
-		await applyAlertChanges(env.DB, fonte, { open: [], clear: ['low_stock'] }, NOW + 2);
+		await applyAlertChanges(env.DB, subject, { open: [], clear: ['low_stock'] }, NOW + 2);
 		expect(await listActiveAlertTypes(env.DB, 'source', 1)).toEqual(new Set(['target_price']));
 		expect(await listActiveAlertTypes(env.DB, 'source', 2)).toEqual(new Set());
 	});
 
 	it('sem mudanças, não vai ao banco', async () => {
-		await expect(applyAlertChanges(env.DB, fonte, { open: [], clear: [] }, NOW)).resolves.toBeUndefined();
+		await expect(applyAlertChanges(env.DB, subject, { open: [], clear: [] }, NOW)).resolves.toBeUndefined();
 	});
 });

@@ -6,7 +6,7 @@ import type { PageFetcher } from '../../src/fetcher';
 import { runDailyReport } from '../../src/report/run';
 import type { Notifier } from '../../src/telegram/client';
 import { NOW, seed } from '../db/helpers';
-import parcial from '../fixtures/uoou-produto-parcial.html?raw';
+import partial from '../fixtures/uoou-produto-parcial.html?raw';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -14,7 +14,7 @@ const WEBHOOK_OK = { url: 'https://example.com/hook', pendingUpdateCount: 0, las
 
 /** O 40 na fixture, esgotado. Com a variante do 48, ele volta com 3 unidades. */
 const SOLD_OUT_40 = '"value":"40","color_hexa":"#000000","image":null,"type":"size","sort":90,"variants":[]';
-const back = parcial.replace(SOLD_OUT_40, SOLD_OUT_40.replace('"variants":[]', '"variants":[9000008]'));
+const back = partial.replace(SOLD_OUT_40, SOLD_OUT_40.replace('"variants":[]', '"variants":[9000008]'));
 
 /** Vigia o tamanho 40, que volta, com o Telegram fora do ar na hora da reposição. */
 async function setup() {
@@ -33,7 +33,7 @@ async function setup() {
 	const daily = (at: number) => runDailyReport(env.DB, at, { notify, webhookInfo: async () => WEBHOOK_OK }, { weekly: false });
 	const stored = async () => (await getSource(env.DB, source.id))!;
 
-	await check(parcial, NOW);
+	await check(partial, NOW);
 	telegram.down = true;
 	const failed = await check(back, NOW + HOUR);
 	expect(failed.alerts).toMatchObject({ types: ['restock'], error: expect.any(String) });
@@ -58,12 +58,12 @@ describe('aviso que o Telegram não aceitou', () => {
 
 	it('a peça esgota antes de ele sair: a conferência diária conta uma vez, e só apaga depois de a mensagem sair', async () => {
 		const { sent, telegram, check, daily, stored } = await setup();
-		const report = await check(parcial, NOW + HOUR + 2 * MINUTE);
+		const report = await check(partial, NOW + HOUR + 2 * MINUTE);
 		expect(report.lostAlert).toEqual(HELD);
 		expect(await stored()).toMatchObject({ pendingAlert: null, lostAlert: HELD });
 
 		// As checagens seguintes não apagam o registro.
-		await check(parcial, NOW + 3 * HOUR);
+		await check(partial, NOW + 3 * HOUR);
 		const at = NOW + 3 * HOUR + MINUTE;
 		expect((await daily(at)).error).toBeDefined();
 		expect((await stored()).lostAlert).toEqual(HELD);

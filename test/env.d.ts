@@ -19,5 +19,5 @@ declare module '*.json?raw' {
 
 /** `import.meta.glob` do Vite, só com a forma usada nos testes: o conteúdo de cada arquivo como texto. */
 interface ImportMeta {
-	glob(pattern: string, options: { query: '?raw'; import: 'default'; eager: true }): Record<string, string>;
+	glob(pattern: string | string[], options: { query: '?raw'; import: 'default'; eager: true }): Record<string, string>;
 }

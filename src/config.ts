@@ -16,8 +16,7 @@ export const MAX_REDIRECTS = 5;
 /**
  * O robô se identifica, com o link do repositório, em vez de fingir ser um
  * navegador. O fetch do Worker não manda User-Agent nenhum, e algumas lojas
- * recusam requisição sem ele. Decisão de 14/12/2026: num teste saindo da
- * Cloudflare, as quatro plataformas aceitaram este User-Agent, e a Loja
+ * recusam requisição sem ele. Num teste saindo da Cloudflare, as quatro plataformas aceitaram este User-Agent, e a Loja
  * Integrada recusou (403) o de um Chrome comum, que o robô usava até então.
  */
 export const USER_AGENT = 'StockSniffer/1.0 (+https://github.com/gustsoprani/StockSniffer)';
@@ -32,7 +31,7 @@ const MINUTE = 60 * 1000;
  * uma fonte gasta até 8 buscas externas: a página, 5 redirecionamentos e o alerta,
  * que pode ir com foto e, se a foto falhar, de novo só com o texto. Na Shopify, um
  * salto de preço lê também o HTML da peça, com até 6 buscas a mais. A da home
- * gasta até 13, porque pode ler também uma peça (v2.19), mais um alerta para
+ * gasta até 13, porque pode ler também uma peça, mais um alerta para
  * cada outro link com problema. O sinal de vida soma uma. O limite é de 50 por chamada.
  */
 export const SOURCES_PER_RUN = 3;
@@ -47,7 +46,7 @@ export const DUE_CANDIDATES_LIMIT = 50;
  */
 export const RESERVATION_MS = 5 * MINUTE;
 
-// Intervalos até a próxima checagem (seção 7.1 do PROJETO.md).
+// Intervalos até a próxima checagem, usados no `next-check.ts`.
 
 export const CHECK_INTERVAL_MS = 30 * MINUTE;
 
@@ -85,8 +84,8 @@ export const FAILURE_BACKOFF_START_MS = 15 * MINUTE;
 export const FAILURE_BACKOFF_MAX_MS = 6 * 60 * MINUTE;
 
 /**
- * Teto da espera de uma loja que bloqueou o robô (decisão de 20/12). A espera
- * começa em 30 min, ou no `blockWaitMs` do módulo, e dobra até aqui. Em dezembro, a Shopify
+ * Teto da espera de uma loja que bloqueou o robô. A espera começa em 30 min, ou
+ * no `blockWaitMs` do módulo, e dobra até aqui. Em dezembro de 2026, a Shopify
  * bloqueava mais ou menos 60% das visitas, também depois de 5 a 6 h parada:
  * esperar mais não diminuía o bloqueio, só tirava as chances de leitura. Um
  * `Retry-After` maior ainda vale, até FAILURE_BACKOFF_MAX_MS.
@@ -102,7 +101,7 @@ export const REMOVED_BACKOFF_MAX_MS = 120 * MINUTE;
  */
 export const CLOSED_STORE_INTERVAL_MS = 15 * MINUTE;
 
-// Checagem da home (seção 7.4). A home de uma loja pequena tem uns 40 links internos distintos.
+// Checagem da home. A home de uma loja pequena tem uns 40 links internos distintos.
 
 /** Sem referência guardada, a home aberta precisa de pelo menos estes links internos distintos. */
 export const HOME_MIN_LINKS = 15;
@@ -113,13 +112,13 @@ export const HOME_LINK_DROP_RATIO = 0.3;
 /** Se o título da home mudou, basta cair abaixo desta fração da referência. */
 export const HOME_TITLE_CHANGED_LINK_RATIO = 0.7;
 
-// Alertas (seção 7.2).
+// Alertas.
 
 /** Queda mínima do preço, em % da âncora (`PriceAnchor`), para sair o alerta de queda. Inteiro, para a conta ser exata. */
 export const PRICE_DROP_MIN_PERCENT = 3;
 
 /**
- * Preço que fica acima da âncora por este tempo vira a âncora nova (v2.20): o
+ * Preço que fica acima da âncora por este tempo vira a âncora nova: o
  * menor dele no período. Sem isso, uma promoção de semanas atrás deixava as
  * quedas seguintes sem aviso. Um pico mais curto não conta, para a mesma
  * promoção indo e voltando não avisar toda vez.
@@ -140,14 +139,14 @@ export const SOURCE_FAILING_ALERT_AT = 3;
  */
 export const SIZE_MISSING_ALERT_MS = 2 * 24 * 60 * MINUTE;
 
-// Checagem suspeita (v2.6).
+// Checagem suspeita: a leitura não bate com a anterior.
 
 /**
  * Leituras seguidas que não batem com a anterior até a nova virar a base, com
  * um aviso. Antes disso, elas contam como falha e não geram alerta nem gravam
  * estado. Para nenhum tamanho em comum, ler de novo logo não adianta: um módulo
  * que lê errado erra igual. Os mesmos tamanhos com outros ids não esperam tanto
- * (v2.20): é assim que aparece a reposição da loja que recadastra a peça, então
+ * porque é assim que aparece a reposição da loja que recadastra a peça, então
  * a segunda leitura vem em JUMP_RECHECK_MS e, igual à primeira, já vale.
  */
 export const SUSPECT_ACCEPT_AT = 3;
@@ -225,13 +224,13 @@ export const NOTIFY_RETRY_MAX = 5;
  */
 export const TELEGRAM_UPDATE_TTL_MS = 2 * 24 * 60 * MINUTE;
 
-// Bot (seção 7.3).
+// Bot.
 
 /** Tempo que o bot espera a resposta de uma pergunta (o valor do /alvo, por exemplo). */
 export const PENDING_ACTION_TTL_MS = 15 * MINUTE;
 
 /**
- * Produtos por página no painel do /lista (v2.9). Com o botão de cada um e a
+ * Produtos por página no painel do /lista. Com o botão de cada um e a
  * navegação, a mensagem cabe na tela do celular sem rolar muito.
  */
 export const LIST_PAGE_SIZE = 8;

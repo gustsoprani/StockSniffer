@@ -2,20 +2,18 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { checkSource } from '../../src/check/check-source';
 import { previewPage } from '../../src/check/preview';
-import { createProduct } from '../../src/db/products';
-import { createSource, getSource } from '../../src/db/sources';
-import { createStore } from '../../src/db/stores';
+import { getSource } from '../../src/db/sources';
 import { FetchError, type PageFetcher } from '../../src/fetcher';
 import { shopify } from '../../src/stores/shopify';
-import { NOW } from '../db/helpers';
-import pagina from '../fixtures/shopify-pagina.html?raw';
-import produto from '../fixtures/shopify-produto.json?raw';
+import { NOW, createProduct, createSource, createStore } from '../db/helpers';
+import productPage from '../fixtures/shopify-pagina.html?raw';
+import productBody from '../fixtures/shopify-produto.json?raw';
 
 const MINUTE = 60 * 1000;
-const URL_PRODUTO = 'https://loja.example/products/produto-teste';
-const EM_DOLAR = pagina.replace('"active":"BRL"', '"active":"USD"');
+const PRODUCT_URL = 'https://loja.example/products/produto-teste';
+const IN_DOLLARS = productPage.replace('"active":"BRL"', '"active":"USD"');
 /** O preço do JSON cai de R$ 200,00 para 36,00, como se a loja passasse a mostrar em dólar. */
-const PRECO_EM_DOLAR = produto.replaceAll('"price": 20000', '"price": 3600');
+const DOLLAR_PRICE = productBody.replaceAll('"price": 20000', '"price": 3600');
 
 /** Loja falsa: o JSON no `.js` e o HTML no link da peça. O HTML pode não abrir. */
 function shop(json: string, html: string | FetchError) {
@@ -31,32 +29,32 @@ function shop(json: string, html: string | FetchError) {
 
 describe('moeda na prévia', () => {
 	it('loja nova com o preço em outra moeda é recusada antes de ler os dados', async () => {
-		const { fetcher, fetched } = shop(produto, EM_DOLAR);
-		expect(await previewPage(URL_PRODUTO, undefined, fetcher)).toEqual({
+		const { fetcher, fetched } = shop(productBody, IN_DOLLARS);
+		expect(await previewPage(PRODUCT_URL, undefined, fetcher)).toEqual({
 			outcome: 'module_broken',
 			error: { message: 'a loja mostrou o preço em USD, e não em real' },
 		});
-		expect(fetched).toEqual([URL_PRODUTO]);
+		expect(fetched).toEqual([PRODUCT_URL]);
 	});
 
 	it('loja já cadastrada: lê os dados e confere a moeda no HTML', async () => {
-		const real = shop(produto, pagina);
-		expect(await previewPage(URL_PRODUTO, shopify, real.fetcher)).toMatchObject({ outcome: 'ok', snapshot: { priceCents: 20000 } });
-		expect(real.fetched).toEqual([`${URL_PRODUTO}.js`, URL_PRODUTO]);
-		expect(await previewPage(URL_PRODUTO, shopify, shop(produto, EM_DOLAR).fetcher)).toMatchObject({ outcome: 'module_broken' });
+		const real = shop(productBody, productPage);
+		expect(await previewPage(PRODUCT_URL, shopify, real.fetcher)).toMatchObject({ outcome: 'ok', snapshot: { priceCents: 20000 } });
+		expect(real.fetched).toEqual([`${PRODUCT_URL}.js`, PRODUCT_URL]);
+		expect(await previewPage(PRODUCT_URL, shopify, shop(productBody, IN_DOLLARS).fetcher)).toMatchObject({ outcome: 'module_broken' });
 	});
 
 	it.each([
 		['não abre', new FetchError('timeout', 'sem resposta')],
 		['não diz a moeda', '<html></html>'],
 	])('o HTML que %s não impede o cadastro', async (_name, html) => {
-		expect(await previewPage(URL_PRODUTO, shopify, shop(produto, html).fetcher)).toMatchObject({ outcome: 'ok' });
+		expect(await previewPage(PRODUCT_URL, shopify, shop(productBody, html).fetcher)).toMatchObject({ outcome: 'ok' });
 	});
 
 	it('sem os dados da peça, não gasta a busca do HTML', async () => {
-		const { fetcher, fetched } = shop('<html>bloqueio</html>', pagina);
-		expect((await previewPage(URL_PRODUTO, shopify, fetcher)).outcome).not.toBe('ok');
-		expect(fetched).toEqual([`${URL_PRODUTO}.js`]);
+		const { fetcher, fetched } = shop('<html>bloqueio</html>', productPage);
+		expect((await previewPage(PRODUCT_URL, shopify, fetcher)).outcome).not.toBe('ok');
+		expect(fetched).toEqual([`${PRODUCT_URL}.js`]);
 	});
 });
 
@@ -65,8 +63,8 @@ describe('moeda no salto de preço', () => {
 	async function seedChecked() {
 		const store = await createStore(env.DB, { domain: 'loja.example', adapterId: 'shopify', name: 'Loja' }, NOW);
 		const product = await createProduct(env.DB, { name: 'Bota', desiredSize: '42' }, NOW);
-		const source = await createSource(env.DB, { productId: product.id, storeId: store.id, url: URL_PRODUTO, sizeLabel: '42' }, NOW);
-		await check(source.id, NOW, shop(produto, pagina));
+		const source = await createSource(env.DB, { productId: product.id, storeId: store.id, url: PRODUCT_URL, sizeLabel: '42' }, NOW);
+		await check(source.id, NOW, shop(productBody, productPage));
 		return source.id;
 	}
 
@@ -75,11 +73,11 @@ describe('moeda no salto de preço', () => {
 
 	it('preço em outra moeda vira falha na segunda leitura, sem gravar o preço', async () => {
 		const id = await seedChecked();
-		const first = shop(PRECO_EM_DOLAR, EM_DOLAR);
+		const first = shop(DOLLAR_PRICE, IN_DOLLARS);
 		expect(await check(id, NOW + 30 * MINUTE, first)).toMatchObject({ jump: { type: 'price_drop', confirmed: false } });
-		expect(first.fetched).toEqual([`${URL_PRODUTO}.js`]);
+		expect(first.fetched).toEqual([`${PRODUCT_URL}.js`]);
 
-		const second = shop(PRECO_EM_DOLAR, EM_DOLAR);
+		const second = shop(DOLLAR_PRICE, IN_DOLLARS);
 		const report = await check(id, NOW + 33 * MINUTE, second);
 		expect(report).toMatchObject({
 			outcome: 'module_broken',
@@ -88,17 +86,23 @@ describe('moeda no salto de preço', () => {
 			// O log mostra os headers da leitura dos dados, e não os do HTML.
 			headers: { age: '1' },
 		});
-		expect(second.fetched).toEqual([`${URL_PRODUTO}.js`, URL_PRODUTO]);
+		expect(second.fetched).toEqual([`${PRODUCT_URL}.js`, PRODUCT_URL]);
 		expect(await getSource(env.DB, id)).toMatchObject({ priceCents: 20000, failCount: 1, lastOutcome: 'module_broken' });
 
 		// De volta ao real, a leitura vale na hora.
-		expect(await check(id, NOW + 50 * MINUTE, shop(produto, pagina))).toMatchObject({ outcome: 'ok', state: { priceCents: 20000 } });
+		expect(await check(id, NOW + 50 * MINUTE, shop(productBody, productPage))).toMatchObject({
+			outcome: 'ok',
+			state: { priceCents: 20000 },
+		});
 		expect(await getSource(env.DB, id)).toMatchObject({ failCount: 0, jumpSeenAt: null });
 	});
 
 	it('alta que veio de outra moeda também vira falha', async () => {
 		const id = await seedChecked();
-		const inPesos = shop(produto.replaceAll('"price": 20000', '"price": 9000000'), pagina.replace('"active":"BRL"', '"active":"ARS"'));
+		const inPesos = shop(
+			productBody.replaceAll('"price": 20000', '"price": 9000000'),
+			productPage.replace('"active":"BRL"', '"active":"ARS"'),
+		);
 		expect(await check(id, NOW + 30 * MINUTE, inPesos)).toMatchObject({ jump: { type: 'price_rise', confirmed: false } });
 		expect(await check(id, NOW + 33 * MINUTE, inPesos)).toMatchObject({
 			outcome: 'module_broken',
@@ -109,8 +113,8 @@ describe('moeda no salto de preço', () => {
 
 	it('queda de verdade, em real, vale na segunda leitura', async () => {
 		const id = await seedChecked();
-		await check(id, NOW + 30 * MINUTE, shop(PRECO_EM_DOLAR, pagina));
-		expect(await check(id, NOW + 33 * MINUTE, shop(PRECO_EM_DOLAR, pagina))).toMatchObject({
+		await check(id, NOW + 30 * MINUTE, shop(DOLLAR_PRICE, productPage));
+		expect(await check(id, NOW + 33 * MINUTE, shop(DOLLAR_PRICE, productPage))).toMatchObject({
 			outcome: 'ok',
 			jump: { type: 'price_drop', confirmed: true },
 		});
@@ -119,10 +123,10 @@ describe('moeda no salto de preço', () => {
 
 	it('peça que esgota inteira não gasta a busca do HTML', async () => {
 		const id = await seedChecked();
-		const soldOut = produto.replaceAll('"available": true', '"available": false');
-		await check(id, NOW + 30 * MINUTE, shop(soldOut, pagina));
-		const second = shop(soldOut, pagina);
+		const soldOut = productBody.replaceAll('"available": true', '"available": false');
+		await check(id, NOW + 30 * MINUTE, shop(soldOut, productPage));
+		const second = shop(soldOut, productPage);
 		expect(await check(id, NOW + 33 * MINUTE, second)).toMatchObject({ outcome: 'ok', jump: { type: 'sold_out', confirmed: true } });
-		expect(second.fetched).toEqual([`${URL_PRODUTO}.js`]);
+		expect(second.fetched).toEqual([`${PRODUCT_URL}.js`]);
 	});
 });

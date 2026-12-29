@@ -16,16 +16,16 @@ import { handlePanelCallback } from './panel';
 import { checkProduct, loadHistories, loadProductViews, loadStatus } from './product-actions';
 import { handleSizeCallback } from './size-choice';
 import { type BotUpdate, type Command, parseCommand } from './update';
+import { text } from './views/common';
+import { listPageMessage } from './views/panel';
 import {
 	checkResultMessage,
 	helpMessage,
 	historyMessage,
-	listPageMessage,
 	pickProductMessage,
 	productStatusMessage,
 	removeConfirmMessage,
-	text,
-} from './views';
+} from './views/product';
 
 export type { BotContext };
 

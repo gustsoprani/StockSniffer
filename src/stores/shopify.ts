@@ -24,6 +24,7 @@
 import { SHOPIFY_BLOCK_WAIT_MS, SHOPIFY_CHECK_INTERVAL_MS, SHOPIFY_SOLD_OUT_INTERVAL_MS } from '../config';
 import { ONE_SIZE_LABEL, isSizeOption } from '../lib/size-label';
 import { pathProductKey } from '../lib/url';
+import { asRecord, invalid } from './fields';
 import { ParseError, type FetchedPage, type ProductSnapshot, type SizeState, type StoreAdapter } from './types';
 
 interface Variant {
@@ -32,15 +33,6 @@ interface Variant {
 	available: boolean;
 	priceCents: number;
 	listPriceCents?: number;
-}
-
-function invalid(path: string, expected: string): never {
-	throw new Error(`${path}: esperava ${expected}`);
-}
-
-function asRecord(value: unknown, path: string): Record<string, unknown> {
-	if (typeof value !== 'object' || value === null || Array.isArray(value)) invalid(path, 'objeto');
-	return value as Record<string, unknown>;
 }
 
 function toVariant(raw: unknown, i: number): Variant {
@@ -162,7 +154,6 @@ function shopifyCurrency(html: string): string | null {
 
 export const shopify: StoreAdapter = {
 	id: 'shopify',
-	domains: [],
 	isProductPage: (body) => body.trimStart().startsWith('{') && body.includes('"variants"'),
 	detect: (html) => html.includes('Shopify.shop') && html.includes('cdn.shopify.com'),
 	productKey: (productUrl) => shopifyHandle(new URL(productUrl))?.toLowerCase() ?? pathProductKey(productUrl),

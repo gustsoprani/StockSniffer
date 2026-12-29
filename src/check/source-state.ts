@@ -96,7 +96,7 @@ export function shouldRecordSnapshot(
 	previous: Snapshot | null,
 	current: SourceState,
 	now: number,
-	/** Fonte com vários tamanhos: cada um deles no `previous`. Mudou um, grava (v2.12: o estoque também). */
+	/** Fonte com vários tamanhos: cada um deles no `previous`. Mudou um, até só no estoque, grava. */
 	previousSizes?: readonly SizeReading[] | null,
 ): boolean {
 	if (!previous || now - previous.checkedAt >= SNAPSHOT_MAX_AGE_MS) return true;

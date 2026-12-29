@@ -8,8 +8,8 @@ describe('parseBrl', () => {
 		['R$ 1.000.000,00', 100000000],
 		['R$ 235,30', 23530],
 		['R$ 0,07', 7],
-	])('%s vira %i centavos', (texto, centavos) => {
-		expect(parseBrl(texto)).toBe(centavos);
+	])('%s vira %i centavos', (input, expected) => {
+		expect(parseBrl(input)).toBe(expected);
 	});
 
 	it('aceita espaço não separável (U+00A0) depois do R$, como vem do HTML e do Intl', () => {
@@ -40,8 +40,8 @@ describe('parseBrl', () => {
 		['R$ 1,13', 113],
 		['R$ 4,35', 435],
 		['R$ 19,99', 1999],
-	])('sem erro de ponto flutuante: %s vira %i', (texto, centavos) => {
-		expect(parseBrl(texto)).toBe(centavos);
+	])('sem erro de ponto flutuante: %s vira %i', (input, expected) => {
+		expect(parseBrl(input)).toBe(expected);
 	});
 
 	it.each([
@@ -56,8 +56,8 @@ describe('parseBrl', () => {
 		['-R$ 10,00'], // negativo
 		['R$ 10,00 R$ 20,00'], // dois valores
 		['US$ 10,00'], // outra moeda
-	])('recusa %j', (texto) => {
-		expect(() => parseBrl(texto)).toThrow();
+	])('recusa %j', (input) => {
+		expect(() => parseBrl(input)).toThrow();
 	});
 });
 
@@ -69,20 +69,20 @@ describe('formatBrl', () => {
 		[0, 'R$ 0,00'],
 		[7, 'R$ 0,07'],
 		[30000, 'R$ 300,00'],
-	])('%i centavos vira %s', (centavos, texto) => {
-		expect(formatBrl(centavos)).toBe(texto);
+	])('%i centavos vira %s', (expected, input) => {
+		expect(formatBrl(expected)).toBe(input);
 	});
 
 	it('usa espaço comum, não o U+00A0 que o Intl coloca', () => {
 		expect(formatBrl(21347)).not.toContain(' ');
 	});
 
-	it.each([[-100], [12.5], [Number.NaN]])('recusa %d com RangeError', (centavos) => {
-		expect(() => formatBrl(centavos)).toThrow(RangeError);
+	it.each([[-100], [12.5], [Number.NaN]])('recusa %d com RangeError', (expected) => {
+		expect(() => formatBrl(expected)).toThrow(RangeError);
 	});
 
-	it.each([0, 1, 29, 99, 100, 21347, 123456, 100000000])('ida e volta: parseBrl(formatBrl(%i)) devolve o mesmo valor', (centavos) => {
-		expect(parseBrl(formatBrl(centavos))).toBe(centavos);
+	it.each([0, 1, 29, 99, 100, 21347, 123456, 100000000])('ida e volta: parseBrl(formatBrl(%i)) devolve o mesmo valor', (expected) => {
+		expect(parseBrl(formatBrl(expected))).toBe(expected);
 	});
 });
 

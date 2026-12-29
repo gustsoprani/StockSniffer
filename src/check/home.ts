@@ -1,6 +1,6 @@
 /**
- * O que a home diz sobre a loja (seção 7.4 do PROJETO.md). A suspeita vem de uma
- * fonte que redirecionou. Quando a home não mostra a loja aberta, a palavra
+ * O que a home diz sobre a loja. A suspeita de loja fechada vem de uma fonte que
+ * redirecionou. Quando a home não mostra a loja aberta, a palavra
  * final é de uma peça (`check-store.ts`).
  */
 import { HOME_LINK_DROP_RATIO, HOME_MIN_LINKS, HOME_TITLE_CHANGED_LINK_RATIO } from '../config';
@@ -31,7 +31,7 @@ export type HomeContext = Pick<Store, 'domain' | 'homeFinalUrl' | 'homeTitle' | 
 
 /**
  * Endereço da home. O domínio é guardado sem "www.", e há loja que só responde
- * com ele, então o host vem do link de uma peça (v2.19).
+ * com ele, então o host vem do link de uma peça.
  */
 export function homeUrl(domain: string, productUrl?: string): string {
 	return `https://${productUrl ? new URL(productUrl).host : domain}/`;

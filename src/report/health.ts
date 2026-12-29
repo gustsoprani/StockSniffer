@@ -164,8 +164,8 @@ function homeUnanswered({ lastCheckedAt, homeCheckedAt }: SourceWithStore['store
  * Lojas monitoradas que não respondem ao robô há mais de
  * STORE_UNREAD_ALERT_MS. Na loja fechada, quem responde é a home, checada a
  * cada 15 min; sem resposta, o robô não veria a reabertura. Loja sem
- * `lastReadAt` fica de fora: antes da primeira leitura depois da v2.10 não dá
- * para saber desde quando.
+ * `lastReadAt` fica de fora: antes da primeira leitura, não dá para saber desde
+ * quando.
  */
 function unreadStores(stores: readonly SourceStore[], now: number): HealthProblem[] {
 	return stores

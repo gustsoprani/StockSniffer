@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HealthProblem } from '../../src/report/health';
 import { healthAlertMessage, weeklySummaryMessage } from '../../src/report/messages';
-import { MESSAGE_MAX_LENGTH } from '../../src/telegram/views';
+import { MESSAGE_MAX_LENGTH } from '../../src/telegram/views/common';
 import { NOW } from '../db/helpers';
 import { DAY, HOUR, product, snapshot, source } from './helpers';
 
@@ -110,7 +110,7 @@ describe('weeklySummaryMessage', () => {
 		);
 	});
 
-	it('loja fechada sem nenhum problema do robô: não diz "tudo em dia" e continua sem som (v2.20)', () => {
+	it('loja fechada sem nenhum problema do robô: não diz "tudo em dia" e continua sem som', () => {
 		const { store } = source();
 		const closed = source({ id: 2, storeId: 2, store: { ...store, id: 2, name: 'Loja B', status: 'closed', statusSince: NOW - DAY } });
 		const { html, silent } = weeklySummaryMessage(
@@ -141,7 +141,7 @@ describe('weeklySummaryMessage', () => {
 		expect(html).toContain('Loja que pede atenção: Loja A.');
 	});
 
-	it('espera da loja já vencida não aparece (v2.20)', () => {
+	it('espera da loja já vencida não aparece', () => {
 		const { store } = source();
 		const sources = [source({ store: { ...store, blockStreak: 1, blockedUntil: NOW } })];
 		const { html } = weeklySummaryMessage({ products: [product()], sources, weekStart: new Map(), problems: [], since: SINCE }, NOW);
