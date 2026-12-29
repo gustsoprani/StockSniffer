@@ -1,35 +1,42 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type RouterDeps, type RouterEnv, handleRequest } from '../../src/http/router';
+import { receiveUpdate } from '../../src/telegram/receive';
 import { NOW, seed } from '../db/helpers';
 import { CHAT_ID, fakeBot } from '../telegram/helpers';
 
 /** Valor de teste, não é segredo de verdade. */
 const SECRET = 'secret-de-teste-'.padEnd(40, 'x');
 
-function setup(envOverrides: Partial<RouterEnv> = {}) {
+type Receive = RouterDeps['checker']['receiveUpdate'];
+
+const notUsed = async () => {
+	throw new Error('o webhook só entrega o update');
+};
+
+/** O Checker roda aqui mesmo, com o bot falso, em vez de no Durable Object. */
+function setup(envOverrides: Partial<RouterEnv> = {}, { db = env.DB, receive }: { db?: D1Database; receive?: Receive } = {}) {
 	const telegram = fakeBot();
 	const deps: RouterDeps = {
 		checker: {
-			checkOne: async () => {
-				throw new Error('este teste não checa');
-			},
-			checkStoreOne: async () => {
-				throw new Error('este teste não checa');
-			},
-			runDaily: async () => {
-				throw new Error('este teste não roda a tarefa diária');
-			},
-			runDue: async () => {
-				throw new Error('este teste não checa');
-			},
-			preview: async () => {
-				throw new Error('este teste não checa');
-			},
+			checkOne: notUsed,
+			checkStoreOne: notUsed,
+			runDaily: notUsed,
+			runDue: notUsed,
+			preview: notUsed,
+			receiveUpdate:
+				receive ??
+				((update, now) =>
+					receiveUpdate(update, {
+						db,
+						bot: telegram.bot,
+						checker: { checkOne: notUsed, preview: notUsed },
+						chatId: update.chatId,
+						now,
+					})),
 		},
 		now: () => NOW,
 		notify: telegram.bot.send,
-		bot: telegram.bot,
 	};
 	const routerEnv: RouterEnv = {
 		DB: env.DB,
@@ -116,11 +123,21 @@ describe('POST /telegram/webhook', () => {
 
 	it('erro no comando vai para o log e para o chat, e a resposta continua 200', async () => {
 		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-		const { post, sent } = setup({ DB: undefined as unknown as D1Database });
+		const { post, sent } = setup({}, { db: {} as D1Database });
 		const response = await post(textUpdate('/lista'));
 		expect(response.status).toBe(200);
 		expect(error).toHaveBeenCalledWith(expect.objectContaining({ message: 'comando falhou' }));
 		expect(sent).toHaveLength(1);
 		expect(sent[0].html).toMatch(/^Deu erro ao processar: /);
+	});
+
+	it('entrega que falha: 503, para o Telegram mandar de novo', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const receive = vi.fn<Receive>().mockRejectedValueOnce(new Error('Checker reiniciando')).mockResolvedValue();
+		const { post } = setup({}, { receive });
+		expect((await post(textUpdate('/lista', Number(CHAT_ID), 700))).status).toBe(503);
+		expect(error).toHaveBeenCalledWith({ message: 'entrega do update falhou', updateId: 700, error: 'Checker reiniciando' });
+		expect((await post(textUpdate('/lista', Number(CHAT_ID), 700))).status).toBe(200);
+		expect(receive).toHaveBeenCalledTimes(2);
 	});
 });

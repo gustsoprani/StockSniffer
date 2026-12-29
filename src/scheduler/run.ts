@@ -1,5 +1,5 @@
-import { type CheckDeps, type CheckReport, checkSource } from '../check/check-source';
-import { type StoreCheckReport, checkStore } from '../check/check-store';
+import type { CheckReport } from '../check/check-source';
+import type { StoreCheckReport } from '../check/check-store';
 import { DUE_CANDIDATES_LIMIT, RESERVATION_MS, SOURCES_PER_RUN } from '../config';
 import { listDueSources, reserveSources } from '../db/sources';
 import { listDueStores, reserveStores } from '../db/stores';
@@ -13,13 +13,19 @@ export interface RunReport {
 	errors: Array<{ subject: 'source' | 'store'; id: number; message: string }>;
 }
 
+/** Como visitar uma fonte ou a home de uma loja. O Checker junta a visita com outra igual que já esteja em andamento. */
+export interface Visits {
+	source: (sourceId: number) => Promise<CheckReport>;
+	store: (storeId: number) => Promise<StoreCheckReport>;
+}
+
 /**
  * Uma execução do agendador. Cada loja recebe uma visita: a checagem da home,
  * quando ela está vencida (confirmação pendente ou loja fechada), ou uma fonte.
  * A rodada de reabertura é a exceção. No total são até SOURCES_PER_RUN visitas,
  * as da home primeiro, uma de cada vez. O erro de uma checagem não impede as outras.
  */
-export async function runDueChecks(db: D1Database, now: number, deps: Partial<CheckDeps> = {}): Promise<RunReport> {
+export async function runDueChecks(db: D1Database, now: number, visits: Visits): Promise<RunReport> {
 	const until = now + RESERVATION_MS;
 	const dueStores = await listDueStores(db, now, SOURCES_PER_RUN);
 	const reservedStores = new Set(await reserveStores(db, dueStores, now, until));
@@ -42,7 +48,7 @@ export async function runDueChecks(db: D1Database, now: number, deps: Partial<Ch
 
 	for (const id of storeIds) {
 		try {
-			report.stores.push(await checkStore(db, id, now, deps));
+			report.stores.push(await visits.store(id));
 		} catch (e) {
 			fail('store', id, e);
 		}
@@ -50,7 +56,7 @@ export async function runDueChecks(db: D1Database, now: number, deps: Partial<Ch
 	for (const { id } of picked) {
 		if (!reserved.has(id)) continue;
 		try {
-			report.checked.push(await checkSource(db, id, now, deps));
+			report.checked.push(await visits.source(id));
 		} catch (e) {
 			fail('source', id, e);
 		}

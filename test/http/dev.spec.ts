@@ -3,10 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { type CheckDeps, type CheckReport, checkSource } from '../../src/check/check-source';
 import { type StoreCheckReport, checkStore } from '../../src/check/check-store';
 import { type RouterDeps, type RouterEnv, handleRequest } from '../../src/http/router';
-import { type RunReport, runDueChecks } from '../../src/scheduler/run';
+import type { RunReport } from '../../src/scheduler/run';
 import { runDailyReport } from '../../src/report/run';
 import type { Notifier, TelegramMessage, WebhookInfo } from '../../src/telegram/client';
 import { NOW, seed } from '../db/helpers';
+import { runDue } from '../scheduler/helpers';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
 /** Valor de teste, não é segredo de verdade. */
@@ -36,10 +37,13 @@ const DAILY_SENT = {
 const CHECKER: RouterDeps['checker'] = {
 	checkOne: (sourceId, now) => checkSource(env.DB, sourceId, now, CHECK_DEPS),
 	checkStoreOne: (storeId, now) => checkStore(env.DB, storeId, now, CHECK_DEPS),
-	runDue: (now) => runDueChecks(env.DB, now, CHECK_DEPS),
+	runDue: (now) => runDue(now, CHECK_DEPS),
 	runDaily: (now, weekly) => runDailyReport(env.DB, now, { notify: DAILY_SENT.notify, webhookInfo: async () => WEBHOOK_OK }, { weekly }),
 	preview: async () => {
 		throw new Error('as rotas /dev não usam a prévia');
+	},
+	receiveUpdate: async () => {
+		throw new Error('as rotas /dev não recebem updates');
 	},
 };
 
@@ -51,7 +55,6 @@ const DEPS: RouterDeps = {
 	checker: CHECKER,
 	now: () => NOW,
 	notify: noMessages,
-	bot: { send: noMessages, answerCallback: noMessages, editButtons: noMessages, editText: noMessages },
 };
 
 function devEnv(overrides: Partial<RouterEnv> = {}): RouterEnv {

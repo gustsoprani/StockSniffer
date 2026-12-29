@@ -3,14 +3,14 @@
  * Telegram e rotas de teste), então um switch simples basta e evita dependência.
  */
 import { getChecker } from '../scheduler/checker';
-import { botFromEnv } from '../telegram/client';
+import { notifierFromEnv } from '../telegram/client';
 import { type DevDeps, type DevEnv, handleDev } from './dev';
 import { WEBHOOK_PATH, type WebhookDeps, type WebhookEnv, handleWebhook } from './webhook';
 
 export type RouterEnv = DevEnv & WebhookEnv;
 export type RouterDeps = DevDeps & WebhookDeps;
 
-/** `deps` só nos testes; sem ele, as rotas usam o Checker de verdade, o relógio e o bot. */
+/** `deps` só nos testes; sem ele, as rotas usam o Checker de verdade, o relógio e o envio pelo Telegram. */
 export async function handleRequest(request: Request, env: RouterEnv, deps?: RouterDeps): Promise<Response> {
 	const url = new URL(request.url);
 
@@ -28,6 +28,5 @@ export async function handleRequest(request: Request, env: RouterEnv, deps?: Rou
 }
 
 function defaultDeps(env: RouterEnv): RouterDeps {
-	const bot = botFromEnv(env);
-	return { checker: getChecker(env), now: () => Date.now(), notify: bot.send, bot };
+	return { checker: getChecker(env), now: () => Date.now(), notify: notifierFromEnv(env) };
 }

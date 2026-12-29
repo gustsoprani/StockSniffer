@@ -5,10 +5,7 @@ import type { InlineButton, TelegramBot, TelegramMessage } from './client';
 export interface BotContext {
 	db: D1Database;
 	bot: TelegramBot;
-	/**
-	 * O /checar e a prévia do /add passam pelo Durable Object, como o Cron: o
-	 * parse da página não cabe nos 10 ms de CPU do Worker.
-	 */
+	/** O próprio Checker, que roda os comandos. O /checar passa por ele para não repetir uma visita que o Cron já começou. */
 	checker: Pick<CheckerApi, 'checkOne' | 'preview'>;
 	/** Chat do dono. Chave da pergunta que o bot espera responder (`pending_actions`). */
 	chatId: string;

@@ -4,9 +4,9 @@ import type { CheckDeps } from '../../src/check/deps';
 import { createProduct } from '../../src/db/products';
 import { createSource } from '../../src/db/sources';
 import { createStore } from '../../src/db/stores';
-import { runDueChecks } from '../../src/scheduler/run';
 import { homeHtml } from '../check/home-html';
 import { NOW } from '../db/helpers';
+import { runDue } from './helpers';
 import nuvemshop from '../fixtures/nuvemshop-produto.html?raw';
 
 const MINUTE = 60 * 1000;
@@ -72,7 +72,7 @@ async function setup(shown: Shown) {
 		const end = at + ms;
 		for (let due = await nextDue(); due < end; due = await nextDue()) {
 			at = Math.max(at + MINUTE, due);
-			const { errors } = await runDueChecks(env.DB, at, deps);
+			const { errors } = await runDue(at, deps);
 			expect(errors).toEqual([]);
 		}
 		at = end;
