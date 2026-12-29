@@ -11,7 +11,7 @@ import { CHAT_ID, callbackUpdate, fakeBot } from './helpers';
 
 const DAY = 24 * 60 * 60 * 1000;
 
-function setup() {
+function setup(onSettle: (sourceId: number) => Promise<void> = async () => {}) {
 	const telegram = fakeBot();
 	const ctx: BotContext = {
 		db: env.DB,
@@ -23,6 +23,7 @@ function setup() {
 			preview: async () => {
 				throw new Error('este teste não checa');
 			},
+			visitSettled: onSettle,
 		},
 		chatId: CHAT_ID,
 		now: NOW,
@@ -83,6 +84,19 @@ describe('aviso de tamanho sumido: botões', () => {
 				{ text: 'GG', callbackData: `size:${source.id}:GG` },
 			],
 		]);
+	});
+
+	it('espera a visita em andamento: o estado que ela grava não fica por cima da troca', async () => {
+		const { source, buttons } = await seedMissing();
+		const state = { priceCents: 20000, pixPriceCents: 19000, listPriceCents: null, available: false, stock: null };
+		const settled: number[] = [];
+		const { click } = setup(async (id) => {
+			settled.push(id);
+			await saveCheckSuccess(env.DB, id, { state, nextCheckAt: NOW + DAY, sizeMissingSince: null }, NOW);
+		});
+		await click(`size:${source.id}:G`, buttons);
+		expect(await getSource(env.DB, source.id)).toMatchObject({ sizeLabel: 'G', priceCents: null, nextCheckAt: NOW });
+		expect(settled).toEqual([source.id]);
 	});
 
 	it('outro toque acrescenta mais um tamanho, e o mesmo de novo não muda nada', async () => {

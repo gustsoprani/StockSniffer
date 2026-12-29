@@ -6,9 +6,9 @@
 // JSON: tira a descrição, as fotos extras e as tags, troca título, link, SKU e
 // foto por valores de teste, e mantém a estrutura que o parser lê. HTML: monta
 // uma página só com os marcadores da plataforma (`Shopify.shop` e um link do
-// cdn.shopify.com) e as metas og, com loja e peça anônimas. Ids, preços e datas
-// viram valores fictícios (fixture-rules.mjs). O bruto fica em test/fixtures/raw/,
-// que o Git ignora.
+// cdn.shopify.com), a moeda (`Shopify.currency`) e as metas og, com loja e peça
+// anônimas. Ids, preços e datas viram valores fictícios (fixture-rules.mjs). O
+// bruto fica em test/fixtures/raw/, que o Git ignora.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { sealFixture } from './fixture-rules.mjs';
@@ -43,7 +43,9 @@ if (raw.trimStart().startsWith('{')) {
 	reduced = `${JSON.stringify(product, null, '\t')}\n`;
 } else {
 	if (!/Shopify\.shop\s*=/.test(raw) || !/cdn\.shopify\.com/.test(raw)) throw new Error('marcadores da Shopify não encontrados');
-	const shop = ['Shopify.shop = "loja-teste.myshopify.com";'];
+	const currency = /Shopify\.currency\s*=\s*\{[^}]*\}/.exec(raw);
+	if (!currency) throw new Error('Shopify.currency não encontrado');
+	const shop = ['Shopify.shop = "loja-teste.myshopify.com";', `${currency[0]};`];
 	const cdn = [
 		'<link href="//cdn.shopify.com/s/files/1/0000/0000/0000/t/1/assets/base.css" rel="stylesheet" type="text/css" media="all" />',
 	];
@@ -58,7 +60,7 @@ if (raw.trimStart().startsWith('{')) {
 <meta charset="utf-8" />
 ${metas.join('\n')}
 ${cdn[0]}
-<script>var Shopify = Shopify || {}; ${shop[0]}</script>
+<script>var Shopify = Shopify || {}; ${shop.join(' ')}</script>
 </head>
 <body></body>
 </html>

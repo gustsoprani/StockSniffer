@@ -6,6 +6,7 @@ import { ParseError } from '../../src/stores/types';
 import esgotado from '../fixtures/lojaintegrada-esgotado.html?raw';
 import produto from '../fixtures/lojaintegrada-produto.html?raw';
 import promo from '../fixtures/lojaintegrada-promo.html?raw';
+import unico from '../fixtures/lojaintegrada-tamanho-unico.html?raw';
 import nuvemshop from '../fixtures/nuvemshop-produto.html?raw';
 import uoouOutraLoja from '../fixtures/uoou-produto-outra-loja.html?raw';
 
@@ -98,8 +99,16 @@ describe('parseLojaIntegrada', () => {
 		expectParseError(mutate(produto, /var grades = \[(\d+)\]/, 'var grades = [$1, 99]'), 'grade');
 	});
 
-	it('sem grade, sem rótulos ou tamanho sem bloco dá ParseError', () => {
-		expectParseError(mutate(produto, /var grades = \[\d+\]/, 'var grades = []'), 'tamanhos');
+	it('peça sem grade vira tamanho único, com a disponibilidade do bloco do produto', () => {
+		const s = parseLojaIntegrada(unico);
+		expect(s).toMatchObject({ priceCents: 20000, pixPriceCents: 19000, sizes: [{ label: 'Único', available: true }] });
+		const soldOut = unico.replaceAll('acoes-produto disponivel', 'acoes-produto indisponivel');
+		expect(parseLojaIntegrada(soldOut).sizes).toEqual([{ label: 'Único', available: false }]);
+		expectParseError(unico.replaceAll('data-variacao-id="">', 'data-variacao-id="1">'), 'tamanhos');
+	});
+
+	it('sem a variável da grade, sem rótulos ou tamanho sem bloco dá ParseError', () => {
+		expectParseError(mutate(produto, /var grades = \[\d+\]/, 'var outra = 1'), 'tamanhos');
 		expectParseError(produto.replaceAll('data-variacao-nome=', 'data-x='), 'tamanhos');
 		expectParseError(produto.replaceAll('data-variacao-id="9000003">', 'data-variacao-id="1">'), 'tamanhos');
 	});

@@ -168,6 +168,24 @@ describe('Checker (Durable Object)', () => {
 		expect(visited).toHaveLength(2);
 	});
 
+	it('visitSettled espera a visita em andamento gravar', async () => {
+		const page = Promise.withResolvers<void>();
+		fetchSpy.mockImplementation(async () => {
+			await page.promise;
+			return new Response(parcial);
+		});
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		const checker = getChecker(env);
+		const visit = checker.checkOne(source.id, NOW, 'dev');
+		await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+		const settled = checker
+			.visitSettled(source.id)
+			.then(async () => env.DB.prepare('SELECT last_checked_at AS at FROM sources').first('at'));
+		page.resolve();
+		expect(await settled).toBe(NOW);
+		await visit;
+	});
+
 	it('duas visitas à home da mesma loja ao mesmo tempo viram uma', async () => {
 		vi.spyOn(console, 'log').mockImplementation(() => {});
 		const checker = getChecker(env);

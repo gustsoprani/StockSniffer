@@ -53,6 +53,17 @@ describe('weeklySummaryMessage', () => {
 		expect(html).toContain('3 produtos monitorados em 1 loja.');
 	});
 
+	it('tamanho trocado no meio da semana: compara o tamanho de hoje nas duas pontas', () => {
+		const sizes = [
+			{ label: '42', available: true },
+			{ label: '44', available: false },
+		];
+		const weekStart = new Map([[1, snapshot({ available: true, sizes })]]);
+		const now = source({ sizeLabel: '44', available: false });
+		const { html } = weeklySummaryMessage({ products: [product()], sources: [now], weekStart, problems: [], since: SINCE }, NOW);
+		expect(html).toContain('Nenhuma mudança de preço ou estoque.');
+	});
+
 	it('fonte sem registro do começo da semana ou ainda sem checagem ok fica fora das mudanças', () => {
 		const sources = [source({ id: 1 }), source({ id: 2, productId: 2, priceCents: null, pixPriceCents: null, available: null })];
 		const products = [product(), product({ id: 2, name: 'Camiseta' })];

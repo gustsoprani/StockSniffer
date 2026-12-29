@@ -83,6 +83,11 @@ export class Checker extends DurableObject<Env> {
 		});
 	}
 
+	/** Espera a visita à fonte que estiver em andamento, se houver, para ela não gravar por cima de uma mudança no cadastro. */
+	async visitSettled(sourceId: number): Promise<void> {
+		await this.sourceVisits.settled(sourceId);
+	}
+
 	/** Checa a home de uma loja agora, com a mesma regra da fonte. */
 	async checkStoreOne(storeId: number, now: number, origin: CheckOrigin): Promise<StoreCheckReport> {
 		if (this.storeVisits.has(storeId)) console.log({ message: 'visita aproveitada', origin, storeId });
@@ -204,6 +209,7 @@ function storeLog(check: StoreCheckReport, origin: CheckOrigin, now: number) {
 export interface CheckerApi {
 	checkOne(sourceId: number, now: number, origin: CheckOrigin): Promise<CheckReport>;
 	checkStoreOne(storeId: number, now: number, origin: CheckOrigin): Promise<StoreCheckReport>;
+	visitSettled(sourceId: number): Promise<void>;
 	runDue(now: number): Promise<RunReport>;
 	runDaily(now: number, weekly?: boolean): Promise<DailyReport>;
 	preview(url: string, adapterId?: string): Promise<Preview>;

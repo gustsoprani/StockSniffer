@@ -39,6 +39,7 @@ function setup(fetcher: PageFetcher = fixtureFetcher()) {
 			preview: async () => {
 				throw new Error('os testes do /add ficam em add.spec.ts');
 			},
+			visitSettled: async () => {},
 		},
 		chatId: CHAT_ID,
 		now: NOW,

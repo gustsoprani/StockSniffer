@@ -12,12 +12,18 @@
  * `stock`: o alerta de estoque baixo não vale nessas lojas. Pix também não
  * aparece no JSON.
  *
- * O HTML só é lido no /add de loja desconhecida, para reconhecer a plataforma.
+ * A loja pode cobrar na moeda do país de quem visita, e o robô sai dos Estados
+ * Unidos. O JSON não diz a moeda, só o HTML (`Shopify.currency`). O HTML é lido
+ * no /add, também para reconhecer a plataforma, e quando o preço dá um salto.
+ *
+ * Peça sem opção de tamanho vem com uma variante só ("Default Title") e vira
+ * tamanho único.
  * Produto com mais de um valor numa opção que não é o tamanho dá ParseError,
  * como nos outros módulos.
  */
 import { SHOPIFY_BLOCK_WAIT_MS, SHOPIFY_CHECK_INTERVAL_MS, SHOPIFY_SOLD_OUT_INTERVAL_MS } from '../config';
-import { isSizeOption } from '../lib/size-label';
+import { ONE_SIZE_LABEL, isSizeOption } from '../lib/size-label';
+import { pathProductKey } from '../lib/url';
 import { ParseError, type FetchedPage, type ProductSnapshot, type SizeState, type StoreAdapter } from './types';
 
 interface Variant {
@@ -81,6 +87,10 @@ function toProduct(raw: unknown): Product {
 
 function buildSizes({ optionNames, variants }: Product): SizeState[] {
 	const sizeIndex = optionNames.findIndex(isSizeOption);
+	if (sizeIndex < 0 && variants.length === 1) {
+		const [{ id, available }] = variants;
+		return [{ label: ONE_SIZE_LABEL, available, variantId: String(id) }];
+	}
 	if (sizeIndex < 0) throw new ParseError('tamanhos', 'opção de tamanho não encontrada');
 
 	for (let i = 0; i < optionNames.length; i++) {
@@ -132,12 +142,22 @@ export function parseShopify(body: string): ProductSnapshot {
 	return snapshot;
 }
 
+/** O `<handle>` de um link `/products/<handle>`, dentro ou fora de uma coleção; null se o link não tem `/products/`. */
+function shopifyHandle(url: URL): string | null {
+	const match = /\/products\/([^/]+)/.exec(url.pathname);
+	return match && match[1].replace(/\.(js|json)$/, '');
+}
+
 /** O endereço do JSON do produto: `/products/<handle>.js` na raiz da loja. Link sem `/products/` fica como está. */
 export function shopifyDataUrl(productUrl: string): string {
 	const url = new URL(productUrl);
-	const match = /\/products\/([^/]+)/.exec(url.pathname);
-	if (!match) return productUrl;
-	return `${url.origin}/products/${match[1].replace(/\.(js|json)$/, '')}.js`;
+	const handle = shopifyHandle(url);
+	return handle === null ? productUrl : `${url.origin}/products/${handle}.js`;
+}
+
+/** A moeda que a loja escolheu para este visitante: `Shopify.currency = {"active":"BRL","rate":"1.0"}`. */
+function shopifyCurrency(html: string): string | null {
+	return /Shopify\.currency\s*=\s*\{[^}]*"active"\s*:\s*"([A-Z]{3})"/.exec(html)?.[1] ?? null;
 }
 
 export const shopify: StoreAdapter = {
@@ -145,8 +165,10 @@ export const shopify: StoreAdapter = {
 	domains: [],
 	isProductPage: (body) => body.trimStart().startsWith('{') && body.includes('"variants"'),
 	detect: (html) => html.includes('Shopify.shop') && html.includes('cdn.shopify.com'),
+	productKey: (productUrl) => shopifyHandle(new URL(productUrl))?.toLowerCase() ?? pathProductKey(productUrl),
 	parse: parseShopify,
 	dataUrl: shopifyDataUrl,
+	priceCurrency: shopifyCurrency,
 	// Loja com senha: a Shopify manda tudo para /password.
 	detectClosed: (page: FetchedPage) => new URL(page.finalUrl).pathname.replace(/\/$/, '') === '/password',
 	soldOutIntervalMs: SHOPIFY_SOLD_OUT_INTERVAL_MS,

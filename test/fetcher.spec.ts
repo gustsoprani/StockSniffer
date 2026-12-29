@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MAX_REDIRECTS } from '../src/config';
+import { MAX_BODY_BYTES, MAX_REDIRECTS } from '../src/config';
 import { FetchError, fetchPage } from '../src/fetcher';
 
 const URL_PRODUTO = 'https://www.loja-exemplo.com.br/produto/calca';
@@ -98,6 +98,51 @@ describe('fetchPage', () => {
 				}),
 		);
 		await expectFetchError(fetchPage(URL_PRODUTO, 20), 'timeout');
+	});
+
+	it('corpo acima do limite é erro, e o resto não é baixado', async () => {
+		let sent = 0;
+		const chunk = new Uint8Array(1024 * 1024).fill(97);
+		const cancel = vi.fn();
+		const endless = () =>
+			new ReadableStream<Uint8Array>({
+				pull(controller) {
+					sent += chunk.byteLength;
+					controller.enqueue(chunk);
+				},
+				cancel,
+			});
+		mockFetch(() => new Response(endless()));
+		await expectFetchError(fetchPage(URL_PRODUTO), 'too_large');
+		expect(cancel).toHaveBeenCalled();
+		expect(sent).toBeLessThan(2 * MAX_BODY_BYTES);
+	});
+
+	it('corpo no limite passa', async () => {
+		mockFetch(() => new Response('a'.repeat(MAX_BODY_BYTES)));
+		expect((await fetchPage(URL_PRODUTO)).html).toHaveLength(MAX_BODY_BYTES);
+	});
+
+	it('letra acentuada dividida entre dois pedaços do corpo chega inteira', async () => {
+		const bytes = new TextEncoder().encode('calça');
+		mockFetch(
+			() =>
+				new Response(
+					new ReadableStream({
+						start(controller) {
+							controller.enqueue(bytes.slice(0, 4));
+							controller.enqueue(bytes.slice(4));
+							controller.close();
+						},
+					}),
+				),
+		);
+		expect((await fetchPage(URL_PRODUTO)).html).toBe('calça');
+	});
+
+	it('resposta sem corpo vira texto vazio', async () => {
+		mockFetch(() => new Response(null, { status: 404 }));
+		expect((await fetchPage(URL_PRODUTO)).html).toBe('');
 	});
 
 	it('cancela o timeout quando a busca termina', async () => {

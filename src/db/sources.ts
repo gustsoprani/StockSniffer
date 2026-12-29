@@ -108,9 +108,10 @@ export async function getSource(db: D1Database, id: number): Promise<Source | nu
 	return row ? toSource(row) : null;
 }
 
-export async function getSourceByUrl(db: D1Database, url: string): Promise<Source | null> {
-	const row = await db.prepare('SELECT * FROM sources WHERE url = ?').bind(url).first<SourceRow>();
-	return row ? toSource(row) : null;
+/** Todas as fontes da loja, também as pausadas. */
+export async function listStoreSources(db: D1Database, storeId: number): Promise<Source[]> {
+	const { results } = await db.prepare('SELECT * FROM sources WHERE store_id = ? ORDER BY id').bind(storeId).all<SourceRow>();
+	return results.map(toSource);
 }
 
 /** O que as respostas do bot e a conferência diária usam da loja de cada fonte. */
@@ -298,8 +299,8 @@ export async function clearLostAlerts(db: D1Database, reported: ReadonlyArray<{ 
 const SIZE_BOUND_ALERTS = ['target_price', 'low_stock', 'size_missing'] as const;
 
 /**
- * Troca os tamanhos vigiados de uma fonte (o botão do aviso de tamanho
- * sumido). O estado conhecido é apagado, então a próxima checagem, marcada
+ * Troca os tamanhos vigiados de uma fonte (o /tamanhos e o botão do aviso de
+ * tamanho sumido). O estado conhecido é apagado, então a próxima checagem, marcada
  * para agora, vale como a primeira: grava a linha de base sem avisar, como no
  * /add. Os alertas presos ao tamanho são encerrados, e o `desired_size` do
  * produto acompanha quando a fonte é a única dele.

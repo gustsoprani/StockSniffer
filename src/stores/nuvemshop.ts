@@ -19,6 +19,9 @@
  * Algumas lojas cobram diferente por tamanho. Nesse caso cada tamanho leva os
  * próprios preços, e os do produto ficam com o mais barato.
  *
+ * Peça sem opção nenhuma (um pingente) vem com uma variante só, sem
+ * `option0`, e vira tamanho único.
+ *
  * Dá ParseError de propósito produto com mais de um valor numa opção que não é
  * o tamanho (várias cores, "com e sem desgaste"): o estoque de um tamanho
  * dependeria de qual cor a pessoa quer.
@@ -26,7 +29,8 @@
 import { NUVEMSHOP_SOLD_OUT_INTERVAL_MS } from '../config';
 import { decodeEntities, metaContent, ogImageUrl } from '../lib/html';
 import { parseBrl } from '../lib/money';
-import { isSizeOption } from '../lib/size-label';
+import { ONE_SIZE_LABEL, isSizeOption } from '../lib/size-label';
+import { pathProductKey } from '../lib/url';
 import { ParseError, type ProductSnapshot, type SizeState, type StoreAdapter } from './types';
 
 interface Variant {
@@ -119,6 +123,10 @@ function readOptionNames(html: string): string[] {
 
 function buildSizes(variants: Variant[], optionNames: string[]): SizeState[] {
 	const sizeIndex = optionNames.findIndex((name) => name !== undefined && isSizeOption(name));
+	if (variants.length === 1 && (sizeIndex < 0 || variants[0].options.length === 0)) {
+		const [{ id, available, stock }] = variants;
+		return [{ label: ONE_SIZE_LABEL, available, variantId: String(id), ...(stock !== null && { stock }) }];
+	}
 	if (sizeIndex < 0) throw new ParseError('tamanhos', 'opção de tamanho não encontrada');
 
 	for (let i = 0; i < optionNames.length; i++) {
@@ -174,6 +182,8 @@ export const nuvemshop: StoreAdapter = {
 	domains: [],
 	isProductPage: (html) => isNuvemshopProduct(html) && html.includes(VARIANTS_ATTR),
 	detect: isNuvemshopProduct,
+	// Só o `/produtos/<peça>` conta: a mesma peça pode abrir por mais de um caminho.
+	productKey: (productUrl) => /\/produtos\/([^/]+)/i.exec(new URL(productUrl).pathname)?.[1].toLowerCase() ?? pathProductKey(productUrl),
 	parse: parseNuvemshop,
 	soldOutIntervalMs: NUVEMSHOP_SOLD_OUT_INTERVAL_MS,
 };

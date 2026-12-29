@@ -15,6 +15,14 @@ export function isSamePage(a: string, b: string): boolean {
 	return comparableUrl(a) === comparableUrl(b);
 }
 
+/**
+ * Chave da peça na loja em que o caminho inteiro diz qual é a peça. Sem a
+ * query: nas lojas atendidas ela escolhe a cor ou o tamanho dentro da mesma página.
+ */
+export function pathProductKey(productUrl: string): string {
+	return new URL(productUrl).pathname.replace(/\/+$/, '').toLowerCase();
+}
+
 /** Parâmetros de rastreio que os links compartilhados trazem e que não mudam a página. */
 const TRACKING_PARAMS = /^(?:utm_\w+|fbclid|gclid|gbraid|wbraid|srsltid)$/i;
 

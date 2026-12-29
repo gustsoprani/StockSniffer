@@ -18,7 +18,9 @@ export async function handleSizeCallback(
 	ctx: BotContext,
 	answer: (message?: string) => Promise<void>,
 ): Promise<void> {
-	const { db, bot, now } = ctx;
+	const { db, bot, checker, now } = ctx;
+	// Uma visita em andamento gravaria o estado do tamanho antigo por cima da troca.
+	if (action.action === 'size') await checker.visitSettled(action.sourceId);
 	const source = await getSource(db, action.sourceId);
 	if (!source) return answer('Essa fonte não existe mais.');
 	// O aviso guarda quais tamanhos sumiram. Sem ele ativo (já trocado, ou o tamanho voltou), nada sai da fonte.

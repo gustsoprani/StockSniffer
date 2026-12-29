@@ -10,7 +10,8 @@ I built it for my own use, for a few Brazilian online shops. The bot messages an
 
 ## What it does
 
-- `/add <link>` in Telegram, or just pasting the link, shows a preview of the product (photo, prices, sizes) and asks which sizes to watch. One store link can watch several sizes, and the bot shows each of them with its own stock.
+- `/add <link>` in Telegram, or just pasting the link, shows a preview of the product (photo, prices, sizes) and asks which sizes to watch. One store link can watch several sizes, and the bot shows each of them with its own stock. A product sold in a single size, like a cap, skips the size question. If the store is blocking the bot, the reply has a "Try again" button that visits it once per tap.
+- `/tamanhos` changes the sizes a product watches and keeps its price history and target price. Pasting the link of a product that is already registered offers the same change, even if the link differs (a variant, a collection path, with or without `www`).
 - Each store link is checked about every 30 minutes. Low stock shortens the interval to 10 minutes. A sold-out size is checked every 2 hours by default (every 30 minutes on Uoou, Nuvemshop and Shopify). Failures back off up to 6 hours. A block puts the whole store on hold, and the scheduler checks none of its links until the wait ends. `/checar` and the panel's check button still visit it, and a reply takes the store off hold. The wait starts at 30 minutes (one hour on Shopify, where some stores answer with an anti-bot page) and doubles with each block in a row, up to 2 hours. A 429 with `Retry-After` waits at least as long as the store asks, up to 6 hours. The bot also checks a store's home page when it suspects the store has closed, and while it stays closed. If that page doesn't look open, the bot also reads one of the store's products, and a product page that opens is enough to treat the store as open. If the home page blocks the bot and the product doesn't open, a closed store goes on hold the same way. For an open store, only the next home page check waits, and its links keep their schedule.
 - Alerts: target price reached, price drop of at least 3% from the price in the last alert (small drops add up, the sale price shows up with it, and a price that stays higher for a week becomes the new reference), size back in stock, low stock (with several sizes, the one with the most units has to be low), a store link failing three times in a row, and a store closing or reopening. A store blocking the bot sends no alert of its own, because those blocks come and go during the day; the daily check reports the ones that last.
 - If my size stays off the page for two days, usually because the store renamed it, the bot sends one alert with the sizes the page shows now. Tapping one switches the link to that size; "Keep" leaves it as it is.
@@ -19,6 +20,7 @@ I built it for my own use, for a few Brazilian online shops. The bot messages an
 - A daily self-check at 9:00 (Brasília time) only sends a message when something is wrong: a store link the scheduler stopped checking, a closed store it stopped visiting, an alert still not sent after five tries, stuck because the store closed or blocked the bot, or no longer true by the time it could go out, a store the bot hasn't been able to read for over 12 hours, a link that redirects while the store's home page doesn't answer (so the bot can't tell whether the store closed), or Telegram failing to deliver to the webhook. On Mondays it sends a weekly summary instead, with the week's price and stock changes, each store's last check and any problems. The summary is silent when there are no problems. The first summary of each month reminds me to back up the database.
 - Every 10 minutes the bot pings an outside monitor ([healthchecks.io](https://healthchecks.io)), which e-mails me if the pings stop for an hour. The ping goes out as a failure when two checks in a row find a link nobody is visiting or an alert that won't send, so I hear about it even if Telegram is the part that broke. It carries counts only, never a store or product name.
 - `/lista` opens a single message that works as a panel: one page of products at a time, and tapping one turns the same message into its card, with check, history, pause and remove buttons.
+- Some Shopify stores show prices in the visitor's currency, and the bot visits from the United States. It checks the page's currency during `/add` and before accepting a big price jump, and a price that isn't in reais counts as a failed check.
 - Other commands: `/status`, `/historico`, `/checar`, `/alvo`, `/pausar`, `/retomar`, `/remover`, `/ajuda`.
 
 Planned: watching the same product in several stores, with an alert when one of them is the cheapest. The database already has the tables for it, but `/add` still creates a new product for every link.
@@ -66,7 +68,7 @@ The Worker is thin. It answers `/health`, checks Telegram webhooks (a secret hea
 
 A store that is not in any module's domain list is recognized from its page (`detect`) during `/add` and saved with the module it matched.
 
-**Parsing is a pure function.** Each module turns a page body into a snapshot. The tests feed it reduced copies of real pages (`test/fixtures/`), with names, ids, prices and dates replaced by made-up values. Every request to a store goes through `fetchPage` (`src/fetcher.ts`), which handles timeouts, redirects and the user agent. The bot names itself in that user agent (`StockSniffer/1.0` plus a link to this repository) and doesn't pose as a browser. In a test run from Cloudflare, every platform accepted it, and one of them rejected a regular Chrome user agent with a 403.
+**Parsing is a pure function.** Each module turns a page body into a snapshot. The tests feed it reduced copies of real pages (`test/fixtures/`), with names, ids, prices and dates replaced by made-up values. Every request to a store goes through `fetchPage` (`src/fetcher.ts`), which handles timeouts, redirects, a 5 MB limit on the response body and the user agent. The bot names itself in that user agent (`StockSniffer/1.0` plus a link to this repository) and doesn't pose as a browser. In a test run from Cloudflare, every platform accepted it, and one of them rejected a regular Chrome user agent with a 403.
 
 **No validation library.** Zod was in the first version. Profiling showed it cost about 1.7 ms of CPU per check, a large share of the 10 ms budget, so the parsers and the webhook now read only the fields they use, by hand. A missing or odd field throws a `ParseError` that names it.
 
@@ -82,7 +84,7 @@ A store that is not in any module's domain list is recognized from its page (`de
 | Store links   |                              | about 90 at one check every 30 minutes             |
 | D1 reads      | 5 million rows a day         | grows with price history; the first limit to watch |
 | D1 writes     | 100,000 rows a day           | low, because of the snapshot rule above            |
-| Worker bundle | 64 MiB uncompressed          | about 198 KB, 52 KB compressed                     |
+| Worker bundle | 64 MiB uncompressed          | about 215 KB, 56 KB compressed                     |
 
 ## Running locally
 
@@ -124,7 +126,7 @@ A push to `main` also deploys, in the `production` environment, which holds the 
 
 1. Save the page of a product you don't track (or the store's product JSON) to `test/fixtures/raw/`, which Git ignores.
 2. Reduce it to a small fixture with only what the parser reads, and replace names, ids, prices and dates (see `scripts/reduce-*-fixture.mjs` and `scripts/fixture-rules.mjs`). A test fails if a fixture still has a value that looks real.
-3. Write `src/stores/<platform>.ts` implementing `StoreAdapter` from [`src/stores/types.ts`](src/stores/types.ts): `isProductPage`, `parse`, and optionally `detect`, `dataUrl`, `detectClosed`, `soldOutIntervalMs`, `checkIntervalMs` and `blockWaitMs`.
+3. Write `src/stores/<platform>.ts` implementing `StoreAdapter` from [`src/stores/types.ts`](src/stores/types.ts): `isProductPage`, `productKey`, `parse`, and optionally `detect`, `dataUrl`, `priceCurrency`, `detectClosed`, `soldOutIntervalMs`, `checkIntervalMs` and `blockWaitMs`.
 4. Add it to `ADAPTERS` in [`src/stores/registry.ts`](src/stores/registry.ts) and write the tests in `test/stores/`.
 
 The bot only sees what an anonymous visitor sees. Modules never use store accounts, tokens or invite links.

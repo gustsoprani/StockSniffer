@@ -2,7 +2,7 @@
  * Conversa de várias etapas no bot: o que ele está esperando na próxima
  * mensagem de texto. Uma linha por chat, que expira sozinha.
  */
-import type { ProductSnapshot } from '../stores/types';
+import type { ProductSnapshot, SizeState } from '../stores/types';
 
 /** Peça lida na prévia do /add, guardada enquanto o cadastro não termina. */
 export interface AddDraft {
@@ -19,6 +19,11 @@ export interface AddDraft {
 	checkedAt: number;
 }
 
+/** Tamanho que dá para escolher na troca. `missing`: é vigiado, mas não estava na última leitura da página. */
+export interface SizeOption extends SizeState {
+	missing?: boolean;
+}
+
 /** O que o bot espera. */
 export type PendingAction =
 	| { kind: 'target_price'; productId: number }
@@ -26,7 +31,9 @@ export type PendingAction =
 	| { kind: 'add_url' }
 	/** `selected`: índices dos tamanhos já marcados na prévia. */
 	| { kind: 'add_size'; draft: AddDraft; selected: number[] }
-	| { kind: 'add_target'; draft: AddDraft; sizeLabel: string };
+	| { kind: 'add_target'; draft: AddDraft; sizeLabel: string }
+	/** Troca dos tamanhos de uma fonte. `token` e `selected` valem como no /add. */
+	| { kind: 'change_sizes'; token: string; sourceId: number; sizes: SizeOption[]; selected: number[] };
 
 interface PendingRow {
 	kind: string;
@@ -70,8 +77,12 @@ function toAction(kind: string, payload: Record<string, unknown>): PendingAction
 		case 'add_url':
 			return { kind };
 		case 'add_size':
-			if (!isAddDraft(payload.draft)) return null;
-			return { kind, draft: payload.draft, selected: Array.isArray(payload.selected) ? payload.selected.filter(Number.isInteger) : [] };
+			return isAddDraft(payload.draft) ? { kind, draft: payload.draft, selected: toIndices(payload.selected) } : null;
+		case 'change_sizes': {
+			const { token, sourceId, sizes } = payload;
+			if (typeof token !== 'string' || typeof sourceId !== 'number' || !Array.isArray(sizes)) return null;
+			return { kind, token, sourceId, sizes: sizes as SizeOption[], selected: toIndices(payload.selected) };
+		}
 		case 'add_target':
 			return isAddDraft(payload.draft) && typeof payload.sizeLabel === 'string'
 				? { kind, draft: payload.draft, sizeLabel: payload.sizeLabel }
@@ -79,6 +90,10 @@ function toAction(kind: string, payload: Record<string, unknown>): PendingAction
 		default:
 			return null;
 	}
+}
+
+function toIndices(value: unknown): number[] {
+	return Array.isArray(value) ? value.filter(Number.isInteger) : [];
 }
 
 /** O payload é gravado pelo próprio bot. A conferência só descarta o formato de uma versão anterior. */

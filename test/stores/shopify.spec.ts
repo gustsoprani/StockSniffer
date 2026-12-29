@@ -10,6 +10,7 @@ import esgotado from '../fixtures/shopify-esgotado.json?raw';
 import pagina from '../fixtures/shopify-pagina.html?raw';
 import produto from '../fixtures/shopify-produto.json?raw';
 import promo from '../fixtures/shopify-promo.json?raw';
+import unico from '../fixtures/shopify-tamanho-unico.json?raw';
 
 function expectParseError(body: string, field: string) {
 	try {
@@ -91,6 +92,22 @@ describe('parseShopify', () => {
 	});
 });
 
+describe('parseShopify: tamanho único', () => {
+	it('peça sem opção de tamanho, com uma variante só', () => {
+		const s = parseShopify(unico);
+		expect(s.priceCents).toBe(20000);
+		expect(s.sizes).toEqual([{ label: 'Único', available: true, variantId: '9000001' }]);
+	});
+
+	it('mais de uma variante sem opção de tamanho continua recusada', () => {
+		const two = withJson(unico, (p) => {
+			const [variant] = p.variants as Array<Record<string, unknown>>;
+			p.variants = [variant, { ...variant, id: 9000002, option1: 'Outra' }];
+		});
+		expectParseError(two, 'tamanhos');
+	});
+});
+
 describe('shopifyDataUrl', () => {
 	it.each([
 		['https://loja-shopify.com.br/products/produto-teste', 'https://loja-shopify.com.br/products/produto-teste.js'],
@@ -112,6 +129,11 @@ describe('shopify (módulo)', () => {
 	it('o /add reconhece a plataforma pela página; páginas de outras plataformas ficam com o módulo delas', () => {
 		expect(detectAdapter(pagina)?.id).toBe('shopify');
 		expect(detectAdapter(nuvemshopProduto)?.id).toBe('nuvemshop');
+	});
+
+	it('lê a moeda no HTML, e null quando ele não diz', () => {
+		expect(shopify.priceCurrency?.(pagina)).toBe('BRL');
+		expect(shopify.priceCurrency?.('<html></html>')).toBeNull();
 	});
 
 	it('o JSON é a página de produto; HTML não é', () => {

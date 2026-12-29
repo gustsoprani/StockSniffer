@@ -9,6 +9,7 @@ import outraOpcao from '../fixtures/nuvemshop-outra-opcao.html?raw';
 import precos from '../fixtures/nuvemshop-precos-por-tamanho.html?raw';
 import produto from '../fixtures/nuvemshop-produto.html?raw';
 import semControle from '../fixtures/nuvemshop-sem-controle.html?raw';
+import unico from '../fixtures/nuvemshop-tamanho-unico.html?raw';
 import vitrineAntes from '../fixtures/nuvemshop-vitrine-antes.html?raw';
 
 /** Troca um trecho da fixture; falha se o trecho não existir, para o teste não passar sem querer. */
@@ -28,6 +29,27 @@ function expectParseError(html: string, field: string) {
 	}
 	throw new Error('esperava ParseError');
 }
+
+describe('parseNuvemshop: tamanho único', () => {
+	it('peça sem opção nenhuma, com uma variante só', () => {
+		const s = parseNuvemshop(unico);
+		expect(s).toMatchObject({ priceCents: 20000, pixPriceCents: 19000 });
+		expect(s.sizes).toEqual([{ label: 'Único', available: true, variantId: '9000001' }]);
+	});
+
+	it('com o estoque controlado, leva a quantidade', () => {
+		expect(parseNuvemshop(mutate(unico, '&quot;stock&quot;:null', '&quot;stock&quot;:3')).sizes[0]).toMatchObject({ stock: 3 });
+	});
+
+	it('rótulo de opção que sobrou no tema não atrapalha', () => {
+		const label = '<form class="js-product-form"><label for="variation_1">Tamanho</label>';
+		expect(parseNuvemshop(mutate(unico, '<form class="js-product-form">', label)).sizes[0].label).toBe('Único');
+	});
+
+	it('mais de uma variante sem opção de tamanho continua recusada', () => {
+		expectParseError(produto.replaceAll('for="variation_', 'for="outra_'), 'tamanhos');
+	});
+});
 
 describe('parseNuvemshop', () => {
 	it('lê título, preços, foto e estoque de cada tamanho', () => {

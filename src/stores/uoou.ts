@@ -26,6 +26,7 @@
 import { UOOU_SOLD_OUT_INTERVAL_MS } from '../config';
 import { ogImageUrl, readBalancedDiv, readBalancedJson } from '../lib/html';
 import { parseBrl } from '../lib/money';
+import { pathProductKey } from '../lib/url';
 import { ParseError, type ProductSnapshot, type SizeState, type StoreAdapter } from './types';
 
 interface ProductInfo {
@@ -248,6 +249,7 @@ export const uoou: StoreAdapter = {
 	isProductPage: (html) => PRODUCT_INFO.test(html),
 	// O `window.productInfo` sozinho é um nome genérico; as imagens no CDN da Uoou confirmam a plataforma.
 	detect: (html) => PRODUCT_INFO.test(html) && html.includes('uooucdn.com.br'),
+	productKey: pathProductKey,
 	parse: parseUoou,
 	soldOutIntervalMs: UOOU_SOLD_OUT_INTERVAL_MS,
 };
