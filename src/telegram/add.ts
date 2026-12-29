@@ -217,7 +217,7 @@ async function toggleSize(
 function sizesInText(sizes: SizeState[], message: string): string[] | null {
 	const whole = findSize(sizes, message);
 	if (whole) return [whole.label];
-	const parts = message.split(/\s+e\s+|[\s,;]+/i).filter((p) => p !== '');
+	const parts = message.split(/\s+(?:e\s+)?|[,;]+/i).filter((p) => p !== '');
 	const found = parts.map((p) => findSize(sizes, p));
 	if (found.length === 0 || found.some((s) => s === undefined)) return null;
 	// Na ordem da página e sem repetir.

@@ -47,11 +47,13 @@ flowchart LR
     DO -- ping every 10 min --> HC[healthchecks.io]
 ```
 
-The Worker is thin. It answers `/health`, receives the Telegram webhook (checked against a secret header and my chat id) and forwards the cron tick to the `Checker` Durable Object. Telegram sends an update again when the reply is slow, which can happen during `/add`, so the webhook records each update id in D1 and runs a command only once. The checker picks up to three store links that are due, fetches them, parses them with the store's module, writes a snapshot and decides which alerts to send.
+The Worker is thin. It answers `/health`, checks Telegram webhooks (a secret header and my chat id) and forwards the updates and the cron tick to the `Checker` Durable Object. Telegram sends an update again when the reply is slow, which can happen during `/add`, or when the handoff fails, so the checker records each update id in D1 and runs a command only once. On each cron tick, the checker picks up to three store links that are due, fetches them, parses them with the store's module, writes a snapshot and decides which alerts to send.
 
 ## Design decisions
 
-**Checks run in a Durable Object.** A free Worker invocation gets 10 ms of CPU. The first check in a fresh isolate took about 6 ms in profiling, most of it parsing a 500 KB product page, which leaves little room. A Durable Object call gets 30 s. The Worker passes the cron tick along and does no parsing itself (P99 CPU in production is about 1 ms). The object is created with `locationHint: 'sam'`, but the hint does not put it in South America: the logs show it running in Chicago (ORD), and the store pages are fetched from there.
+**Checks and bot commands run in a Durable Object.** A free Worker invocation gets 10 ms of CPU. The first check in a fresh isolate took about 6 ms in profiling, most of it parsing a 500 KB product page, which leaves little room. A Durable Object call gets 30 s. The Worker passes the cron tick and the Telegram updates along and parses no pages itself. The object is created with `locationHint: 'sam'`, but the hint does not put it in South America: the logs show it running in Chicago (ORD), and the store pages are fetched from there.
+
+**One visit per link at a time.** A Durable Object serves other calls while it waits for a `fetch`, so a tap on the check button could land in the middle of a check the cron had already started, and the same alert would go out twice. The checker keeps the visits in progress in memory, and anyone asking for one that has already started waits for its result.
 
 **One module per store platform.** The shops I follow run on hosted e-commerce platforms, so one module covers every store on the same platform. There are four today:
 

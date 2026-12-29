@@ -3,12 +3,9 @@
  * mensagem e cada clique em botão para cá, com o header do secret registrado
  * no setWebhook.
  */
-import { claimUpdate } from '../db/telegram-updates';
 import type { CheckerApi } from '../scheduler/checker';
-import type { TelegramBot } from '../telegram/client';
-import { handleUpdate } from '../telegram/commands';
+import { errorMessage } from '../telegram/context';
 import { parseUpdate } from '../telegram/update';
-import { text } from '../telegram/views';
 import { MIN_SECRET_LENGTH, safeEqual } from './auth';
 
 export const WEBHOOK_PATH = '/telegram/webhook';
@@ -16,22 +13,22 @@ export const WEBHOOK_PATH = '/telegram/webhook';
 const SECRET_HEADER = 'X-Telegram-Bot-Api-Secret-Token';
 
 export interface WebhookEnv {
-	DB: D1Database;
 	TELEGRAM_CHAT_ID?: string;
 	// Opcional para o Worker subir sem ele; sem o secret, a rota recusa tudo.
 	TELEGRAM_WEBHOOK_SECRET?: string;
 }
 
 export interface WebhookDeps {
-	checker: Pick<CheckerApi, 'checkOne' | 'preview'>;
+	checker: Pick<CheckerApi, 'receiveUpdate'>;
 	now: () => number;
-	bot: TelegramBot;
 }
 
 /**
- * Sem o secret certo, 401. Com ele, responde 200 mesmo quando algo dá errado:
- * com outro status, o Telegram manda o mesmo update de novo, e o comando
- * rodaria outra vez. O erro vai para o log e para o chat.
+ * Sem o secret certo, 401. Com ele, o Worker só confere o chat e entrega o
+ * update ao Checker, que registra e roda o comando. O erro do comando fica lá, e
+ * a resposta é 200. Se a entrega falhar (Checker reiniciando num deploy, por
+ * exemplo), a resposta é 503, e o Telegram manda o update de novo. O que já
+ * estava registrado não roda outra vez.
  */
 export async function handleWebhook(request: Request, env: WebhookEnv, deps: WebhookDeps): Promise<Response> {
 	if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'POST' } });
@@ -47,32 +44,13 @@ export async function handleWebhook(request: Request, env: WebhookEnv, deps: Web
 		console.warn({ message: 'update de outro chat ignorado' });
 		return received();
 	}
-	if (!(await firstDelivery(env.DB, update.updateId, deps.now()))) {
-		console.log({ message: 'update repetido ignorado', updateId: update.updateId });
-		return received();
-	}
-
 	try {
-		await handleUpdate(update, { db: env.DB, bot: deps.bot, checker: deps.checker, chatId: update.chatId, now: deps.now() });
+		await deps.checker.receiveUpdate(update, deps.now());
 	} catch (e) {
-		const message = e instanceof Error ? e.message : String(e);
-		console.error({ message: 'comando falhou', error: message });
-		await deps.bot.send(text(`Deu erro ao processar: ${message}`)).catch(() => {});
+		console.error({ message: 'entrega do update falhou', updateId: update.updateId, error: errorMessage(e) });
+		return new Response('Service Unavailable', { status: 503 });
 	}
 	return received();
-}
-
-/**
- * Marca o update como recebido e diz se é a primeira vez. Se o D1 falhar aqui,
- * processa assim mesmo: um comando repetido incomoda menos que um perdido.
- */
-async function firstDelivery(db: D1Database, updateId: number, now: number): Promise<boolean> {
-	try {
-		return await claimUpdate(db, updateId, now);
-	} catch (e) {
-		console.error({ message: 'registro do update falhou', updateId, error: e instanceof Error ? e.message : String(e) });
-		return true;
-	}
 }
 
 function received(): Response {

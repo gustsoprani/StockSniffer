@@ -47,11 +47,13 @@ flowchart LR
     DO -- sinal a cada 10 min --> HC[healthchecks.io]
 ```
 
-O Worker faz pouco. Responde o `/health`, recebe o webhook do Telegram (conferindo um cabeçalho secreto e o id do meu chat) e repassa o cron para o Durable Object `Checker`. O Telegram manda o mesmo update de novo quando a resposta demora, o que pode acontecer no `/add`, então o webhook guarda o id de cada update no D1 e roda o comando uma vez só. O checker pega até três links que estão na hora, busca as páginas, lê cada uma com o módulo da loja, grava o snapshot e decide quais alertas mandar.
+O Worker faz pouco. Responde o `/health`, confere os webhooks do Telegram (um cabeçalho secreto e o id do meu chat) e repassa os updates e o cron para o Durable Object `Checker`. O Telegram manda o mesmo update de novo quando a resposta demora, o que pode acontecer no `/add`, ou quando a entrega falha, então o checker guarda o id de cada update no D1 e roda o comando uma vez só. A cada cron, o checker pega até três links que estão na hora, busca as páginas, lê cada uma com o módulo da loja, grava o snapshot e decide quais alertas mandar.
 
 ## Decisões
 
-**As checagens rodam num Durable Object.** No plano grátis, cada chamada ao Worker tem 10 ms de CPU. A primeira checagem num isolate novo levou cerca de 6 ms no perfil, quase tudo para ler uma página de produto de 500 KB, o que deixa pouca folga. Uma chamada ao Durable Object tem 30 s. O Worker só repassa o cron e não lê página nenhuma (o P99 de CPU em produção fica perto de 1 ms). O objeto é criado com `locationHint: 'sam'`, mas a dica não leva o objeto para a América do Sul: o log mostra que ele roda em Chicago (ORD), e as páginas das lojas são buscadas de lá.
+**As checagens e os comandos do bot rodam num Durable Object.** No plano grátis, cada chamada ao Worker tem 10 ms de CPU. A primeira checagem num isolate novo levou cerca de 6 ms no perfil, quase tudo para ler uma página de produto de 500 KB, o que deixa pouca folga. Uma chamada ao Durable Object tem 30 s. O Worker só repassa o cron e os updates do Telegram e não lê página nenhuma. O objeto é criado com `locationHint: 'sam'`, mas a dica não leva o objeto para a América do Sul: o log mostra que ele roda em Chicago (ORD), e as páginas das lojas são buscadas de lá.
+
+**Uma visita por link de cada vez.** Um Durable Object atende outras chamadas enquanto espera um `fetch`, então um toque em Checar podia cair no meio da checagem que o cron já estava fazendo, e o mesmo alerta sairia duas vezes. O checker guarda as visitas em andamento na memória, e quem pede uma que já começou espera o resultado dela.
 
 **Um módulo por plataforma de loja.** As lojas que eu acompanho usam plataformas prontas de e-commerce, então um módulo serve para todas as lojas da mesma plataforma. Hoje são quatro:
 

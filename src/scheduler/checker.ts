@@ -10,26 +10,36 @@ import { fetchPage } from '../fetcher';
 import { isHeartbeatMinute, sendHeartbeat } from '../report/heartbeat';
 import { type DailyReport, runDailyReport } from '../report/run';
 import { getAdapter } from '../stores/registry';
-import { notifierFromEnv, webhookInfoFromEnv } from '../telegram/client';
+import { botFromEnv, notifierFromEnv, webhookInfoFromEnv } from '../telegram/client';
+import { receiveUpdate } from '../telegram/receive';
+import type { BotUpdate } from '../telegram/update';
+import { InFlight } from './in-flight';
 import { type RunReport, runDueChecks } from './run';
 
 /** Chave no armazenamento do objeto: o último sinal de vida achou falha. */
 const HEARTBEAT_FAILED = 'heartbeatFailed';
 
 /**
- * Executa as checagens. É um Durable Object por causa do limite de CPU: no
- * plano grátis, cada chamada a um Durable Object tem 30 s de CPU, e o Worker,
- * 10 ms. O estado das checagens fica no D1. Nenhum campo daqui pode guardar
- * algo de uma chamada para outra: parado por uns 10 s, o objeto sai da memória,
- * e isso acontece entre um minuto e outro do Cron. O único dado que é só dele,
- * HEARTBEAT_FAILED, fica no armazenamento do objeto.
+ * Executa as checagens e os comandos do bot. É um Durable Object por causa do
+ * limite de CPU: no plano grátis, cada chamada a um Durable Object tem 30 s de
+ * CPU, e o Worker, 10 ms. O estado das checagens fica no D1. Um campo daqui só
+ * serve durante uma chamada, como as visitas em andamento: parado por uns 10 s,
+ * o objeto sai da memória, e isso acontece entre um minuto e outro do Cron. O
+ * único dado que é só dele e precisa durar, HEARTBEAT_FAILED, fica no
+ * armazenamento do objeto.
  */
 export class Checker extends DurableObject<Env> {
+	// Enquanto uma busca espera a loja, o objeto atende outras chamadas. Sem isto, o Checar tocado no meio da visita
+	// do Cron visitaria a mesma peça de novo, e a mesma mudança sairia em dois alertas e dois registros no histórico.
+	private readonly sourceVisits = new InFlight<CheckReport>();
+	private readonly storeVisits = new InFlight<StoreCheckReport>();
+
 	/** Uma execução do agendador. No fim, nos minutos certos, o sinal de vida. */
 	async runDue(now: number): Promise<RunReport> {
-		const report = await runDueChecks(this.env.DB, now, this.deps());
-		for (const store of report.stores) logStoreCheck(store, 'cron', now);
-		for (const check of report.checked) logCheck(check, 'cron', now);
+		const report = await runDueChecks(this.env.DB, now, {
+			source: (id) => this.checkOne(id, now, 'cron'),
+			store: (id) => this.checkStoreOne(id, now, 'cron'),
+		});
 		for (const { subject, id, message } of report.errors) {
 			console.error(`checagem da ${subject === 'store' ? 'loja' : 'fonte'} ${id} falhou: ${message}`);
 		}
@@ -58,18 +68,29 @@ export class Checker extends DurableObject<Env> {
 		return report;
 	}
 
-	/** Checa uma fonte agora, fora da fila. Os alertas saem como numa checagem do Cron. */
-	async checkOne(sourceId: number, now: number, origin: CheckOrigin): Promise<CheckReport> {
-		const report = await checkSource(this.env.DB, sourceId, now, this.deps());
-		logCheck(report, origin, now);
-		return report;
+	/** Um update do Telegram, que o webhook já conferiu. */
+	async receiveUpdate(update: BotUpdate, now: number): Promise<void> {
+		await receiveUpdate(update, { db: this.env.DB, bot: botFromEnv(this.env), checker: this, chatId: update.chatId, now });
 	}
 
-	/** Checa a home de uma loja agora, fora da fila. */
+	/** Checa uma fonte agora. Se ela já está sendo visitada, espera e devolve o resultado dessa visita. */
+	async checkOne(sourceId: number, now: number, origin: CheckOrigin): Promise<CheckReport> {
+		if (this.sourceVisits.has(sourceId)) console.log({ message: 'visita aproveitada', origin, sourceId });
+		return this.sourceVisits.run(sourceId, async () => {
+			const report = await checkSource(this.env.DB, sourceId, now, this.deps());
+			logCheck(report, origin, now);
+			return report;
+		});
+	}
+
+	/** Checa a home de uma loja agora, com a mesma regra da fonte. */
 	async checkStoreOne(storeId: number, now: number, origin: CheckOrigin): Promise<StoreCheckReport> {
-		const report = await checkStore(this.env.DB, storeId, now, this.deps());
-		logStoreCheck(report, origin, now);
-		return report;
+		if (this.storeVisits.has(storeId)) console.log({ message: 'visita aproveitada', origin, storeId });
+		return this.storeVisits.run(storeId, async () => {
+			const report = await checkStore(this.env.DB, storeId, now, this.deps());
+			logStoreCheck(report, origin, now);
+			return report;
+		});
 	}
 
 	/**
@@ -183,6 +204,7 @@ export interface CheckerApi {
 	runDue(now: number): Promise<RunReport>;
 	runDaily(now: number, weekly?: boolean): Promise<DailyReport>;
 	preview(url: string, adapterId?: string): Promise<Preview>;
+	receiveUpdate(update: BotUpdate, now: number): Promise<void>;
 }
 
 /**

@@ -10,6 +10,7 @@ import worker from '../../src/index';
 import { Checker, getChecker } from '../../src/scheduler/checker';
 import { NOW } from '../db/helpers';
 import { HOUR, MINUTE } from '../report/helpers';
+import { messageUpdate } from '../telegram/helpers';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
 // Domínio reservado (RFC 2606): se o fetch falso falhar, a busca não chega a loja nenhuma.
@@ -128,6 +129,68 @@ describe('Checker (Durable Object)', () => {
 		});
 
 		expect(fetchSpy.mock.calls.map(([input]) => String(input))).toEqual([watcher, `${watcher}/fail`, `${watcher}/fail`]);
+	});
+
+	it('Checar no meio da visita do Cron: uma busca, um alerta e um registro no histórico', async () => {
+		await env.DB.prepare('UPDATE products SET target_price_cents = 30000').run();
+		const page = Promise.withResolvers<void>();
+		const visited: string[] = [];
+		const messages: string[] = [];
+		fetchSpy.mockImplementation(async (input) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.startsWith('https://api.telegram.org/')) {
+				messages.push(url);
+				return Response.json({ ok: true, result: {} });
+			}
+			visited.push(url);
+			await page.promise;
+			return new Response(parcial);
+		});
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		const checker = getChecker(env);
+
+		const cron = checker.runDue(NOW);
+		await vi.waitFor(() => expect(visited).toHaveLength(1));
+		const tap = checker.checkOne(source.id, NOW + 1000, 'bot');
+		await vi.waitFor(() => expect(log).toHaveBeenCalledWith({ message: 'visita aproveitada', origin: 'bot', sourceId: source.id }));
+		page.resolve();
+
+		const [run, report] = await Promise.all([cron, tap]);
+		expect(report).toMatchObject({ sourceId: source.id, outcome: 'ok', alerts: { types: ['target_price'] } });
+		expect(run.checked).toEqual([report]);
+		expect(visited).toEqual([URL_PRODUTO]);
+		expect(messages).toHaveLength(1);
+		expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM snapshots').first('n')).toBe(1);
+		expect(log.mock.calls.filter(([line]) => line.message === 'checagem')).toHaveLength(1);
+
+		// Depois que a visita acaba, um novo toque visita a loja de novo.
+		await checker.checkOne(source.id, NOW + MINUTE, 'bot');
+		expect(visited).toHaveLength(2);
+	});
+
+	it('duas visitas à home da mesma loja ao mesmo tempo viram uma', async () => {
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		const checker = getChecker(env);
+		const [a, b] = await Promise.all([
+			checker.checkStoreOne(source.storeId, NOW, 'dev'),
+			checker.checkStoreOne(source.storeId, NOW, 'dev'),
+		]);
+		expect(a).toEqual(b);
+		expect(fetchSpy.mock.calls.filter(([input]) => new URL(String(input)).pathname === '/')).toHaveLength(1);
+	});
+
+	it('o comando do Telegram roda no Checker e responde no chat', async () => {
+		const bodies: string[] = [];
+		fetchSpy.mockImplementation(async (input, init) => {
+			if (String(input).endsWith('/sendMessage')) bodies.push(String(init?.body));
+			return Response.json({ ok: true, result: {} });
+		});
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		const checker = getChecker(env);
+		await checker.receiveUpdate(messageUpdate('/lista'), NOW);
+		await checker.receiveUpdate(messageUpdate('/lista'), NOW);
+		expect(bodies).toHaveLength(1);
+		expect(bodies[0]).toContain('Calça');
 	});
 
 	it('runDue sem fonte vencida não checa nada', async () => {

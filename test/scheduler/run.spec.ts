@@ -6,9 +6,9 @@ import { createSource, getSource } from '../../src/db/sources';
 import { closeStore, createStore, getStore, getStoreByDomain } from '../../src/db/stores';
 import { createProduct, createTrackedProduct, setProductActive } from '../../src/db/products';
 import { runDailyReport } from '../../src/report/run';
-import { runDueChecks } from '../../src/scheduler/run';
 import { homeHtml } from '../check/home-html';
 import { NOW, seed } from '../db/helpers';
+import { runDue } from './helpers';
 import parcial from '../fixtures/uoou-produto-parcial.html?raw';
 
 const MINUTE = 60 * 1000;
@@ -39,7 +39,7 @@ async function seedStores() {
 describe('runDueChecks', () => {
 	it('checa até 3 fontes vencidas, uma por loja, das mais atrasadas para as menos', async () => {
 		const { a1, a2, b, c, d } = await seedStores();
-		const report = await runDueChecks(env.DB, NOW, DEPS);
+		const report = await runDue(NOW, DEPS);
 
 		expect(report.errors).toEqual([]);
 		expect(report.checked.map((r) => r.sourceId)).toEqual([a1.id, b.id, c.id]);
@@ -53,8 +53,8 @@ describe('runDueChecks', () => {
 
 	it('a execução seguinte pega as que sobraram', async () => {
 		const { a2, d } = await seedStores();
-		await runDueChecks(env.DB, NOW, DEPS);
-		const report = await runDueChecks(env.DB, NOW + MINUTE, DEPS);
+		await runDue(NOW, DEPS);
+		const report = await runDue(NOW + MINUTE, DEPS);
 		expect(report.checked.map((r) => r.sourceId)).toEqual([a2.id, d.id]);
 	});
 
@@ -67,16 +67,32 @@ describe('runDueChecks', () => {
 				return DEPS.fetcher(url);
 			},
 		};
-		const report = await runDueChecks(env.DB, NOW, deps);
+		const report = await runDue(NOW, deps);
 
 		expect(report.checked.map((r) => r.sourceId)).toEqual([a1.id, c.id]);
 		expect(report.errors).toEqual([{ subject: 'source', id: b.id, message: 'bug no módulo' }]);
 		expect(await getSource(env.DB, b.id)).toMatchObject({ lastCheckedAt: null, nextCheckAt: NOW + RESERVATION_MS });
 	});
 
+	it('duas execuções ao mesmo tempo não visitam a mesma fonte: a reserva é de quem chega antes', async () => {
+		await seedStores();
+		const visited: string[] = [];
+		const deps: CheckDeps = {
+			...DEPS,
+			fetcher: async (url) => {
+				visited.push(url);
+				return DEPS.fetcher(url);
+			},
+		};
+		const reports = await Promise.all([runDue(NOW, deps), runDue(NOW, deps)]);
+
+		expect(reports.flatMap((r) => r.errors)).toEqual([]);
+		expect(visited.toSorted()).toEqual(['https://a.com.br/p1', 'https://b.com.br/p1', 'https://c.com.br/p1']);
+	});
+
 	it('sem fonte vencida, não faz nada', async () => {
 		await seedStores();
-		expect(await runDueChecks(env.DB, NOW - 60 * MINUTE, DEPS)).toEqual({ stores: [], checked: [], errors: [] });
+		expect(await runDue(NOW - 60 * MINUTE, DEPS)).toEqual({ stores: [], checked: [], errors: [] });
 	});
 });
 
@@ -97,7 +113,7 @@ describe('runDueChecks: estado da loja', () => {
 			.bind(NOW - MINUTE, a)
 			.run();
 
-		const report = await runDueChecks(env.DB, NOW, WITH_HOME);
+		const report = await runDue(NOW, WITH_HOME);
 
 		expect(report.stores).toMatchObject([{ storeId: a, verdict: 'open', change: 'none' }]);
 		expect(report.checked.map((r) => r.sourceId)).toEqual([b.id, c.id]);
@@ -110,12 +126,12 @@ describe('runDueChecks: estado da loja', () => {
 		await closeStore(env.DB, a, { closedUrl: 'https://a.com.br/senha', nextCheckAt: NOW + 15 * MINUTE }, NOW);
 		await env.DB.prepare('UPDATE sources SET available = 0 WHERE id = ?').bind(a2.id).run();
 
-		const reabertura = await runDueChecks(env.DB, NOW + 15 * MINUTE, WITH_HOME);
+		const reabertura = await runDue(NOW + 15 * MINUTE, WITH_HOME);
 		expect(reabertura.stores).toMatchObject([{ storeId: a, change: 'reopened' }]);
 		expect(reabertura.checked.map((r) => r.sourceId)).toEqual([b.id, c.id]);
 		expect((await getStore(env.DB, a))?.status).toBe('open');
 
-		const rodada = await runDueChecks(env.DB, NOW + 16 * MINUTE, WITH_HOME);
+		const rodada = await runDue(NOW + 16 * MINUTE, WITH_HOME);
 		expect(rodada.stores).toEqual([]);
 		expect(rodada.checked.map((r) => r.sourceId)).toEqual([d.id, a2.id, a1.id]);
 	});
@@ -141,7 +157,7 @@ describe('runDueChecks: estado da loja', () => {
 		};
 
 		// Um dia do Cron, minuto a minuto.
-		for (let i = 0; i < 24 * 60; i++) await runDueChecks(env.DB, NOW + i * MINUTE, deps);
+		for (let i = 0; i < 24 * 60; i++) await runDue(NOW + i * MINUTE, deps);
 
 		// A cada 10 min, porque a fixture tem estoque baixo.
 		expect(visits.get(source.url)).toBeGreaterThanOrEqual(140);
@@ -169,7 +185,7 @@ it('runDueChecks: a loja nova tem a home visitada no minuto seguinte ao cadastro
 		},
 	};
 	await createTrackedProduct(env.DB, input, NOW);
-	const report = await runDueChecks(env.DB, NOW + MINUTE, WITH_HOME);
+	const report = await runDue(NOW + MINUTE, WITH_HOME);
 	expect(report.stores).toMatchObject([{ verdict: 'open', change: 'none', nextCheckAt: null }]);
 	expect(await getStoreByDomain(env.DB, 'loja-nova.com.br')).toMatchObject({
 		homeFinalUrl: 'https://www.loja-nova.com.br/',
@@ -206,7 +222,7 @@ describe('runDueChecks: home que parece fechada para sempre', () => {
 		let at = NOW;
 		/** De 5 em 5 min, e não a cada minuto como o Cron: dá o mesmo resultado e roda mais rápido. */
 		const run = async (ms: number) => {
-			for (const end = at + ms; at < end; at += 5 * MINUTE) await runDueChecks(env.DB, at, { fetcher, random, notify });
+			for (const end = at + ms; at < end; at += 5 * MINUTE) await runDue(at, { fetcher, random, notify });
 		};
 		return { store, site, sent, run };
 	}
@@ -264,7 +280,7 @@ describe('runDueChecks: link que redireciona', () => {
 		};
 		// De 5 em 5 min, e não a cada minuto como o Cron: dá o mesmo resultado e roda mais rápido.
 		const run = async (from: number, to: number) => {
-			for (let at = from; at < to; at += 5 * MINUTE) await runDueChecks(env.DB, at, { fetcher, random: () => 0.5, notify });
+			for (let at = from; at < to; at += 5 * MINUTE) await runDue(at, { fetcher, random: () => 0.5, notify });
 		};
 		// Terça: fora do dia do resumo, só sai mensagem com problema.
 		const daily = () => runDailyReport(env.DB, NOW + DAY, { notify, webhookInfo: async () => HEALTHY });
