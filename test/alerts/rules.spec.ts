@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type SourceAlertInput, planSourceAlerts, referencePrice } from '../../src/alerts/rules';
+import { type SourceAlertInput, lostAlertAfter, pendingAfterFailure, planSourceAlerts, referencePrice } from '../../src/alerts/rules';
 import { NO_PRICE_HISTORY, type PriceHistory } from '../../src/db/snapshots';
 import type { AlertType, SourceState } from '../../src/db/types';
 
@@ -239,6 +239,13 @@ describe('planSourceAlerts', () => {
 			expect(p.anchor).toEqual({ pixCents: 28500, cardCents: 30000 });
 		});
 
+		it('mensagem sem o Pix também não: a âncora dele fica, e a queda conta quando ele voltar', () => {
+			const semPix = state({ stock: 2, pixPriceCents: null });
+			const p = plan({ current: semPix, anchor: { pixCents: 28500, cardCents: 31000 } });
+			expect(types(p)).toEqual(['low_stock', 'price_drop']);
+			expect(p.anchor).toEqual({ pixCents: 28500, cardCents: 30000 });
+		});
+
 		it('sem âncora, a checagem anterior vale e é gravada; sem as duas, o preço atual', () => {
 			expect(plan({ current: state({ pixPriceCents: 29000 }) }).anchor).toEqual({ pixCents: 28500, cardCents: 30000 });
 			expect(plan({ previous: null }).anchor).toEqual({ pixCents: 28500, cardCents: 30000 });
@@ -290,9 +297,60 @@ describe('planSourceAlerts com vários tamanhos', () => {
 		expect(p.notify).toEqual([]);
 	});
 
+	it('estoque baixo: com os dois à venda, o aviso é por tamanho', () => {
+		const low = plan({
+			previous: ggXg,
+			current: state({ ...ggXg, stock: 2 }),
+			previousAvailableSizes: ['GG', 'XG'],
+			history: lowest(15200, 16000),
+		});
+		expect(low.notify).toEqual([{ type: 'low_stock', stock: 2, perSize: true }]);
+		const single = plan({
+			previous: gg,
+			current: state({ ...gg, stock: 2 }),
+			previousAvailableSizes: ['GG'],
+			history: lowest(17100, 18000),
+		});
+		expect(single.notify).toEqual([{ type: 'low_stock', stock: 2 }]);
+	});
+
 	it('voltou de tudo esgotado: a reposição diz quais tamanhos', () => {
 		const p = plan({ previous: state({ available: false, availableSizes: [] }), current: gg, previousAvailableSizes: [] });
 		expect(p.notify).toEqual([{ type: 'restock', sizes: ['GG'] }]);
+	});
+});
+
+describe('avisos que não saíram', () => {
+	const HOUR = 60 * 60 * 1000;
+	const restock = { types: ['restock' as const], since: NOW };
+
+	it('pendente: a hora é a da primeira falha enquanto o motivo é o mesmo', () => {
+		expect(pendingAfterFailure(null, ['restock'], NOW)).toEqual(restock);
+		expect(pendingAfterFailure(restock, ['restock', 'target_price'], NOW + HOUR)).toEqual({
+			types: ['restock', 'target_price'],
+			since: NOW,
+		});
+		expect(pendingAfterFailure(restock, ['price_drop'], NOW + HOUR)).toEqual({ types: ['price_drop'], since: NOW + HOUR });
+	});
+
+	it('perdido: o tipo pendente que esta checagem não repete', () => {
+		expect(lostAlertAfter({ pendingAlert: null, lostAlert: null }, [])).toBeUndefined();
+		expect(lostAlertAfter({ pendingAlert: restock, lostAlert: null }, [])).toEqual(restock);
+		expect(lostAlertAfter({ pendingAlert: restock, lostAlert: null }, ['price_drop'])).toEqual(restock);
+		const two = { types: ['price_drop' as const, 'target_price' as const], since: NOW };
+		expect(lostAlertAfter({ pendingAlert: two, lostAlert: null }, ['price_drop'])).toEqual({ types: ['target_price'], since: NOW });
+		expect(lostAlertAfter({ pendingAlert: two, lostAlert: null }, ['price_drop', 'target_price'])).toBeUndefined();
+	});
+
+	it('com reposição na mensagem, nada se perde: ela já conta a situação inteira', () => {
+		const pendingAlert = { types: ['restock' as const, 'low_stock' as const], since: NOW };
+		expect(lostAlertAfter({ pendingAlert, lostAlert: null }, ['restock'])).toBeUndefined();
+	});
+
+	it('soma com o que a conferência ainda não contou, sem repetir, com a hora mais antiga', () => {
+		const lostAlert = { types: ['restock' as const], since: NOW - HOUR };
+		const pendingAlert = { types: ['restock' as const, 'price_drop' as const], since: NOW };
+		expect(lostAlertAfter({ pendingAlert, lostAlert }, [])).toEqual({ types: ['restock', 'price_drop'], since: NOW - HOUR });
 	});
 });
 

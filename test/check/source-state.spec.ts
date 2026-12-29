@@ -140,9 +140,12 @@ describe('toSourceState com vários tamanhos', () => {
 	// Tudo esgotado; P R$ 200,00, GG R$ 225,16.
 	const precos = parseNuvemshop(nuvemshopPrecos);
 
-	it('fica disponível se qualquer um estiver, com o estoque dos que dá para comprar', () => {
+	it('fica disponível se qualquer um estiver, com o maior estoque entre os que dá para comprar', () => {
 		expect(toSourceState(produto, 'GG|XG')).toMatchObject({ available: true, stock: 1, availableSizes: ['GG'] });
-		expect(toSourceState(produto, 'P|M')).toMatchObject({ available: true, stock: 5, availableSizes: ['P', 'M'] });
+		expect(toSourceState(produto, 'P|M')).toMatchObject({ available: true, stock: 3, availableSizes: ['P', 'M'] });
+		// Um deles sem o número: não dá para saber qual é o maior.
+		const unknown = produto.sizes.map((s) => (s.label === 'M' ? { label: 'M', available: true } : s));
+		expect(toSourceState({ ...produto, sizes: unknown }, 'P|M')).toMatchObject({ available: true, stock: null });
 	});
 
 	it('todos esgotados: indisponível, sem tamanho com estoque', () => {

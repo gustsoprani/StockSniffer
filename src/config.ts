@@ -118,19 +118,11 @@ export const PRICE_DROP_MIN_PERCENT = 3;
  */
 export const PRICE_ANCHOR_WINDOW_MS = 7 * 24 * 60 * MINUTE;
 
-/** Meu tamanho com até estas unidades gera o alerta de estoque baixo. */
+/** Meu tamanho com até estas unidades gera o alerta de estoque baixo. Com vários tamanhos, vale o que tem mais. */
 export const LOW_STOCK_ALERT_THRESHOLD = 2;
 
 /** Falhas seguidas na mesma fonte até o alerta de fonte com problema. */
 export const SOURCE_FAILING_ALERT_AT = 3;
-
-/**
- * Tentativas seguidas bloqueadas na mesma loja, em qualquer fonte dela, até o
- * alerta de loja bloqueando o robô (um por loja, desde a v2.7). O bloqueio
- * costuma ir e voltar ao longo do dia; com a espera crescente até 2 h, 6
- * seguidas dão umas 8 a 9 h sem conseguir checar, e aí vale avisar.
- */
-export const BLOCKED_FAILING_ALERT_AT = 6;
 
 /**
  * Tempo com um dos meus tamanhos fora da página até o aviso de tamanho sumido.
@@ -191,11 +183,12 @@ export const HEALTH_OVERDUE_MS = 60 * MINUTE;
 export const HEALTH_STALE_MS = 12 * 60 * MINUTE;
 
 /**
- * Loja sem leitura há mais que isto entra no aviso da conferência diária. O
- * alerta de loja bloqueada sai uma vez por episódio; este lembra todo dia
- * enquanto o robô não consegue ler a loja.
+ * Loja sem leitura há mais que isto entra no aviso da conferência diária, todo
+ * dia, enquanto o robô não consegue ler ela. É o único aviso de loja que
+ * bloqueia o robô: um por bloqueio era a maior parte das mensagens, e nenhum
+ * pedia ação. A conferência roda uma vez por dia, então o silêncio chega a 36 h.
  */
-export const STORE_UNREAD_ALERT_MS = 24 * 60 * MINUTE;
+export const STORE_UNREAD_ALERT_MS = 12 * 60 * MINUTE;
 
 /** Erro de entrega do webhook mais novo que isto entra no aviso. */
 export const HEALTH_WEBHOOK_ERROR_WINDOW_MS = 24 * 60 * MINUTE;

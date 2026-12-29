@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { checkSource } from '../../src/check/check-source';
 import { checkStore } from '../../src/check/check-store';
 import type { CheckDeps } from '../../src/check/deps';
-import { listActiveAlertTypes } from '../../src/db/alerts';
 import { createProduct } from '../../src/db/products';
 import { createSource, getSource, listDueSources } from '../../src/db/sources';
 import { closeStore, confirmStoreOpen, createStore, getStore, listDueStores } from '../../src/db/stores';
@@ -243,26 +242,22 @@ describe('checkStore: home bloqueando o robô', () => {
 		expect((await getStore(env.DB, store.id))?.nextCheckAt).toBe(NOW + 120 * MINUTE);
 	});
 
-	it('loja fechada: na 6ª tentativa seguida sai um alerta só, que diz que o robô não vê a reabertura', async () => {
+	it('loja fechada: a home que segue bloqueando não gera aviso, e a primeira resposta tira a loja da espera', async () => {
 		const { store } = await seedClosed();
 		const bot = telegram();
 		let at = NOW + 15 * MINUTE;
 		for (let i = 1; i <= 7; i++) {
 			const report = await checkStore(env.DB, store.id, at, { ...deps(bloqueada()), notify: bot.notify });
 			expect(report.storeBlock?.streak).toBe(i);
-			expect(report.alerts).toEqual(i === 6 ? { types: ['store_blocked'] } : undefined);
+			expect(report.alerts).toBeUndefined();
 			at = report.nextCheckAt!;
 		}
-		expect(bot.sent).toHaveLength(1);
-		expect(bot.sent[0].html).toContain('Para o robô, ela está fechada desde 30/11 às 09:00. Confira na loja se já reabriu.');
+		expect(bot.sent).toEqual([]);
 		expect((await getStore(env.DB, store.id))?.status).toBe('closed');
 
-		// A home responde, ainda fechada: a loja sai da espera, e o alerta encerra em silêncio.
 		const report = await checkStore(env.DB, store.id, at, fechada());
 		expect(report).toMatchObject({ verdict: 'closed', change: 'none', storeReleased: true, nextCheckAt: at + 15 * MINUTE });
 		expect(await getStore(env.DB, store.id)).toMatchObject({ blockStreak: 0, blockedUntil: null, lastReadAt: at });
-		expect(await listActiveAlertTypes(env.DB, 'store', store.id)).not.toContain('store_blocked');
-		expect(bot.sent.filter((m) => m.html.includes('bloqueando'))).toHaveLength(1);
 	});
 
 	it('home aberta depois do bloqueio: reabre, sai da espera e as fontes vencem agora', async () => {

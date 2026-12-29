@@ -1,10 +1,4 @@
-import {
-	type AlertReport,
-	sendSourceFailingAlert,
-	sendStoreBlockedAlert,
-	sendStoreClosedAlert,
-	sendStoreReopenedAlert,
-} from '../alerts/send';
+import { type AlertReport, sendSourceFailingAlert, sendStoreClosedAlert, sendStoreReopenedAlert } from '../alerts/send';
 import { listWatchedSources, markSuspectsUnknown } from '../db/sources';
 import { closeStore, confirmStoreOpen, getStore, rescheduleStoreCheck, reopenStore } from '../db/stores';
 import type { HomeReference, Outcome, Source, Store } from '../db/types';
@@ -38,7 +32,7 @@ export interface StoreCheckReport {
 	change: StoreChange;
 	/** Próxima checagem da home; null com a loja aberta e sem suspeita. */
 	nextCheckAt: number | null;
-	/** Alerta de loja fechada, reaberta ou bloqueando o robô mandado, ou que tentou sair. */
+	/** Alerta de loja fechada ou reaberta mandado, ou que tentou sair. */
 	alerts?: AlertReport;
 	/** Links que redirecionam e chegaram às falhas seguidas do alerta: o que saiu, ou tentou sair, de cada um. */
 	failingAlerts?: Array<{ sourceId: number; alerts: AlertReport }>;
@@ -64,13 +58,12 @@ interface StoreVisit {
  * aberta ou só reagenda. Quando a home não mostra a loja aberta, lê também uma
  * peça, e a peça lida vale mais que a home (v2.19). Na loja fechada, home que
  * bloqueia o robô segue a regra de bloqueio da loja (v2.7); na aberta, só a home
- * é adiada. Com `deps.notify`, avisa quando a loja fecha, quando reabre, quando
- * a home da loja fechada segue bloqueando e quando um link que redireciona junta
- * falhas.
+ * é adiada. Com `deps.notify`, avisa quando a loja fecha, quando reabre e quando
+ * um link que redireciona junta falhas.
  */
 export async function checkStore(db: D1Database, storeId: number, now: number, deps: Partial<CheckDeps> = {}): Promise<StoreCheckReport> {
 	const resolved = resolveDeps(deps);
-	const { fetcher, random, notify } = resolved;
+	const { fetcher, random } = resolved;
 	const store = await getStore(db, storeId);
 	if (!store) throw new Error(`loja ${storeId} não existe`);
 	const adapter = getAdapter(store.adapterId);
@@ -113,8 +106,7 @@ export async function checkStore(db: D1Database, storeId: number, now: number, d
 	if (home.verdict === 'blocked' && store.status === 'closed') {
 		const block = await holdStore(db, store, adapter, home.retryAfter, random, now);
 		await rescheduleStoreCheck(db, storeId, block.until, now);
-		const alerts = notify && (await sendStoreBlockedAlert(db, store, { ...block, error: { message: home.reason } }, notify, now));
-		return { ...reading, change: 'none', nextCheckAt: block.until, storeBlock: block, ...(alerts && { alerts }) };
+		return { ...reading, change: 'none', nextCheckAt: block.until, storeBlock: block };
 	}
 	// Na loja aberta, as páginas das peças podem estar respondendo, e são elas que dizem se a loja bloqueia o robô (v2.16).
 	// Pôr a loja em espera aqui faria a home, que vai antes, gastar a visita no fim de cada espera, e as peças nunca seriam

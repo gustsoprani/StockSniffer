@@ -31,6 +31,8 @@ export function source(overrides: Partial<SourceWithStore> = {}): SourceWithStor
 		stock: null,
 		imageUrl: null,
 		notifyAttempts: 0,
+		pendingAlert: null,
+		lostAlert: null,
 		sizeMissingSince: null,
 		suspectCount: 0,
 		jumpSeenAt: null,

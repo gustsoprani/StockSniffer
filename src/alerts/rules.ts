@@ -16,7 +16,7 @@
 import { LOW_STOCK_ALERT_THRESHOLD, PRICE_DROP_MIN_PERCENT, SIZE_MISSING_ALERT_MS } from '../config';
 import type { AlertChanges } from '../db/alerts';
 import type { PriceHistory } from '../db/snapshots';
-import type { AlertType, PriceAnchor, SourceState } from '../db/types';
+import type { AlertType, HeldAlert, PriceAnchor, Source, SourceState } from '../db/types';
 import { joinSizeLabels } from '../lib/size-label';
 
 export interface ReferencePrice {
@@ -32,7 +32,8 @@ export function referencePrice(state: Pick<SourceState, 'priceCents' | 'pixPrice
 export type SourceTrigger =
 	/** `sizes`: na fonte com vários tamanhos, os que voltaram. */
 	| { type: 'restock'; sizes?: string[] }
-	| { type: 'low_stock'; stock: number }
+	/** `perSize`: há mais de um dos meus tamanhos à venda, e `stock` é o do que tem mais. */
+	| { type: 'low_stock'; stock: number; perSize?: true }
 	| { type: 'target_price'; targetCents: number; price: ReferencePrice }
 	/** `fromCents`: a âncora. `promo`: o "De" e o preço do cartão, quando o "De" é maior. */
 	| {
@@ -159,7 +160,8 @@ export function planSourceAlerts({
 	const stock = current.stock;
 	const lowStock = current.available && stock !== null && stock <= LOW_STOCK_ALERT_THRESHOLD;
 	if (lowStock && !active.has('low_stock')) {
-		if (!firstCheck) plan.notify.push({ type: 'low_stock', stock });
+		const perSize = (current.availableSizes?.length ?? 0) > 1;
+		if (!firstCheck) plan.notify.push({ type: 'low_stock', stock, ...(perSize && { perSize }) });
 		plan.open.push({ type: 'low_stock', value: String(stock) });
 	} else if (!lowStock && active.has('low_stock')) {
 		plan.clear.push('low_stock');
@@ -211,4 +213,29 @@ export function planSourceAlerts({
 	if (active.has('source_failing')) plan.clear.push('source_failing');
 	plan.notify.sort((a, b) => TRIGGER_ORDER[a.type] - TRIGGER_ORDER[b.type]);
 	return { ...plan, anchor: nextPriceAnchor(anchor, current, plan.notify.length > 0) };
+}
+
+/** O aviso que fica pendente depois de um envio que falhou. A hora é a da primeira falha, enquanto o motivo for o mesmo. */
+export function pendingAfterFailure(pending: HeldAlert | null, types: AlertType[], now: number): HeldAlert {
+	const same = pending?.types.some((type) => types.includes(type));
+	return { types, since: same ? pending!.since : now };
+}
+
+/**
+ * O aviso que se perdeu nesta checagem, somado ao que a conferência diária
+ * ainda não contou. `types` é o que esta checagem tem a avisar: o tipo pendente
+ * que não está mais ali perdeu o motivo antes de sair. A reposição conta a
+ * situação inteira da peça, então com ela nada se perde.
+ */
+export function lostAlertAfter(
+	{ pendingAlert, lostAlert }: Pick<Source, 'pendingAlert' | 'lostAlert'>,
+	types: readonly AlertType[],
+): HeldAlert | undefined {
+	if (!pendingAlert || types.includes('restock')) return undefined;
+	const gone = pendingAlert.types.filter((type) => !types.includes(type));
+	if (gone.length === 0) return undefined;
+	return {
+		types: [...new Set([...(lostAlert?.types ?? []), ...gone])],
+		since: Math.min(lostAlert?.since ?? pendingAlert.since, pendingAlert.since),
+	};
 }

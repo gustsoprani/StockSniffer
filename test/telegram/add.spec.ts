@@ -585,7 +585,7 @@ describe('/add: tamanho, preço-alvo e cadastro', () => {
 		expect(s.sent[1].html.split('\n')[0]).toBe(`Tamanhos 42, 48: 42 2 unidades · 48 3 unidades · ${PRICES}.`);
 		await s.run('pular');
 
-		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ sizeLabel: '42|48', available: true, stock: 5 });
+		expect(await getSourceByUrl(env.DB, URL_PRODUTO)).toMatchObject({ sizeLabel: '42|48', available: true, stock: 3 });
 		expect(s.sent.at(-1)?.html.split('\n')[2]).toBe('Tamanhos 42, 48 · sem preço-alvo');
 	});
 

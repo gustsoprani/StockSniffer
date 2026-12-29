@@ -207,6 +207,34 @@ describe('healthAlertMessage', () => {
 			{ kind: 'store_unread', storeName: 'Loja F', lastReadAt: NOW - 26 * HOUR, blocked: true, closed: true },
 			{ kind: 'closure_unconfirmed', product: { id: 6, name: 'Bermuda' }, storeName: 'Loja G' },
 			{ kind: 'store_overdue', storeName: 'Loja H', dueAt: NOW - 3 * HOUR },
+			{
+				kind: 'alert_waiting',
+				product: { id: 7, name: 'Boné' },
+				storeName: 'Loja I',
+				alert: { types: ['restock', 'low_stock'], since: NOW - 3 * HOUR },
+				reason: 'closed',
+			},
+			{
+				kind: 'alert_waiting',
+				product: { id: 7, name: 'Boné' },
+				storeName: 'Loja I',
+				alert: { types: ['price_drop'], since: NOW },
+				reason: 'blocked',
+			},
+			{
+				kind: 'alert_waiting',
+				product: { id: 7, name: 'Boné' },
+				storeName: 'Loja I',
+				alert: { types: ['price_drop'], since: NOW },
+				reason: 'failing',
+			},
+			{
+				kind: 'alert_lost',
+				product: { id: 8, name: 'Meia' },
+				storeName: 'Loja J',
+				sourceId: 9,
+				alert: { types: ['restock'], since: NOW - HOUR },
+			},
 		]);
 		expect(message.silent).toBeUndefined();
 		expect(message.html.split('\n')).toEqual([
@@ -221,6 +249,10 @@ describe('healthAlertMessage', () => {
 			'Loja F: sem leitura da loja desde 29/11 às 07:00, bloqueando o robô. Para o robô, ela segue fechada; confira se já reabriu.',
 			'#6 Bermuda (Loja G): o link redireciona, e não consegui confirmar pela página inicial se a loja fechou. Confira na loja.',
 			'Loja H: fechada, com a visita à página inicial atrasada desde 30/11 às 06:00. Confira se já reabriu.',
+			'#7 Boné (Loja I): o aviso de 30/11 às 06:00 (reposição, estoque baixo) não saiu, e a loja está fechada. O robô tenta de novo na próxima leitura da peça.',
+			'#7 Boné (Loja I): o aviso de 30/11 às 09:00 (queda de preço) não saiu, e a loja está bloqueando o robô. O robô tenta de novo na próxima leitura da peça.',
+			'#7 Boné (Loja I): o aviso de 30/11 às 09:00 (queda de preço) não saiu, e a página da peça está com falha. O robô tenta de novo na próxima leitura da peça.',
+			'#8 Meia (Loja J): o aviso de 30/11 às 08:00 (reposição) não saiu a tempo, e o motivo dele já passou. Confira a peça na loja.',
 			'',
 			'A conferência roda de novo amanhã.',
 		]);

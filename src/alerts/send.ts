@@ -3,21 +3,13 @@
  * gravação: se o Telegram falhar, nada é dado como avisado e a próxima
  * checagem tenta de novo.
  */
-import { BLOCKED_FAILING_ALERT_AT, SOURCE_FAILING_ALERT_AT } from '../config';
-import { type AlertChanges, clearAlert, listActiveAlertTypes, openAlert } from '../db/alerts';
+import { SOURCE_FAILING_ALERT_AT } from '../config';
+import { type AlertChanges, clearAlert, getActiveAlert, listActiveAlertTypes, openAlert } from '../db/alerts';
 import { getProduct } from '../db/products';
 import { getPriceHistory } from '../db/snapshots';
-import { countWatchedSources } from '../db/sources';
 import type { AlertType, LastError, PriceAnchor, Product, Source, SourceState, Store } from '../db/types';
 import { type Notifier, TelegramError, type TelegramMessage } from '../telegram/client';
-import {
-	type SourceFailureOutcome,
-	sourceAlertMessage,
-	sourceFailingMessage,
-	storeBlockedMessage,
-	storeClosedMessage,
-	storeReopenedMessage,
-} from './messages';
+import { type SourceFailureOutcome, sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from './messages';
 import { type MissingSizes, type NewBaseline, planSourceAlerts } from './rules';
 
 /** O que uma checagem mandou, ou tentou mandar, para o Telegram. */
@@ -138,28 +130,6 @@ export async function sendSourceFailingAlert(
 	return report;
 }
 
-/**
- * Loja que bloqueou o robô em BLOCKED_FAILING_ALERT_AT tentativas seguidas, sem
- * alerta ativo. Se a mensagem não sair, a próxima tentativa bloqueada manda de
- * novo. O alerta encerra quando a loja responde sem bloquear.
- */
-export async function sendStoreBlockedAlert(
-	db: D1Database,
-	store: Pick<Store, 'id' | 'name' | 'domain' | 'lastReadAt' | 'status' | 'statusSince'>,
-	block: { streak: number; until: number; error: LastError },
-	notify: Notifier,
-	now: number,
-): Promise<AlertReport | undefined> {
-	if (block.streak < BLOCKED_FAILING_ALERT_AT) return undefined;
-	if ((await listActiveAlertTypes(db, 'store', store.id)).has('store_blocked')) return undefined;
-	const waiting = await countWatchedSources(db, store.id);
-	const closedSince = store.status === 'closed' ? store.statusSince : null;
-	const message = storeBlockedMessage(store, { ...block, waiting, lastReadAt: store.lastReadAt, closedSince });
-	const report = await deliver(notify, message, ['store_blocked']);
-	if (!report.error) await openAlert(db, { subjectType: 'store', subjectId: store.id, type: 'store_blocked' }, block.error.message, now);
-	return report;
-}
-
 /** Loja fechada sem alerta ativo. Se a mensagem não sair, a próxima checagem da home (15 min) tenta de novo. */
 export async function sendStoreClosedAlert(
 	db: D1Database,
@@ -175,9 +145,9 @@ export async function sendStoreClosedAlert(
 }
 
 /**
- * A loja reabriu: encerra o alerta de loja fechada e avisa. É o único alerta
- * que se perde se o Telegram falhar; as fontes, checadas logo em seguida,
- * mandam os delas normalmente.
+ * A loja reabriu: avisa e, se a mensagem saiu, encerra o alerta de loja
+ * fechada. Se ela não sair, o alerta ativo de uma loja aberta é o que mostra
+ * que o aviso ainda falta (`resendStoreReopenedAlert`).
  */
 export async function sendStoreReopenedAlert(
 	db: D1Database,
@@ -186,6 +156,35 @@ export async function sendStoreReopenedAlert(
 	notify: Notifier,
 	now: number,
 ): Promise<AlertReport> {
-	await clearAlert(db, { subjectType: 'store', subjectId: store.id, type: 'store_closed' }, now);
-	return deliver(notify, storeReopenedMessage(store, now - closedSince), ['store_reopened']);
+	return deliverReopened(db, store, { closedForMs: now - closedSince, reopenedAt: now }, notify, now);
+}
+
+/**
+ * O aviso de reabertura que não saiu na hora. Quem tenta de novo é a checagem
+ * das peças, que vencem todas na reabertura. Sem aviso faltando, não faz nada.
+ */
+export async function resendStoreReopenedAlert(
+	db: D1Database,
+	store: Pick<Store, 'id' | 'name' | 'domain' | 'status' | 'statusSince'>,
+	notify: Notifier,
+	now: number,
+): Promise<AlertReport | undefined> {
+	if (store.status !== 'open') return undefined;
+	const closed = await getActiveAlert(db, { subjectType: 'store', subjectId: store.id, type: 'store_closed' });
+	if (!closed) return undefined;
+	// A reabertura já trocou o `statusSince`; a hora do fechamento que sobrou é a do aviso dele.
+	const reopenedAt = store.statusSince;
+	return deliverReopened(db, store, { closedForMs: reopenedAt - closed.sentAt, reopenedAt, late: true }, notify, now);
+}
+
+async function deliverReopened(
+	db: D1Database,
+	store: Pick<Store, 'id' | 'name' | 'domain'>,
+	reopening: Parameters<typeof storeReopenedMessage>[1],
+	notify: Notifier,
+	now: number,
+): Promise<AlertReport> {
+	const report = await deliver(notify, storeReopenedMessage(store, reopening), ['store_reopened']);
+	if (!report.error) await clearAlert(db, { subjectType: 'store', subjectId: store.id, type: 'store_closed' }, now);
+	return report;
 }

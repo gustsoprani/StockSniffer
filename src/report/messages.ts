@@ -2,11 +2,11 @@
 import { escapeHtml } from '../alerts/messages';
 import { referencePrice } from '../alerts/rules';
 import type { SourceWithStore } from '../db/sources';
-import type { Product, Snapshot } from '../db/types';
+import type { HeldAlert, Product, Snapshot } from '../db/types';
 import { formatBrl } from '../lib/money';
 import { dayOfMonthInSaoPaulo, formatDate, formatDateTime } from '../lib/time';
 import type { TelegramMessage } from '../telegram/client';
-import { MESSAGE_MAX_LENGTH, OUTCOME_LABELS, activeBlock } from '../telegram/views';
+import { ALERT_LABELS, MESSAGE_MAX_LENGTH, OUTCOME_LABELS, activeBlock } from '../telegram/views';
 import type { HealthProblem } from './health';
 
 /** Aviso com som: só sai quando a conferência diária acha problema. */
@@ -121,6 +121,10 @@ function problemLine(problem: HealthProblem): string {
 		}
 		case 'undelivered':
 			return `${productRef(problem.product)} (${escapeHtml(problem.storeName)}): o alerta não saiu em ${problem.attempts} checagens seguidas; o motivo está no log.`;
+		case 'alert_waiting':
+			return `${productRef(problem.product)} (${escapeHtml(problem.storeName)}): ${heldAlertText(problem.alert)} não saiu, e ${WAITING_REASONS[problem.reason]}. O robô tenta de novo na próxima leitura da peça.`;
+		case 'alert_lost':
+			return `${productRef(problem.product)} (${escapeHtml(problem.storeName)}): ${heldAlertText(problem.alert)} não saiu a tempo, e o motivo dele já passou. Confira a peça na loja.`;
 		case 'store_unread': {
 			const reason = problem.blocked ? ', bloqueando o robô' : '';
 			const advice = problem.closed ? 'Para o robô, ela segue fechada; confira se já reabriu.' : 'Confira as peças dela na loja.';
@@ -140,6 +144,17 @@ function problemLine(problem: HealthProblem): string {
 		case 'webhook_unknown':
 			return `Não consegui consultar o webhook do Telegram: ${escapeHtml(problem.error)}`;
 	}
+}
+
+/** Por que o alerta que não saiu está parado. */
+const WAITING_REASONS: Record<Extract<HealthProblem, { kind: 'alert_waiting' }>['reason'], string> = {
+	closed: 'a loja está fechada',
+	blocked: 'a loja está bloqueando o robô',
+	failing: 'a página da peça está com falha',
+};
+
+function heldAlertText({ types, since }: HeldAlert): string {
+	return `o aviso de ${formatDateTime(since)} (${types.map((type) => ALERT_LABELS[type]).join(', ')})`;
 }
 
 function productRef(product: Pick<Product, 'id' | 'name'>): string {

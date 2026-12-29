@@ -211,6 +211,36 @@ describe('notifierFromEnv', () => {
 	});
 });
 
+describe('robô de teste', () => {
+	const secrets = { TELEGRAM_TOKEN: TOKEN, TELEGRAM_CHAT_ID: '42' };
+
+	it('com DEV_ROUTES=1, o texto, a legenda e a edição começam com [teste]', async () => {
+		const { fetcher, calls } = fakeFetch({ sendMessage: ok, sendPhoto: ok, editMessageText: ok });
+		vi.spyOn(globalThis, 'fetch').mockImplementation(fetcher);
+		const bot = botFromEnv({ ...secrets, DEV_ROUTES: '1' });
+		await bot.send({ html: '<b>Calça</b>' });
+		await bot.send({ html: '<b>Calça</b>', photoUrl: PHOTO });
+		await bot.editText(77, { html: '<b>Calça</b>' });
+		expect(calls.map((c) => c.body.text ?? c.body.caption)).toEqual(Array(3).fill('[teste] <b>Calça</b>'));
+	});
+
+	it('a marca conta no limite da legenda', async () => {
+		const { fetcher, calls } = fakeFetch({ sendMessage: ok, sendPhoto: ok });
+		await telegramNotifier({ token: TOKEN, chatId: '42', fetcher, testing: true })({
+			html: 'a'.repeat(CAPTION_MAX_LENGTH),
+			photoUrl: PHOTO,
+		});
+		expect(calls.map((c) => c.method)).toEqual(['sendMessage']);
+	});
+
+	it.each([['0'], [undefined]])('com DEV_ROUTES=%s, a mensagem sai sem a marca', async (devRoutes) => {
+		const { fetcher, calls } = fakeFetch({ sendMessage: ok });
+		vi.spyOn(globalThis, 'fetch').mockImplementation(fetcher);
+		await botFromEnv({ ...secrets, DEV_ROUTES: devRoutes }).send({ html: 'oi' });
+		expect(calls[0].body.text).toBe('oi');
+	});
+});
+
 describe('telegramBot', () => {
 	it('answerCallback responde ao clique, com ou sem texto', async () => {
 		const { fetcher, calls } = fakeFetch({ answerCallbackQuery: ok });

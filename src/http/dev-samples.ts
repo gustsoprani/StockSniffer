@@ -2,13 +2,7 @@
  * Mensagens de exemplo da rota POST /dev/telegram: uma de cada tipo de alerta,
  * com dados fictícios, montadas pelas mesmas funções dos alertas de verdade.
  */
-import {
-	sourceAlertMessage,
-	sourceFailingMessage,
-	storeBlockedMessage,
-	storeClosedMessage,
-	storeReopenedMessage,
-} from '../alerts/messages';
+import { sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from '../alerts/messages';
 import type { NewBaseline } from '../alerts/rules';
 import { suspectReading } from '../check/reading-checks';
 import type { SourceWithStore } from '../db/sources';
@@ -51,6 +45,8 @@ function sampleView(now: number, id: number, name: string, photo: string | null,
 		stock: 2,
 		imageUrl: photo,
 		notifyAttempts: 0,
+		pendingAlert: null,
+		lostAlert: null,
 		sizeMissingSince: null,
 		suspectCount: 0,
 		jumpSeenAt: null,
@@ -136,15 +132,8 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 			},
 			failCount: 3,
 		}),
-		storeBlockedMessage(store, {
-			streak: 6,
-			until: now + 2 * HOUR,
-			error: { message: 'HTTP 429' },
-			waiting: 2,
-			lastReadAt: now - 9 * HOUR,
-		}),
 		storeClosedMessage(store, { closedUrl: 'https://example.com/password', since: now - 2 * HOUR }),
-		storeReopenedMessage(store, 3 * HOUR + 20 * 60 * 1000),
+		storeReopenedMessage(store, { closedForMs: 3 * HOUR + 20 * 60 * 1000, reopenedAt: now }),
 		// Fonte com dois tamanhos: o alerta mostra cada um com o seu estoque (v2.12).
 		sourceAlertMessage(
 			{ ...ctx, source: { ...ctx.source, sizeLabel: 'M|G' } },
