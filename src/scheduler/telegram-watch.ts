@@ -1,10 +1,12 @@
 /**
- * Lembra que o Telegram deixou de aceitar uma mensagem, para o sinal de vida
- * contar ao vigia externo: com o Telegram fora, nenhum aviso do robô chega. Fica
- * no armazenamento do Durable Object, porque a falha precisa durar entre um
- * minuto e outro do Cron.
+ * Lembra que o Telegram deixou de aceitar uma mensagem e que a conferência
+ * diária ainda não saiu, para o robô tentar de novo e o sinal de vida contar ao
+ * vigia externo: com o Telegram fora, nenhum aviso do robô chega. Fica no
+ * armazenamento do Durable Object, porque a falha precisa durar entre um minuto
+ * e outro do Cron.
  */
 import { TELEGRAM_RETRY_MS } from '../config';
+import { errorMessage } from '../lib/error';
 import type { DailyReport } from '../report/run';
 import type { Notifier } from '../telegram/client';
 
@@ -21,6 +23,8 @@ interface Outage {
 
 interface UnsentDaily {
 	kind: NonNullable<DailyReport['unsent']>;
+	/** A primeira tentativa. */
+	since: number;
 	triedAt: number;
 }
 
@@ -53,10 +57,26 @@ export class TelegramWatch {
 		return this.storage.get<UnsentDaily>(UNSENT_DAILY);
 	}
 
-	/** Guarda a mensagem diária que não saiu, ou esquece a anterior quando esta saiu ou não havia o que mandar. */
-	async dailyDone({ unsent }: DailyReport, now: number): Promise<void> {
-		if (unsent) await this.storage.put<UnsentDaily>(UNSENT_DAILY, { kind: unsent, triedAt: now });
-		else if (await this.unsentDaily()) await this.storage.delete(UNSENT_DAILY);
+	/**
+	 * A conferência diária vai começar: já fica anotada como não feita. Assim ela é
+	 * tentada de novo também se um erro ou um corte no meio parar tudo antes do envio.
+	 */
+	async dailyStarted(kind: UnsentDaily['kind'], now: number): Promise<void> {
+		await this.record(async () => {
+			const before = await this.unsentDaily();
+			await this.storage.put<UnsentDaily>(UNSENT_DAILY, { kind, since: before?.since ?? now, triedAt: now });
+		});
+	}
+
+	/** A mensagem diária saiu, ou não havia o que mandar: apaga a anotação do `dailyStarted`. */
+	async dailyDone({ unsent }: DailyReport): Promise<void> {
+		if (!unsent) await this.record(async () => void (await this.storage.delete(UNSENT_DAILY)));
+	}
+
+	/** A conferência diária já falhou mais de uma vez. */
+	async dailyStuck(): Promise<boolean> {
+		const unsent = await this.unsentDaily();
+		return unsent !== undefined && unsent.triedAt > unsent.since;
 	}
 
 	/** Uma falha ao anotar não pode mudar o resultado do envio: a mensagem que saiu seria mandada de novo. */
@@ -64,12 +84,12 @@ export class TelegramWatch {
 		try {
 			await write();
 		} catch (e) {
-			console.error({ message: 'situação do Telegram não foi gravada', error: e instanceof Error ? e.message : String(e) });
+			console.error({ message: 'situação do Telegram não foi gravada', error: errorMessage(e) });
 		}
 	}
 }
 
 /** Já passou tempo bastante desde a última tentativa. */
-export function retryDue(last: { triedAt: number } | undefined, now: number): boolean {
-	return last !== undefined && now - last.triedAt >= TELEGRAM_RETRY_MS;
+export function retryDue(last: { triedAt: number }, now: number): boolean {
+	return now - last.triedAt >= TELEGRAM_RETRY_MS;
 }

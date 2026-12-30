@@ -1,4 +1,5 @@
 /** O que os comandos e o fluxo do /add recebem, e as ajudas de resposta que os dois usam. */
+import { errorMessage } from '../lib/error';
 import type { CheckerApi } from '../scheduler/checker';
 import type { InlineButton, TelegramBot, TelegramMessage } from './client';
 
@@ -44,8 +45,4 @@ export async function editTextOrSend(bot: TelegramBot, messageId: number, messag
 		console.warn({ message: 'não deu para editar a mensagem', messageId, error: errorMessage(e) });
 		await bot.send(message);
 	}
-}
-
-export function errorMessage(e: unknown): string {
-	return e instanceof Error ? e.message : String(e);
 }

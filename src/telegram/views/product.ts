@@ -205,8 +205,8 @@ export function historyMessage(product: Product, histories: readonly SourceHisto
 		lines.push('', name);
 		blocks.push(paragraph(name));
 		const periods = historyPeriods(snapshots, source.sizeLabel);
-		// Pausada, com a loja fechada ou falhando, a peça não está sendo lida, e o último registro não diz como ela está agora.
-		const readNow = isScheduled(product, source) && source.failCount === 0;
+		// Pausada, com a loja fechada ou sem a última leitura, o último registro não diz como a peça está agora.
+		const readNow = isScheduled(product, source) && source.lastOutcome === 'ok';
 		const shown = periods.slice(0, HISTORY_MAX_PERIODS).map((period, i) => ({
 			...period,
 			// O período mais antigo da leitura pode ter começado antes dela.

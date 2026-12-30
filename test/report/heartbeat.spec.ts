@@ -22,8 +22,8 @@ afterEach(() => {
 });
 
 /** A conferência anterior não tinha falha, ou já tinha. */
-const FIRST = { failedBefore: false, telegramDown: false };
-const AGAIN = { failedBefore: true, telegramDown: false };
+const FIRST = { failedBefore: false, telegramDown: false, dailyStuck: false };
+const AGAIN = { ...FIRST, failedBefore: true };
 
 const watched = { DB: env.DB, HEALTHCHECK_URL: WATCHER };
 
@@ -48,9 +48,17 @@ describe('heartbeatFailures', () => {
 			{ kind: 'stale', product, storeName: 'Loja secreta', lastCheckedAt: NOW },
 			{ kind: 'store_overdue', storeName: 'Loja secreta', dueAt: NOW },
 			{ kind: 'undelivered', product, storeName: 'Loja secreta', attempts: 5 },
+			{ kind: 'source_error', product, storeName: 'Loja secreta', failCount: 3 },
+			{ kind: 'store_error', storeName: 'Loja secreta', errorStreak: 3 },
 		];
 		const failures = heartbeatFailures(problems);
-		expect(failures).toEqual(['link sem checagem: 2', 'loja fechada sem visita: 1', 'link com alerta que não saiu: 1']);
+		expect(failures).toEqual([
+			'link sem checagem: 2',
+			'loja fechada sem visita: 1',
+			'link com alerta que não saiu: 1',
+			'link com erro do robô: 1',
+			'loja com erro do robô: 1',
+		]);
 		expect(failures.join()).not.toMatch(/secreta/);
 	});
 
@@ -116,6 +124,12 @@ describe('sendHeartbeat', () => {
 			{ url: WATCHER, body },
 			{ url: `${WATCHER}/fail`, body },
 		]);
+	});
+
+	it('conferência diária que já falhou mais de uma vez vira falha', async () => {
+		await seed(env.DB);
+		await sendHeartbeat(watched, NOW, { ...AGAIN, dailyStuck: true });
+		expect(pings()).toEqual([{ url: `${WATCHER}/fail`, body: 'a conferência diária não saiu' }]);
 	});
 
 	it.each([

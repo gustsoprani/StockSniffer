@@ -17,6 +17,7 @@ import { listSourcesWithStore, listStoreSources } from '../db/sources';
 import { getStoreByDomain, reopenStore } from '../db/stores';
 import type { Source, Store } from '../db/types';
 import { normalizeDomain } from '../lib/domain';
+import { errorMessage } from '../lib/error';
 import { parsePriceInput } from '../lib/money';
 import { isOneSizeLabel, joinSizeLabels } from '../lib/size-label';
 import { formatDateTime } from '../lib/time';
@@ -25,7 +26,7 @@ import { getAdapter } from '../stores/registry';
 import type { ProductSnapshot } from '../stores/types';
 import { type CallbackAction, openStoreButton, retryAddButton } from './callbacks';
 import type { TelegramMessage } from './client';
-import { type BotContext, type Reply, editButtons, errorMessage, sendAll, toList } from './context';
+import { type BotContext, type Reply, editButtons, sendAll, toList } from './context';
 import { newToken, sizesInText, toggleIndex } from './size-input';
 import type { BotUpdate } from './update';
 import {

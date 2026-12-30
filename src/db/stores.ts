@@ -18,6 +18,7 @@ interface StoreRow {
 	block_streak: number;
 	blocked_until: number | null;
 	last_read_at: number | null;
+	error_streak: number;
 	created_at: number;
 }
 
@@ -39,6 +40,7 @@ function toStore(row: StoreRow): Store {
 		blockStreak: row.block_streak,
 		blockedUntil: row.blocked_until,
 		lastReadAt: row.last_read_at,
+		errorStreak: row.error_streak,
 		createdAt: row.created_at,
 	};
 }
@@ -157,6 +159,57 @@ export async function confirmStoreOpen(db: D1Database, storeId: number, home: Ho
 /** Loja que continua fechada, ou home que não deu para avaliar: só marca a próxima checagem da home. */
 export async function rescheduleStoreCheck(db: D1Database, storeId: number, nextCheckAt: number, now: number): Promise<void> {
 	await db.prepare('UPDATE stores SET next_check_at = ?, last_checked_at = ? WHERE id = ?').bind(nextCheckAt, now, storeId).run();
+}
+
+/**
+ * A visita à loja parou num erro do robô: soma um, grava a hora e marca a
+ * próxima. Na primeira vez, fica a que já estava marcada, que costuma ser a
+ * reserva de poucos minutos: um erro passageiro não pode atrasar a reabertura.
+ * Da segunda em diante, vale `retryAt`.
+ */
+export async function countStoreError(db: D1Database, storeId: number, retryAt: number, now: number): Promise<void> {
+	await db
+		.prepare(
+			`UPDATE stores SET error_streak = error_streak + 1, last_checked_at = ?1,
+			   next_check_at = CASE WHEN error_streak = 0 AND next_check_at > ?1 THEN next_check_at ELSE ?2 END
+			 WHERE id = ?3`,
+		)
+		.bind(now, retryAt, storeId)
+		.run();
+}
+
+/** Uma visita à loja terminou: acaba a sequência de erros do robô. */
+export async function clearStoreErrors(db: D1Database, storeId: number): Promise<void> {
+	await db.prepare('UPDATE stores SET error_streak = 0 WHERE id = ?').bind(storeId).run();
+}
+
+/** Loja que bloqueia o robô há tempo demais, com quantas peças ela deixa sem vigia. */
+export interface LongBlockedStore extends Pick<Store, 'id' | 'name' | 'domain' | 'status'> {
+	lastReadAt: number;
+	productCount: number;
+}
+
+/**
+ * Lojas monitoradas que bloqueiam o robô e não têm nenhuma leitura desde antes
+ * de `before`, sem um aviso disso ativo.
+ */
+export async function listLongBlockedStores(db: D1Database, before: number): Promise<LongBlockedStore[]> {
+	const { results } = await db
+		.prepare(
+			`SELECT st.id, st.name, st.domain, st.status, st.last_read_at AS lastReadAt, COUNT(DISTINCT s.product_id) AS productCount
+			 FROM stores st
+			 JOIN sources s ON s.store_id = st.id AND s.active = 1
+			 JOIN products p ON p.id = s.product_id AND p.active = 1
+			 WHERE st.block_streak > 0 AND st.last_read_at < ?
+			   AND NOT EXISTS (
+			     SELECT 1 FROM alerts a
+			     WHERE a.subject_type = 'store' AND a.subject_id = st.id AND a.type = 'store_blocked' AND a.cleared_at IS NULL
+			   )
+			 GROUP BY st.id ORDER BY st.id`,
+		)
+		.bind(before)
+		.all<LongBlockedStore>();
+	return results;
 }
 
 /**

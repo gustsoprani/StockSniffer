@@ -3,13 +3,14 @@ import type { StoreCheckReport } from '../check/check-store';
 import { DUE_CANDIDATES_LIMIT, RESERVATION_MS, SOURCES_PER_RUN } from '../config';
 import { listDueSources, reserveSources } from '../db/sources';
 import { listDueStores, reserveStores } from '../db/stores';
+import { errorMessage } from '../lib/error';
 import { pickSources } from './select';
 
 export interface RunReport {
 	/** Checagens da home. */
 	stores: StoreCheckReport[];
 	checked: CheckReport[];
-	/** Checagens que lançaram erro (bug). A fonte ou loja continua reservada e volta à fila depois de RESERVATION_MS. */
+	/** Checagens que pararam num erro do robô. Quem conta e marca a próxima é o `check/robot-error.ts`. */
 	errors: Array<{ subject: 'source' | 'store'; id: number; message: string }>;
 }
 
@@ -43,8 +44,7 @@ export async function runDueChecks(db: D1Database, now: number, visits: Visits):
 	);
 
 	const report: RunReport = { stores: [], checked: [], errors: [] };
-	const fail = (subject: 'source' | 'store', id: number, e: unknown) =>
-		report.errors.push({ subject, id, message: e instanceof Error ? e.message : String(e) });
+	const fail = (subject: 'source' | 'store', id: number, e: unknown) => report.errors.push({ subject, id, message: errorMessage(e) });
 
 	for (const id of storeIds) {
 		try {

@@ -3,8 +3,8 @@
  * mensagem e cada clique em botão para cá, com o header do secret registrado
  * no setWebhook.
  */
+import { errorMessage } from '../lib/error';
 import type { CheckerApi } from '../scheduler/checker';
-import { errorMessage } from '../telegram/context';
 import { parseUpdate } from '../telegram/update';
 import { MIN_SECRET_LENGTH, safeEqual } from './auth';
 

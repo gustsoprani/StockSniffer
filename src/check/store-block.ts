@@ -33,8 +33,8 @@ export async function holdStore(
 
 /**
  * A loja respondeu sem bloquear: grava a hora da leitura, tira a loja da
- * espera e encerra o alerta de bloqueio que uma versão antiga do robô tenha
- * deixado aberto. Devolve true se ela estava bloqueando.
+ * espera e encerra o aviso de que ela está bloqueando há horas, para o próximo
+ * episódio avisar de novo. Devolve true se ela estava bloqueando.
  */
 export async function recordStoreRead(db: D1Database, store: Store, now: number): Promise<boolean> {
 	await markStoreRead(db, store.id, now);

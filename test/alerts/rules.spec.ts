@@ -128,6 +128,9 @@ describe('planSourceAlerts', () => {
 		it('destaca só quando é o menor desde o início', () => {
 			const history = lowest(25000, 30000);
 			expect(plan({ current: state({ pixPriceCents: 26000 }), history }).notify).toMatchObject([{ lowestEver: false }]);
+			// Voltar ao menor preço que já houve não é um recorde.
+			expect(plan({ current: state({ pixPriceCents: 25000 }), history }).notify).toMatchObject([{ lowestEver: false }]);
+			expect(plan({ current: state({ pixPriceCents: 24999 }), history }).notify).toMatchObject([{ lowestEver: true }]);
 		});
 
 		it('compara Pix com Pix e cartão com cartão', () => {

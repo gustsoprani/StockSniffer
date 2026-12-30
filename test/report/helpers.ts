@@ -35,6 +35,7 @@ export function source(overrides: Partial<SourceWithStore> = {}): SourceWithStor
 		lostAlert: null,
 		sizeMissingSince: null,
 		suspectCount: 0,
+		suspectVariantIds: null,
 		jumpSeenAt: null,
 		jumpSeenValue: null,
 		anchorPixCents: null,
@@ -53,6 +54,7 @@ export function source(overrides: Partial<SourceWithStore> = {}): SourceWithStor
 			lastReadAt: null,
 			lastCheckedAt: null,
 			homeCheckedAt: null,
+			errorStreak: 0,
 		},
 		...overrides,
 	};

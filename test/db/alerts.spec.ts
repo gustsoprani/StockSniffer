@@ -1,6 +1,14 @@
 import { env } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
-import { type AlertKey, applyAlertChanges, clearAlert, getActiveAlert, listActiveAlertTypes, openAlert } from '../../src/db/alerts';
+import { describe, expect, it, vi } from 'vitest';
+import {
+	type AlertKey,
+	applyAlertChanges,
+	clearAlert,
+	getActiveAlert,
+	listActiveAlertTypes,
+	listActiveSourceAlerts,
+	openAlert,
+} from '../../src/db/alerts';
 import { NOW } from './helpers';
 
 const restock: AlertKey = { subjectType: 'source', subjectId: 1, type: 'restock' };
@@ -58,6 +66,26 @@ describe('listActiveAlertTypes e applyAlertChanges', () => {
 		await applyAlertChanges(env.DB, subject, { open: [], clear: ['low_stock'] }, NOW + 2);
 		expect(await listActiveAlertTypes(env.DB, 'source', 1)).toEqual(new Set(['target_price']));
 		expect(await listActiveAlertTypes(env.DB, 'source', 2)).toEqual(new Set());
+	});
+
+	it('tipo que este código não conhece fica de fora, com o erro no log', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		await env.DB.prepare(
+			`INSERT INTO alerts (subject_type, subject_id, type, sent_at) VALUES ('source', 1, 'banana', 0), ('source', 1, 'restock', 0)`,
+		).run();
+		expect(await listActiveAlertTypes(env.DB, 'source', 1)).toEqual(new Set(['restock']));
+		expect(error).toHaveBeenCalledExactlyOnceWith({ message: 'valor desconhecido no banco', column: 'alerts.type', value: 'banana' });
+		error.mockRestore();
+	});
+
+	it('listActiveSourceAlerts: desde quando cada fonte tem o alerta, sem os encerrados e sem os da loja', async () => {
+		const failing = (subjectId: number) => ({ subjectType: 'source', subjectId, type: 'source_failing' }) as const;
+		await openAlert(env.DB, failing(1), null, NOW);
+		await openAlert(env.DB, failing(2), null, NOW + 1);
+		await clearAlert(env.DB, failing(2), NOW + 2);
+		await openAlert(env.DB, { ...failing(3), subjectType: 'store' }, null, NOW);
+		await openAlert(env.DB, { ...failing(1), type: 'low_stock' }, null, NOW + 3);
+		expect(await listActiveSourceAlerts(env.DB, 'source_failing')).toEqual(new Map([[1, NOW]]));
 	});
 
 	it('sem mudanças, não vai ao banco', async () => {

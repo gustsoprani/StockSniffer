@@ -10,7 +10,7 @@ import { blockStore, getStore } from '../../src/db/stores';
 import type { PageFetcher } from '../../src/fetcher';
 import { type BotContext, handleUpdate } from '../../src/telegram/commands';
 import type { InlineButton } from '../../src/telegram/client';
-import type { Snapshot } from '../../src/db/types';
+import type { Outcome, Snapshot } from '../../src/db/types';
 import { HISTORY_READ_LIMIT } from '../../src/telegram/product-actions';
 import { historyMessage } from '../../src/telegram/views/product';
 import { NOW, createProduct, createSource, seed } from '../db/helpers';
@@ -773,6 +773,12 @@ describe('/historico', () => {
 					],
 				});
 			}
+			await setOutcome(sourceId, 'ok');
+		}
+
+		/** O resultado da última checagem. */
+		async function setOutcome(sourceId: number, outcome: Outcome) {
+			await env.DB.prepare('UPDATE sources SET last_outcome = ? WHERE id = ?').bind(outcome, sourceId).run();
 		}
 
 		async function periodLines(productId: number): Promise<string[]> {
@@ -824,9 +830,13 @@ describe('/historico', () => {
 			await setProductActive(env.DB, product.id, true, NOW);
 			expect(await periodLines(product.id)).toEqual(current);
 
-			await env.DB.prepare('UPDATE sources SET fail_count = 1 WHERE id = ?').bind(source.id).run();
-			expect(await periodLines(product.id)).toEqual(known);
-			await env.DB.prepare('UPDATE sources SET fail_count = 0 WHERE id = ?').bind(source.id).run();
+			// A leitura suspeita não conta como falha, mas também não diz como a peça está.
+			for (const outcome of ['network_error', 'suspect', 'blocked'] as const) {
+				await setOutcome(source.id, outcome);
+				expect(await periodLines(product.id)).toEqual(known);
+			}
+			await setOutcome(source.id, 'ok');
+			expect(await periodLines(product.id)).toEqual(current);
 
 			await closeStore(store.id, NOW);
 			expect(await periodLines(product.id)).toEqual(known);
@@ -876,6 +886,7 @@ describe('/historico', () => {
 
 		async function history(snapshots: Snapshot[], name = 'Calça de teste') {
 			const { product, source } = await seed(env.DB);
+			await env.DB.prepare("UPDATE sources SET last_outcome = 'ok'").run();
 			const [loaded] = await listSourcesWithStore(env.DB, product.id);
 			expect(loaded.id).toBe(source.id);
 			const lowest = { lowestPixCents: null, lowestCardCents: 120000, recentPixCents: null, recentCardCents: null };

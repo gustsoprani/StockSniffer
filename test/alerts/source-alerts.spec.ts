@@ -2,8 +2,9 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { checkSource } from '../../src/check/check-source';
 import type { CheckDeps } from '../../src/check/deps';
-import { getActiveAlert, listActiveAlertTypes, openAlert } from '../../src/db/alerts';
-import { listProducts } from '../../src/db/products';
+import { sendLongBlockedAlerts } from '../../src/alerts/send';
+import { getActiveAlert, listActiveAlertTypes } from '../../src/db/alerts';
+import { listProducts, setProductActive } from '../../src/db/products';
 import { getLatestSnapshot } from '../../src/db/snapshots';
 import { getSource, listDueSources, listSourcesWithStore } from '../../src/db/sources';
 import { getStore } from '../../src/db/stores';
@@ -338,10 +339,11 @@ describe('leitura que não bate com a anterior', () => {
 		const first = await checkSource(env.DB, source.id, NOW + HOUR, deps(other, bot.notify));
 		expect(first).toMatchObject({ outcome: 'suspect', snapshotRecorded: false, nextCheckAt: NOW + HOUR + 15 * MINUTE });
 		expect(first.error?.message).toBe(`nenhum tamanho em comum (antes: ${NUMBERS.join(', ')}; agora: ${LETTERS.join(', ')})`);
-		expect(await getSource(env.DB, source.id)).toMatchObject({ suspectCount: 1, failCount: 1, lastOutcome: 'suspect', stock: 2 });
+		// A página abriu: a leitura suspeita não conta como falha.
+		expect(await getSource(env.DB, source.id)).toMatchObject({ suspectCount: 1, failCount: 0, lastOutcome: 'suspect', stock: 2 });
 
 		const second = await checkSource(env.DB, source.id, first.nextCheckAt, deps(other, bot.notify));
-		expect(second.outcome).toBe('suspect');
+		expect(second).toMatchObject({ outcome: 'suspect', nextCheckAt: first.nextCheckAt + 30 * MINUTE });
 		expect(bot.sent).toEqual([]);
 
 		const third = await checkSource(env.DB, source.id, second.nextCheckAt, deps(other, bot.notify));
@@ -383,23 +385,30 @@ describe('leitura que não bate com a anterior', () => {
 		expect((await getSource(env.DB, source.id))?.sizeMissingSince).toBe(NOW + HOUR);
 	});
 
-	it('outra falha no meio não zera a contagem, e o aviso de fonte com problema explica a leitura', async () => {
+	it('outra falha no meio não zera a contagem das leituras', async () => {
 		const { source } = await seed(env.DB);
 		const bot = telegram();
 		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
 		const other = letters({ newIds: true });
 
 		await checkSource(env.DB, source.id, NOW + HOUR, deps(other, bot.notify));
-		const offline: PageFetcher = async () => {
-			throw new FetchError('timeout', 'sem resposta em 15000 ms');
-		};
-		await checkSource(env.DB, source.id, NOW + 2 * HOUR, deps(offline, bot.notify));
-		expect(await getSource(env.DB, source.id)).toMatchObject({ suspectCount: 1, failCount: 2, lastOutcome: 'network_error' });
+		const failed = await checkSource(env.DB, source.id, NOW + 2 * HOUR, deps(page({ status: 503 }), bot.notify));
+		// Grade sem tamanho em comum: ler de novo logo não adianta, e a falha espera o tempo dela.
+		expect(failed.nextCheckAt).toBe(NOW + 2 * HOUR + 15 * MINUTE);
+		expect(await getSource(env.DB, source.id)).toMatchObject({ suspectCount: 1, failCount: 1, lastOutcome: 'network_error' });
 
-		const third = await checkSource(env.DB, source.id, NOW + 3 * HOUR, deps(other, bot.notify));
-		expect(third).toMatchObject({ outcome: 'suspect', alerts: { types: ['source_failing'] } });
-		expect(await getSource(env.DB, source.id)).toMatchObject({ suspectCount: 2, failCount: 3 });
-		expect(bot.sent[0].html).toContain('3 falhas seguidas. A leitura da página não bateu com a anterior: nenhum tamanho em comum');
+		expect((await checkSource(env.DB, source.id, NOW + 3 * HOUR, deps(other, bot.notify))).outcome).toBe('suspect');
+		expect(await getSource(env.DB, source.id)).toMatchObject({ suspectCount: 2, failCount: 0 });
+	});
+
+	it('a leitura suspeita interrompe as falhas seguidas: 503, 503, suspeita e 503 não viram "3 falhas"', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		const visits = [page({ status: 503 }), page({ status: 503 }), letters({ newIds: true }), page({ status: 503 })];
+		for (const [i, fetcher] of visits.entries()) await checkSource(env.DB, source.id, NOW + (i + 1) * HOUR, deps(fetcher, bot.notify));
+		expect(await getSource(env.DB, source.id)).toMatchObject({ failCount: 1, suspectCount: 1 });
+		expect(bot.sent).toEqual([]);
 	});
 
 	describe('os mesmos tamanhos com outros ids', () => {
@@ -449,6 +458,54 @@ describe('leitura que não bate com a anterior', () => {
 			expect(bot.sent[0].html.split('\n')[1]).toBe('Voltou ao estoque: 40');
 		});
 
+		describe('uma falha entre as duas leituras não joga fora a primeira', () => {
+			const down = page({ status: 503 });
+			const blocked = page({ status: 429, html: '' });
+			/** Sem variação no sorteio, a segunda leitura fica marcada para 2,5 min depois. */
+			it.each([
+				['sem falha', [], 2.5],
+				['um 503', [down], 5],
+				['dois 503', [down, down], 35],
+				['um 429', [blocked], 32.5],
+			])('%s: vale %s min depois da primeira leitura', async (_, failures, minutes) => {
+				const { source } = await seed(env.DB);
+				const bot = telegram();
+				await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+
+				const start = NOW + HOUR;
+				let at = start;
+				for (const fetcher of [recreated('01'), ...failures]) {
+					at = (await checkSource(env.DB, source.id, at, deps(fetcher, bot.notify))).nextCheckAt;
+				}
+				expect(await checkSource(env.DB, source.id, at, deps(recreated('01'), bot.notify))).toMatchObject({
+					outcome: 'ok',
+					newBaseline: true,
+				});
+				expect((at - start) / MINUTE).toBe(minutes);
+				expect(bot.sent).toHaveLength(1);
+				expect(await getSource(env.DB, source.id)).toMatchObject({ suspectCount: 0, suspectVariantIds: null });
+			});
+
+			it('com outros ids depois da falha, a leitura não vale', async () => {
+				const { source } = await seed(env.DB);
+				const bot = telegram();
+				await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+				await checkSource(env.DB, source.id, NOW + HOUR, deps(recreated('01'), bot.notify));
+				await checkSource(env.DB, source.id, NOW + 2 * HOUR, deps(down, bot.notify));
+				expect((await checkSource(env.DB, source.id, NOW + 3 * HOUR, deps(recreated('02'), bot.notify))).outcome).toBe('suspect');
+			});
+
+			it('os ids não sobram depois que a página volta ao que era', async () => {
+				const { source } = await seed(env.DB);
+				const bot = telegram();
+				const visits = [page(), recreated('01'), page()];
+				for (const [i, fetcher] of visits.entries()) await checkSource(env.DB, source.id, NOW + i * HOUR, deps(fetcher, bot.notify));
+				expect(await getSource(env.DB, source.id)).toMatchObject({ suspectCount: 0, suspectVariantIds: null });
+				// Os mesmos ids, horas depois, são uma leitura nova, que espera a segunda.
+				expect((await checkSource(env.DB, source.id, NOW + 5 * HOUR, deps(recreated('01'), bot.notify))).outcome).toBe('suspect');
+			});
+		});
+
 		it('página que troca de id a cada leitura: sem visita a mais, e só a 3ª seguida vale', async () => {
 			const { source } = await seed(env.DB);
 			const bot = telegram();
@@ -493,6 +550,20 @@ describe('salto de valor', () => {
 		});
 		expect(bot.sent[0].html).toContain('O preço no Pix caiu 65% em relação à referência: de R$ 190,00 para R$ 66,90');
 		expect(await getSource(env.DB, source.id)).toMatchObject({ pixPriceCents: 6690, jumpSeenAt: null });
+	});
+
+	it('a rede falha bem na segunda leitura: ela volta logo, uma vez só', async () => {
+		const { source } = await seed(env.DB);
+		const bot = telegram();
+		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+		const first = await checkSource(env.DB, source.id, NOW + HOUR, deps(pixAt('R$ 66,90'), bot.notify));
+
+		const failed = await checkSource(env.DB, source.id, first.nextCheckAt, deps(page({ status: 503 }), bot.notify));
+		expect(failed.nextCheckAt).toBe(first.nextCheckAt + 2.5 * MINUTE);
+		const again = await checkSource(env.DB, source.id, failed.nextCheckAt, deps(page({ status: 503 }), bot.notify));
+		expect(again.nextCheckAt).toBe(failed.nextCheckAt + 30 * MINUTE);
+		const second = await checkSource(env.DB, source.id, again.nextCheckAt, deps(pixAt('R$ 66,90'), bot.notify));
+		expect(second).toMatchObject({ jump: { type: 'price_drop', confirmed: true }, alerts: { types: ['price_drop'] } });
 	});
 
 	it('salto que não se repete fica de fora', async () => {
@@ -656,7 +727,7 @@ describe('bloqueio por loja', () => {
 		expect((await getStore(env.DB, store.id))?.lastReadAt).toBe(NOW + 3 * HOUR);
 	});
 
-	it('o bloqueio não gera aviso, por mais que se repita: quem fala dele é a conferência diária', async () => {
+	it('o bloqueio não gera aviso na checagem, por mais que se repita; depois de horas, entra na conferência diária', async () => {
 		const { store, source, other } = await seedTwo();
 		const bot = telegram();
 		await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
@@ -677,12 +748,61 @@ describe('bloqueio por loja', () => {
 		]);
 	});
 
-	it('alerta de bloqueio aberto por uma versão antiga: encerra quando a loja responde', async () => {
-		const { store, source } = await seedTwo();
-		await openAlert(env.DB, { subjectType: 'store', subjectId: store.id, type: 'store_blocked' }, 'HTTP 429', NOW - HOUR);
-		await checkSource(env.DB, source.id, NOW, deps(blocked, telegram().notify));
-		const ok = await checkSource(env.DB, source.id, NOW + HOUR, deps(page(), telegram().notify));
-		expect(ok.storeReleased).toBe(true);
-		expect(await listActiveAlertTypes(env.DB, 'store', store.id)).toEqual(new Set());
+	describe('sendLongBlockedAlerts: loja bloqueando há mais de 12 h', () => {
+		const send = (bot: ReturnType<typeof telegram>, now: number) => sendLongBlockedAlerts(env.DB, bot.notify, now);
+
+		/** Lida em NOW e, dali em diante, só bloqueio. */
+		async function seedBlocked() {
+			const seeded = await seedTwo();
+			await checkSource(env.DB, seeded.source.id, NOW, deps(page(), telegram().notify));
+			await checkSource(env.DB, seeded.source.id, NOW + HOUR, deps(blocked, telegram().notify));
+			return seeded;
+		}
+
+		it('avisa uma vez, sem som, contando as peças e não os links; e de novo só no episódio seguinte', async () => {
+			const { store, source } = await seedBlocked();
+			const bot = telegram();
+			expect(await send(bot, NOW + 12 * HOUR)).toEqual([]);
+			expect(await send(bot, NOW + 12 * HOUR + 1)).toEqual([{ storeId: store.id, alerts: { types: ['store_blocked'] } }]);
+			expect(bot.sent).toHaveLength(1);
+			expect(bot.sent[0].silent).toBe(true);
+			expect(bot.sent[0].html).toContain('Sem leitura desde 30/11 às 09:00. A peça dela está sem vigia.');
+			expect(await send(bot, NOW + 13 * HOUR)).toEqual([]);
+
+			const ok = await checkSource(env.DB, source.id, NOW + 14 * HOUR, deps(page(), bot.notify));
+			expect(ok.storeReleased).toBe(true);
+			expect(await listActiveAlertTypes(env.DB, 'store', store.id)).toEqual(new Set());
+			await checkSource(env.DB, source.id, NOW + 15 * HOUR, deps(blocked, bot.notify));
+			expect(await send(bot, NOW + 26 * HOUR)).toEqual([]);
+			expect(await send(bot, NOW + 27 * HOUR)).toHaveLength(1);
+			expect(bot.sent).toHaveLength(2);
+		});
+
+		it('o que o Telegram não aceitou é tentado de novo na chamada seguinte', async () => {
+			await seedBlocked();
+			const bot = telegram();
+			bot.setFail(true);
+			expect(await send(bot, NOW + 13 * HOUR)).toMatchObject([{ alerts: { error: 'o Telegram não respondeu em 10000 ms' } }]);
+			bot.setFail(false);
+			expect(await send(bot, NOW + 13 * HOUR + 10 * MINUTE)).toHaveLength(1);
+			expect(bot.sent).toHaveLength(1);
+		});
+
+		it('loja com erro 503 há horas não está bloqueando: nem mensagem nem alerta aberto', async () => {
+			const { store, source } = await seedTwo();
+			const bot = telegram();
+			await checkSource(env.DB, source.id, NOW, deps(page(), bot.notify));
+			for (let hour = 1; hour <= 13; hour++) {
+				await checkSource(env.DB, source.id, NOW + hour * HOUR, deps(page({ status: 503 }), telegram().notify));
+			}
+			expect(await send(bot, NOW + 13 * HOUR)).toEqual([]);
+			expect(await listActiveAlertTypes(env.DB, 'store', store.id)).toEqual(new Set());
+		});
+
+		it('loja sem peça monitorada fica de fora', async () => {
+			const { product } = await seedBlocked();
+			await setProductActive(env.DB, product.id, false, NOW);
+			expect(await send(telegram(), NOW + 13 * HOUR)).toEqual([]);
+		});
 	});
 });

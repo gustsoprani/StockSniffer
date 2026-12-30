@@ -25,6 +25,7 @@ export const OUTCOME_LABELS: Record<Outcome, string> = {
 	unknown_page: 'página desconhecida',
 	network_error: 'erro de rede',
 	suspect: 'leitura que não bate com a anterior',
+	robot_error: 'erro do robô',
 };
 
 export const ALERT_LABELS: Record<AlertType, string> = {

@@ -140,6 +140,12 @@ function problemLine(problem: HealthProblem): string {
 			return `${escapeHtml(problem.storeName)}: fechada, com a visita à página inicial atrasada desde ${formatDateTime(problem.dueAt)}. Confira se já reabriu.`;
 		case 'closure_unconfirmed':
 			return `${productRef(problem.product)} (${escapeHtml(problem.storeName)}): o link redireciona, e não consegui confirmar pela página inicial se a loja fechou. Confira na loja.`;
+		case 'source_error':
+			return `${productRef(problem.product)} (${escapeHtml(problem.storeName)}): ${problem.failCount} falhas seguidas, a última por erro do robô. O motivo está no log.`;
+		case 'store_error':
+			return `${escapeHtml(problem.storeName)}: o robô deu erro nas últimas ${problem.errorStreak} visitas à página inicial. O motivo está no log.`;
+		case 'still_failing':
+			return stillFailingLine(problem);
 		case 'webhook_missing':
 			return 'O webhook do Telegram não está configurado: os comandos do bot não chegam.';
 		case 'webhook_error': {
@@ -152,11 +158,21 @@ function problemLine(problem: HealthProblem): string {
 	}
 }
 
+/** "Loja A: 3 peças com falha desde 29/12 às 10:12 (erro de rede)." Com uma peça só, ela aparece pelo nome. */
+function stillFailingLine({ storeName, products, since, outcomes }: Extract<HealthProblem, { kind: 'still_failing' }>): string {
+	const store = escapeHtml(storeName);
+	const who = products.length === 1 ? `${productRef(products[0])} (${store}):` : `${store}: ${products.length} peças`;
+	const reasons = outcomes.map((outcome) => OUTCOME_LABELS[outcome]).join(', ');
+	return since === null
+		? `${who} com falha (${reasons}), e o aviso disso não saiu.`
+		: `${who} com falha desde ${formatDateTime(since)} (${reasons}).`;
+}
+
 /** Por que o alerta que não saiu está parado. */
 const WAITING_REASONS: Record<Extract<HealthProblem, { kind: 'alert_waiting' }>['reason'], string> = {
 	closed: 'a loja está fechada',
 	blocked: 'a loja está bloqueando o robô',
-	failing: 'a página da peça está com falha',
+	failing: 'a última checagem da peça falhou',
 };
 
 function heldAlertText({ types, since }: HeldAlert): string {

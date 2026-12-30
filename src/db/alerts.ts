@@ -4,18 +4,17 @@ interface AlertRow {
 	id: number;
 	subject_type: AlertSubjectType;
 	subject_id: number;
-	type: string;
 	value: string | null;
 	sent_at: number;
 	cleared_at: number | null;
 }
 
-function toAlert(row: AlertRow): Alert {
+function toAlert(row: AlertRow, type: AlertType): Alert {
 	return {
 		id: row.id,
 		subjectType: row.subject_type,
 		subjectId: row.subject_id,
-		type: parseAlertType(row.type),
+		type,
 		value: row.value,
 		sentAt: row.sent_at,
 		clearedAt: row.cleared_at,
@@ -62,7 +61,16 @@ export async function listActiveAlertTypes(db: D1Database, subjectType: AlertSub
 		.prepare('SELECT type FROM alerts WHERE subject_type = ? AND subject_id = ? AND cleared_at IS NULL')
 		.bind(subjectType, subjectId)
 		.all<{ type: string }>();
-	return new Set(results.map((row) => parseAlertType(row.type)));
+	return new Set(results.map((row) => parseAlertType(row.type)).filter((type) => type !== null));
+}
+
+/** Desde quando cada fonte tem um alerta deste tipo ativo. */
+export async function listActiveSourceAlerts(db: D1Database, type: AlertType): Promise<Map<number, number>> {
+	const { results } = await db
+		.prepare(`SELECT subject_id, sent_at FROM alerts WHERE subject_type = 'source' AND type = ? AND cleared_at IS NULL`)
+		.bind(type)
+		.all<{ subject_id: number; sent_at: number }>();
+	return new Map(results.map((row) => [row.subject_id, row.sent_at]));
 }
 
 /** Alertas a abrir (já enviados, ou registrados em silêncio na primeira checagem) e a encerrar. */
@@ -106,5 +114,5 @@ export async function getActiveAlert(db: D1Database, key: AlertKey): Promise<Ale
 		)
 		.bind(key.subjectType, key.subjectId, key.type)
 		.first<AlertRow>();
-	return row ? toAlert(row) : null;
+	return row ? toAlert(row, key.type) : null;
 }

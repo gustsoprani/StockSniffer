@@ -17,8 +17,11 @@ export const OUTCOMES = [
 	'module_broken',
 	'unknown_page',
 	'network_error',
-	// A página foi lida, mas não bate com a leitura anterior. Não vem do `classify`.
+	// Os dois de baixo não vêm do `classify`.
+	// A página foi lida, mas não bate com a leitura anterior.
 	'suspect',
+	// A visita parou num erro do próprio robô (bug), e não da loja.
+	'robot_error',
 ] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
@@ -33,7 +36,7 @@ export const ALERT_TYPES = [
 	'store_reopened',
 	'size_missing',
 	'new_baseline',
-	// Não sai mais: a loja que bloqueia o robô aparece na conferência diária. O banco ainda tem os antigos.
+	// Um por episódio, e só depois de STORE_UNREAD_ALERT_MS sem nenhuma leitura. O bloqueio curto não avisa.
 	'store_blocked',
 ] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
@@ -70,6 +73,8 @@ export interface Store {
 	blockedUntil: number | null;
 	/** Última resposta da loja que não foi bloqueio nem erro de rede; nula antes da primeira. */
 	lastReadAt: number | null;
+	/** Visitas seguidas à loja que pararam num erro do robô. Zera na primeira que termina. */
+	errorStreak: number;
 	createdAt: number;
 }
 
@@ -86,8 +91,6 @@ export interface LastError {
 	status?: number;
 	finalUrl?: string;
 	title?: string;
-	/** Leitura com ids novos: os ids que ela mostrou. A seguinte só vale logo se mostrar os mesmos. */
-	variantIds?: string;
 }
 
 export interface Source {
@@ -119,6 +122,8 @@ export interface Source {
 	sizeMissingSince: number | null;
 	/** Leituras seguidas que não bateram com a anterior. Zera numa leitura que bate ou quando a nova vira a base. */
 	suspectCount: number;
+	/** Os ids que a última leitura suspeita mostrou, quando eram ids novos; a seguinte já vale se mostrar os mesmos. */
+	suspectVariantIds: string | null;
 	/** Quando uma leitura com salto de preço ou de estoque ficou esperando a segunda; nulo sem nenhuma. */
 	jumpSeenAt: number | null;
 	/** O que essa leitura mostrou (`jumpValue`); a seguinte só confirma o salto se mostrar o mesmo. */
@@ -192,13 +197,21 @@ export interface Alert {
 	clearedAt: number | null;
 }
 
-export function parseOutcome(value: string | null): Outcome | null {
-	if (value === null) return null;
-	if ((OUTCOMES as readonly string[]).includes(value)) return value as Outcome;
-	throw new Error(`last_outcome desconhecido no banco: ${value}`);
+/**
+ * Um valor que este código não conhece vale como ausente, com um erro no log. Ele
+ * aparece quando o robô volta para uma versão anterior à que criou o valor:
+ * lançar erro aqui pararia todas as checagens por causa de uma linha.
+ */
+function parseKnown<T extends string>(column: string, known: readonly T[], value: string): T | null {
+	if ((known as readonly string[]).includes(value)) return value as T;
+	console.error({ message: 'valor desconhecido no banco', column, value });
+	return null;
 }
 
-export function parseAlertType(value: string): AlertType {
-	if ((ALERT_TYPES as readonly string[]).includes(value)) return value as AlertType;
-	throw new Error(`tipo de alerta desconhecido no banco: ${value}`);
+export function parseOutcome(value: string | null): Outcome | null {
+	return value === null ? null : parseKnown('sources.last_outcome', OUTCOMES, value);
+}
+
+export function parseAlertType(value: string): AlertType | null {
+	return parseKnown('alerts.type', ALERT_TYPES, value);
 }

@@ -4,8 +4,9 @@
  * comando sem resposta.
  */
 import { claimUpdate } from '../db/telegram-updates';
+import { errorMessage } from '../lib/error';
 import { handleUpdate } from './commands';
-import { type BotContext, errorMessage } from './context';
+import type { BotContext } from './context';
 import type { BotUpdate } from './update';
 import { text } from './views/common';
 
