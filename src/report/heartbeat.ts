@@ -45,15 +45,23 @@ export function isHeartbeatMinute(now: number): boolean {
  * chamada saber. A falha só vai para o vigia quando a conferência anterior
  * também achou (`failedBefore`): logo depois de um bloqueio ou de uma
  * reabertura, os links da loja ficam vencidos por alguns minutos, até a fila andar.
+ * `telegramDown` também conta como falha: a última mensagem não saiu.
  *
  * Nada aqui lança erro: o vigia fora do ar não pode atrapalhar as checagens.
  */
-export async function sendHeartbeat(env: HeartbeatEnv, now: number, failedBefore: boolean): Promise<boolean> {
+export async function sendHeartbeat(
+	env: HeartbeatEnv,
+	now: number,
+	{ failedBefore, telegramDown }: { failedBefore: boolean; telegramDown: boolean },
+): Promise<boolean> {
 	if (!env.HEALTHCHECK_URL) return false;
 	let failed = failedBefore;
 	try {
 		const [products, sources] = await Promise.all([listProducts(env.DB), listSourcesWithStore(env.DB)]);
-		const failures = heartbeatFailures(assessChecks({ products, sources }, now));
+		const failures = [
+			...heartbeatFailures(assessChecks({ products, sources }, now)),
+			...(telegramDown ? ['o Telegram não aceitou a última mensagem'] : []),
+		];
 		failed = failures.length > 0;
 		if (failed) console.warn({ message: 'sinal de vida', failures, reported: failedBefore });
 		await ping(env.HEALTHCHECK_URL, failed && failedBefore, failed ? failures.join('\n') : 'em dia');

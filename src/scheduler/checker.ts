@@ -8,13 +8,15 @@ import { TELEGRAM_UPDATE_TTL_MS } from '../config';
 import { pruneUpdates } from '../db/telegram-updates';
 import { fetchPage } from '../fetcher';
 import { isHeartbeatMinute, sendHeartbeat } from '../report/heartbeat';
+import { telegramBackMessage } from '../report/messages';
 import { type DailyReport, runDailyReport } from '../report/run';
 import { getAdapter } from '../stores/registry';
-import { botFromEnv, notifierFromEnv, webhookInfoFromEnv } from '../telegram/client';
+import { type Notifier, botFromEnv, notifierFromEnv, webhookInfoFromEnv } from '../telegram/client';
 import { receiveUpdate } from '../telegram/receive';
 import type { BotUpdate } from '../telegram/update';
 import { InFlight } from './in-flight';
 import { type RunReport, runDueChecks } from './run';
+import { TelegramWatch, retryDue } from './telegram-watch';
 
 /** Chave no armazenamento do objeto: o último sinal de vida achou falha. */
 const HEARTBEAT_FAILED = 'heartbeatFailed';
@@ -25,14 +27,15 @@ const HEARTBEAT_FAILED = 'heartbeatFailed';
  * CPU, e o Worker, 10 ms. O estado das checagens fica no D1. Um campo daqui só
  * serve durante uma chamada, como as visitas em andamento: parado por uns 10 s,
  * o objeto sai da memória, e isso acontece entre um minuto e outro do Cron. O
- * único dado que é só dele e precisa durar, HEARTBEAT_FAILED, fica no
- * armazenamento do objeto.
+ * que é só dele e precisa durar, HEARTBEAT_FAILED e a situação do Telegram, fica
+ * no armazenamento do objeto.
  */
 export class Checker extends DurableObject<Env> {
 	// Enquanto uma busca espera a loja, o objeto atende outras chamadas. Sem isto, o Checar tocado no meio da visita
 	// do Cron visitaria a mesma peça de novo, e a mesma mudança sairia em dois alertas e dois registros no histórico.
 	private readonly sourceVisits = new InFlight<CheckReport>();
 	private readonly storeVisits = new InFlight<StoreCheckReport>();
+	private readonly telegram = new TelegramWatch(this.ctx.storage);
 
 	/** Uma execução do agendador. No fim, nos minutos certos, o sinal de vida. */
 	async runDue(now: number): Promise<RunReport> {
@@ -43,23 +46,47 @@ export class Checker extends DurableObject<Env> {
 		for (const { subject, id, message } of report.errors) {
 			console.error(`checagem da ${subject === 'store' ? 'loja' : 'fonte'} ${id} falhou: ${message}`);
 		}
-		if (isHeartbeatMinute(now)) await this.heartbeat(now);
+		if (isHeartbeatMinute(now)) {
+			await this.retryTelegram(now);
+			await this.heartbeat(now);
+		}
 		return report;
 	}
 
 	private async heartbeat(now: number): Promise<void> {
 		const failedBefore = (await this.ctx.storage.get<boolean>(HEARTBEAT_FAILED)) ?? false;
-		const failed = await sendHeartbeat(this.env, now, failedBefore);
+		const telegramDown = (await this.telegram.outage()) !== undefined;
+		const failed = await sendHeartbeat(this.env, now, { failedBefore, telegramDown });
 		if (failed !== failedBefore) await this.ctx.storage.put(HEARTBEAT_FAILED, failed);
 	}
 
 	/**
+	 * Tenta de novo, de hora em hora, a mensagem diária que não saiu. Sem ela, e
+	 * com o Telegram ainda dado como fora, manda um aviso curto: num dia quieto não
+	 * há outro envio que mostre que ele voltou, e o vigia ficaria em falha. Os
+	 * alertas têm a sua própria nova tentativa, e o primeiro que sai já resolve.
+	 */
+	private async retryTelegram(now: number): Promise<void> {
+		try {
+			if (retryDue(await this.telegram.unsentDaily(), now)) await this.runDaily(now);
+			const outage = await this.telegram.outage();
+			if (outage && retryDue(outage, now)) await this.notifier(now)(telegramBackMessage(outage.since));
+		} catch (e) {
+			console.error({ message: 'nova tentativa no Telegram', error: e instanceof Error ? e.message : String(e) });
+		}
+	}
+
+	/**
 	 * A tarefa diária: conferência de saúde e, no dia dele, o resumo semanal.
-	 * `weekly` força o resumo. Depois, apaga os updates do Telegram antigos.
+	 * `weekly` força o resumo, e o que não saiu antes também: a segunda sem
+	 * Telegram não pode deixar a semana sem ele. Depois, apaga os updates do
+	 * Telegram antigos.
 	 */
 	async runDaily(now: number, weekly?: boolean): Promise<DailyReport> {
-		const deps = { notify: notifierFromEnv(this.env), webhookInfo: () => webhookInfoFromEnv(this.env) };
-		const report = await runDailyReport(this.env.DB, now, deps, weekly === undefined ? {} : { weekly });
+		const deps = { notify: this.notifier(now), webhookInfo: () => webhookInfoFromEnv(this.env) };
+		const force = weekly ?? ((await this.telegram.unsentDaily())?.kind === 'weekly' ? true : undefined);
+		const report = await runDailyReport(this.env.DB, now, deps, force === undefined ? {} : { weekly: force });
+		await this.telegram.dailyDone(report, now);
 		const updatesPruned = await pruneUpdates(this.env.DB, now - TELEGRAM_UPDATE_TTL_MS);
 		const problems = report.problems.map((p) => p.kind);
 		const line = { message: 'resumo', sent: report.sent, problems, error: report.error, updatesPruned };
@@ -77,7 +104,7 @@ export class Checker extends DurableObject<Env> {
 	async checkOne(sourceId: number, now: number, origin: CheckOrigin): Promise<CheckReport> {
 		if (this.sourceVisits.has(sourceId)) console.log({ message: 'visita aproveitada', origin, sourceId });
 		return this.sourceVisits.run(sourceId, async () => {
-			const report = await checkSource(this.env.DB, sourceId, now, this.deps());
+			const report = await checkSource(this.env.DB, sourceId, now, this.deps(now));
 			logCheck(report, origin, now);
 			return report;
 		});
@@ -92,7 +119,7 @@ export class Checker extends DurableObject<Env> {
 	async checkStoreOne(storeId: number, now: number, origin: CheckOrigin): Promise<StoreCheckReport> {
 		if (this.storeVisits.has(storeId)) console.log({ message: 'visita aproveitada', origin, storeId });
 		return this.storeVisits.run(storeId, async () => {
-			const report = await checkStore(this.env.DB, storeId, now, this.deps());
+			const report = await checkStore(this.env.DB, storeId, now, this.deps(now));
 			logStoreCheck(report, origin, now);
 			return report;
 		});
@@ -108,8 +135,13 @@ export class Checker extends DurableObject<Env> {
 		return previewPage(url, adapter, fetchPage);
 	}
 
-	private deps(): Partial<CheckDeps> {
-		return { notify: notifierFromEnv(this.env) };
+	private deps(now: number): Partial<CheckDeps> {
+		return { notify: this.notifier(now) };
+	}
+
+	/** O envio dos avisos do robô. As respostas aos comandos não passam por aqui: quem mandou o comando vê que não veio resposta. */
+	private notifier(now: number): Notifier {
+		return this.telegram.watch(notifierFromEnv(this.env), now);
 	}
 }
 

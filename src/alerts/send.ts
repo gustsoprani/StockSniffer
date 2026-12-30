@@ -64,6 +64,8 @@ export interface PageReading {
 	sizes?: MissingSizes;
 	/** A leitura virou a base depois de leituras suspeitas seguidas. */
 	newBaseline?: NewBaseline;
+	/** O salto de preço valeu no fim do prazo, sem a página dizer em que moeda está o preço. */
+	currencyUnverified?: boolean;
 }
 
 /**
@@ -98,7 +100,7 @@ export async function sendSourceAlerts(
 	});
 	const changes = { open: plan.open, clear: plan.clear };
 	if (plan.notify.length === 0) return { changes, anchor: plan.anchor };
-	const message = sourceAlertMessage({ product, store, source }, state, plan.notify, page.imageUrl);
+	const message = sourceAlertMessage({ product, store, source }, state, plan.notify, page);
 	return {
 		changes,
 		anchor: plan.anchor,

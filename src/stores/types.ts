@@ -19,6 +19,7 @@ export interface SizeState {
 	available: boolean;
 	/** Quantidade exata, quando a loja expõe. */
 	stock?: number;
+	/** Id deste tamanho nesta peça. Um id que a loja repete em outras peças não serve: é por ele que se reconhece a peça. */
 	variantId?: string;
 	/**
 	 * Preços deste tamanho, quando a loja cobra diferente por tamanho. Com
@@ -37,7 +38,7 @@ export interface ProductSnapshot {
 	/** Preço "De:", quando há promoção. */
 	listPriceCents?: number;
 	sizes: SizeState[];
-	/** Foto principal, para os alertas. Não vai para o banco. */
+	/** Foto principal. A URL fica na fonte, para os alertas e o cartão. */
 	imageUrl?: string;
 }
 

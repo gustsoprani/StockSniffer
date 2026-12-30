@@ -5,13 +5,20 @@ import { cleanProductUrl } from '../lib/url';
 import { detectAdapter } from '../stores/registry';
 import type { ProductSnapshot, StoreAdapter } from '../stores/types';
 import { type ClassifiedFailure, classify } from './classify';
-import { currencyFailure, fetchForeignCurrency, foreignCurrency } from './currency';
+import { type CurrencyCheck, checkCurrency, currencyFailure, pageCurrency } from './currency';
 import { fetchResult } from './deps';
 import { readProduct } from './read-product';
 
 /** A página de uma peça lida antes do cadastro. */
 export type Preview =
-	| { outcome: 'ok'; adapterId: string; snapshot: ProductSnapshot; siteName: string | null }
+	| {
+			outcome: 'ok';
+			adapterId: string;
+			snapshot: ProductSnapshot;
+			siteName: string | null;
+			/** A página não abriu, ou não diz a moeda: não deu para conferir se o preço está em real. */
+			currencyUnverified?: true;
+	  }
 	| ClassifiedFailure
 	/** A página abriu, mas nenhum módulo reconhece a plataforma. */
 	| { outcome: 'unsupported' }
@@ -39,8 +46,9 @@ export async function previewPage(url: string, adapter: StoreAdapter | undefined
 	// Loja conhecida com endereço de dados: os dados primeiro, e o HTML só para conferir a moeda.
 	if (adapter?.dataUrl) {
 		const preview = await readData(url, adapter, fetcher, null);
-		const currency = preview.outcome === 'ok' ? await fetchForeignCurrency(url, adapter, fetcher) : null;
-		return currency === null ? preview : currencyFailure(currency);
+		if (preview.outcome !== 'ok') return preview;
+		const currency = await checkCurrency(url, adapter, fetcher);
+		return currency.foreign !== null ? currencyFailure(currency.foreign) : withCurrency(preview, currency);
 	}
 
 	const result = await fetchResult(fetcher, url);
@@ -54,13 +62,17 @@ export async function previewPage(url: string, adapter: StoreAdapter | undefined
 		return failure.outcome === 'unknown_page' || failure.outcome === 'store_closed' ? { outcome: 'unsupported' } : failure;
 	}
 	const siteName = metaContent(html, 'og:site_name');
-	const currency = foreignCurrency(html, chosen);
-	if (currency !== null) return currencyFailure(currency);
+	const currency = pageCurrency(html, chosen);
+	if (currency.foreign !== null) return currencyFailure(currency.foreign);
 	// Plataforma reconhecida pela página, mas os dados vêm de outro endereço: segunda busca.
-	if (chosen.dataUrl) return readData(url, chosen, fetcher, siteName);
+	if (chosen.dataUrl) return withCurrency(await readData(url, chosen, fetcher, siteName), currency);
 	const classified = classify(result, url, chosen);
 	if (classified.outcome !== 'ok') return classified;
-	return { outcome: 'ok', adapterId: chosen.id, snapshot: classified.snapshot, siteName };
+	return withCurrency({ outcome: 'ok', adapterId: chosen.id, snapshot: classified.snapshot, siteName }, currency);
+}
+
+function withCurrency(preview: Preview, { verified }: CurrencyCheck): Preview {
+	return preview.outcome === 'ok' && !verified ? { ...preview, currencyUnverified: true } : preview;
 }
 
 async function readData(url: string, adapter: StoreAdapter, fetcher: PageFetcher, siteName: string | null): Promise<Preview> {

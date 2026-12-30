@@ -57,6 +57,11 @@ describe('parseLojaIntegrada', () => {
 		expect(parseLojaIntegrada(productBody).sizes).toHaveLength(8);
 	});
 
+	it('o id do tamanho é o do bloco dele, e não o da opção, que a loja repete em todas as peças', () => {
+		const ids = Object.fromEntries(parseLojaIntegrada(productBody).sizes.map((z) => [z.label, z.variantId]));
+		expect(ids).toEqual({ '37': '1', '38': '2', '39': '4', '40': '3', '41': '6', '42': '7', '43': '8', '44': '5' });
+	});
+
 	it('em promoção, lê o preço "De" e o Pix', () => {
 		const s = parseLojaIntegrada(promo);
 		expect(s).toMatchObject({ priceCents: 20000, listPriceCents: 28571, pixPriceCents: 19000 });
@@ -103,7 +108,7 @@ describe('parseLojaIntegrada', () => {
 		const s = parseLojaIntegrada(oneSize);
 		expect(s).toMatchObject({ priceCents: 20000, pixPriceCents: 19000, sizes: [{ label: 'Único', available: true }] });
 		const soldOut = oneSize.replaceAll('acoes-produto disponivel', 'acoes-produto indisponivel');
-		expect(parseLojaIntegrada(soldOut).sizes).toEqual([{ label: 'Único', available: false }]);
+		expect(parseLojaIntegrada(soldOut).sizes).toEqual([{ label: 'Único', available: false, variantId: '1' }]);
 		expectParseError(oneSize.replaceAll('data-variacao-id="">', 'data-variacao-id="1">'), 'tamanhos');
 	});
 

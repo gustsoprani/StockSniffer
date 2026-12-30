@@ -100,15 +100,17 @@ function sourceHeader({ store, source }: SourceContext): string {
 
 /**
  * Alertas de preço e estoque de uma checagem, numa mensagem só, uma linha por
- * gatilho, na ordem recebida. Com `photoUrl`, a mensagem leva a foto da peça.
+ * gatilho, na ordem recebida. Com `imageUrl`, a mensagem leva a foto da peça.
+ * `currencyUnverified`: o preço pode estar em outra moeda, e a mensagem diz isso.
  */
 export function sourceAlertMessage(
 	ctx: SourceContext,
 	state: SourceState,
 	triggers: readonly SourceTrigger[],
-	photoUrl?: string,
+	{ imageUrl, currencyUnverified }: { imageUrl?: string; currencyUnverified?: boolean } = {},
 ): TelegramMessage {
 	const lines = triggers.map(triggerLine);
+	if (currencyUnverified) lines.push('Não consegui conferir a moeda desse preço. Confira na loja antes de comprar.');
 	const details = [
 		sourceHeader(ctx),
 		...(state.pixPriceCents !== null ? [`Pix: ${formatBrl(state.pixPriceCents)}`] : []),
@@ -124,7 +126,7 @@ export function sourceAlertMessage(
 	const html = [`<b>${escapeHtml(ctx.product.name)}</b>`, ...lines.map(escapeHtml), '', ...details].join('\n');
 	const missing = triggers.find((t): t is Extract<SourceTrigger, { type: 'size_missing' }> => t.type === 'size_missing');
 	const buttons = [...sourceButtons(ctx), ...(missing ? sizeButtons(ctx.source.id, missing.onPage) : [])];
-	return { html, buttons, ...(photoUrl && { photoUrl }) };
+	return { html, buttons, ...(imageUrl && { photoUrl: imageUrl }) };
 }
 
 /** Falha que conta na fonte. Loja fechada e robô bloqueado são da loja e têm alerta próprio. */

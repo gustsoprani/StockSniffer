@@ -15,6 +15,8 @@ export interface AddDraft {
 	/** Nome da loja, usado se ela ainda não existir no banco. */
 	storeName: string;
 	snapshot: ProductSnapshot;
+	/** Não deu para conferir se o preço está em real. */
+	currencyUnverified?: true;
 	/** Quando a página foi lida. A prévia vale como a primeira checagem da fonte. */
 	checkedAt: number;
 }

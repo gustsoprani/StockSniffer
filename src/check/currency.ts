@@ -5,21 +5,25 @@ import { fetchResult } from './deps';
 
 const EXPECTED = 'BRL';
 
-/** A moeda da página, se ela não for o real. null também quando a página não diz a moeda. */
-export function foreignCurrency(html: string, adapter: StoreAdapter): string | null {
-	const currency = adapter.priceCurrency?.(html) ?? null;
-	return currency === EXPECTED ? null : currency;
+export interface CurrencyCheck {
+	/** A moeda da página, se ela não for o real. */
+	foreign: string | null;
+	/** Falso quando a página não abriu (a loja bloqueou, por exemplo) ou não diz a moeda. */
+	verified: boolean;
 }
 
-/**
- * Busca o HTML da peça para conferir a moeda, na plataforma que troca de moeda
- * conforme o visitante. Se a página não abrir (a loja bloqueou, por exemplo),
- * fica sem conferir: a leitura do preço já foi feita e vale.
- */
-export async function fetchForeignCurrency(url: string, adapter: StoreAdapter, fetcher: PageFetcher): Promise<string | null> {
-	if (!adapter.priceCurrency) return null;
+/** Confere a moeda no HTML da peça (null se a página não abriu). Na plataforma que não troca de moeda, não há o que conferir. */
+export function pageCurrency(html: string | null, adapter: StoreAdapter): CurrencyCheck {
+	if (!adapter.priceCurrency) return { foreign: null, verified: true };
+	const currency = html === null ? null : adapter.priceCurrency(html);
+	return { foreign: currency === EXPECTED ? null : currency, verified: currency !== null };
+}
+
+/** Busca o HTML da peça para conferir a moeda, na plataforma que troca de moeda conforme o visitante. */
+export async function checkCurrency(url: string, adapter: StoreAdapter, fetcher: PageFetcher): Promise<CurrencyCheck> {
+	if (!adapter.priceCurrency) return pageCurrency(null, adapter);
 	const result = await fetchResult(fetcher, url);
-	return 'page' in result ? foreignCurrency(result.page.html, adapter) : null;
+	return pageCurrency('page' in result ? result.page.html : null, adapter);
 }
 
 /** Preço em outra moeda não serve: lido como real, viraria uma queda enorme. */

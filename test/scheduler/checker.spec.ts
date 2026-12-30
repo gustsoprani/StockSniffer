@@ -129,6 +129,94 @@ describe('Checker (Durable Object)', () => {
 		expect(fetchSpy.mock.calls.map(([input]) => String(input))).toEqual([watcher, `${watcher}/fail`, `${watcher}/fail`]);
 	});
 
+	describe('Telegram recusando mensagens', () => {
+		const watcher = 'https://vigia.example/uuid-de-teste';
+		/** NOW é segunda às 9h em Brasília: a tarefa diária manda o resumo. */
+		let telegramUp: boolean;
+		let messages: string[];
+		let pings: string[];
+
+		beforeEach(async () => {
+			telegramUp = false;
+			messages = [];
+			pings = [];
+			fetchSpy.mockImplementation(async (input, init) => {
+				const url = String(input);
+				if (url.startsWith(watcher)) {
+					pings.push(url === watcher ? 'ok' : 'fail');
+					return new Response('OK');
+				}
+				if (url.endsWith('/getWebhookInfo')) return Response.json({ ok: true, result: { url: 'https://example.com/hook' } });
+				if (!url.startsWith('https://api.telegram.org/')) return new Response(partial);
+				if (!telegramUp) return Response.json({ ok: false, description: 'Unauthorized' }, { status: 401 });
+				messages.push(JSON.parse(String(init?.body)).text);
+				return Response.json({ ok: true, result: {} });
+			});
+			for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {});
+			await env.DB.prepare('UPDATE sources SET last_checked_at = ?, next_check_at = ?')
+				.bind(NOW, NOW + 11 * HOUR)
+				.run();
+		});
+
+		/** Uma instância nova por chamada, como em produção. `from` e `to` em minutos depois de NOW. */
+		async function cron(from: number, to: number) {
+			await runInDurableObject(getChecker(env), async (_, state) => {
+				const watched = { ...env, HEALTHCHECK_URL: watcher };
+				for (let minute = from; minute <= to; minute += 10) await new Checker(state, watched).runDue(NOW + minute * MINUTE);
+			});
+		}
+		const daily = (at: number) => runInDurableObject(getChecker(env), (_, state) => new Checker(state, env).runDaily(at));
+
+		it('o vigia recebe falha a partir da segunda chamada, até a mensagem sair na tentativa de hora em hora', async () => {
+			expect(await daily(NOW)).toMatchObject({ sent: 'none', unsent: 'weekly' });
+			await cron(10, 50);
+			expect(pings).toEqual(['ok', 'fail', 'fail', 'fail', 'fail']);
+
+			telegramUp = true;
+			await cron(60, 80);
+			expect(pings.slice(5)).toEqual(['ok', 'ok', 'ok']);
+			expect(messages).toEqual([expect.stringContaining('<b>Resumo da semana</b>')]);
+		});
+
+		it('o resumo de segunda continua sendo resumo se só sair na terça, e sai uma vez', async () => {
+			await daily(NOW);
+			telegramUp = true;
+			const tuesday = NOW + 24 * HOUR;
+			await env.DB.prepare('UPDATE sources SET last_checked_at = ?, next_check_at = ?')
+				.bind(tuesday, tuesday + 11 * HOUR)
+				.run();
+			expect(await daily(tuesday)).toMatchObject({ sent: 'weekly' });
+			expect(await daily(tuesday + MINUTE)).toMatchObject({ sent: 'none' });
+			expect(messages).toHaveLength(1);
+		});
+
+		it('sem mensagem diária parada, um aviso curto mostra que o Telegram voltou', async () => {
+			await env.DB.prepare('UPDATE products SET target_price_cents = 30000').run();
+			await runInDurableObject(getChecker(env), (_, state) => new Checker(state, env).checkOne(source.id, NOW, 'dev'));
+			await env.DB.prepare('UPDATE sources SET next_check_at = ?')
+				.bind(NOW + 11 * HOUR)
+				.run();
+			telegramUp = true;
+			await cron(10, 50);
+			expect(messages).toEqual([]);
+			await cron(60, 130);
+			expect(messages).toEqual(['O Telegram voltou a aceitar meus avisos. Ele recusou o de 30/11 às 09:00.']);
+			expect(pings.at(-1)).toBe('ok');
+		});
+
+		it('um alerta que sai limpa a falha', async () => {
+			await env.DB.prepare('UPDATE products SET target_price_cents = 30000').run();
+			const check = (at: number) =>
+				runInDurableObject(getChecker(env), (_, state) => new Checker(state, env).checkOne(source.id, at, 'dev'));
+			await check(NOW);
+			telegramUp = true;
+			await check(NOW + 2 * MINUTE);
+			await cron(10, 90);
+			expect(new Set(pings)).toEqual(new Set(['ok']));
+			expect(messages).toHaveLength(1);
+		});
+	});
+
 	it('Checar no meio da visita do Cron: uma busca, um alerta e um registro no histórico', async () => {
 		await env.DB.prepare('UPDATE products SET target_price_cents = 30000').run();
 		const page = Promise.withResolvers<void>();
