@@ -83,7 +83,12 @@ describe('runDailyReport', () => {
 				throw new Error('falha de rede ao falar com o Telegram');
 			},
 		});
-		expect(await runDailyReport(env.DB, NOW, d)).toEqual({ sent: 'none', problems: [], error: 'falha de rede ao falar com o Telegram' });
+		expect(await runDailyReport(env.DB, NOW, d)).toEqual({
+			sent: 'none',
+			problems: [],
+			error: 'falha de rede ao falar com o Telegram',
+			unsent: 'weekly',
+		});
 	});
 
 	it('`weekly` força o resumo fora da segunda', async () => {

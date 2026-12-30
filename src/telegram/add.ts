@@ -12,6 +12,7 @@ import { recordStoreRead } from '../check/store-block';
 import { PENDING_ACTION_TTL_MS } from '../config';
 import { type AddDraft, type PendingAction, clearPendingAction, getPendingAction, setPendingAction } from '../db/pending';
 import { createTrackedProduct, getProduct } from '../db/products';
+import { getLatestSnapshot } from '../db/snapshots';
 import { listSourcesWithStore, listStoreSources } from '../db/sources';
 import { getStoreByDomain, reopenStore } from '../db/stores';
 import type { Source, Store } from '../db/types';
@@ -21,6 +22,7 @@ import { isOneSizeLabel, joinSizeLabels } from '../lib/size-label';
 import { formatDateTime } from '../lib/time';
 import { cleanProductUrl, findUrlInText } from '../lib/url';
 import { getAdapter } from '../stores/registry';
+import type { ProductSnapshot } from '../stores/types';
 import { type CallbackAction, openStoreButton, retryAddButton } from './callbacks';
 import type { TelegramMessage } from './client';
 import { type BotContext, type Reply, editButtons, errorMessage, sendAll, toList } from './context';
@@ -143,6 +145,8 @@ async function addFromUrl(url: string, ctx: BotContext, options: AddOptions = {}
 	}
 	if (preview.outcome === 'blocked') return blockedReply(previewFailureMessage(preview), url);
 	if (preview.outcome !== 'ok') return previewFailureMessage(preview);
+	const renamed = store && (await registeredWithSameIds(db, store, preview.snapshot));
+	if (renamed) return renamed;
 
 	const draft: AddDraft = {
 		token: newToken(),
@@ -151,6 +155,7 @@ async function addFromUrl(url: string, ctx: BotContext, options: AddOptions = {}
 		adapterId: preview.adapterId,
 		storeName: store?.name ?? preview.siteName ?? domain,
 		snapshot: preview.snapshot,
+		...(preview.currencyUnverified && { currencyUnverified: true }),
 		checkedAt: now,
 	};
 	const [only, ...others] = draft.snapshot.sizes;
@@ -315,6 +320,22 @@ async function alreadyRegistered(db: D1Database, store: Store, url: string): Pro
 	const source = await findSource(db, store, url);
 	const product = source && (await getProduct(db, source.productId));
 	return product ? alreadyRegisteredMessage(product, source) : null;
+}
+
+/**
+ * A peça que a loja renomeou: o link velho e o novo abrem a mesma página, e a
+ * chave tirada do link não vê isso. Os ids dos tamanhos são da loja e não mudam
+ * com o nome, então um em comum com a última leitura já diz que é a mesma.
+ */
+async function registeredWithSameIds(db: D1Database, store: Store, snapshot: ProductSnapshot): Promise<Reply | null> {
+	const ids = new Set(snapshot.sizes.flatMap((s) => s.variantId ?? []));
+	for (const source of await listStoreSources(db, store.id)) {
+		const latest = await getLatestSnapshot(db, source.id);
+		if (!latest?.sizes.some((s) => s.variantId !== undefined && ids.has(s.variantId))) continue;
+		const product = await getProduct(db, source.productId);
+		if (product) return alreadyRegisteredMessage(product, source);
+	}
+	return null;
 }
 
 /** A fonte da mesma peça, mesmo que o link seja outro: com `?variant=`, dentro de uma coleção, com ou sem www. */

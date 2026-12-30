@@ -10,7 +10,7 @@ import { type ProductView, activeBlock, rows } from './common';
 import {
 	type SourceCheck,
 	type SourceHistory,
-	checkResultLines,
+	checkProblemLines,
 	historyMessage,
 	photoOf,
 	removeConfirmMessage,
@@ -104,8 +104,8 @@ export function listPageMessage(views: readonly ProductView[], requestedPage: nu
 /**
  * O cartão do produto no painel: o texto do /status, a foto como prévia de
  * link (para a mensagem continuar editável) e as ações. Com `checks` (depois
- * do Checar), o resultado da checagem vem no topo, para o toque ter resposta
- * mesmo quando nada muda.
+ * do Checar), o topo diz a hora da checagem, para o toque ter resposta mesmo
+ * quando nada muda, e o que deu errado. O que deu certo já está no cartão.
  */
 export function panelCardMessage(
 	view: ProductView,
@@ -127,7 +127,7 @@ export function panelCardMessage(
 		[panelListButton('‹ Voltar', page)],
 	];
 	const previewUrl = photoOf(view);
-	const result = checks ? [`<b>Checado agora</b> (${formatDateTime(now)})`, ...checkResultLines(checks), ''] : [];
+	const result = checks ? [`<b>Checado agora</b> (${formatDateTime(now)})`, ...checkProblemLines(checks), ''] : [];
 	const html = [...result, statusHtml(view, activeAlerts, now)].join('\n');
 	return { html, buttons, ...(previewUrl && { previewUrl }) };
 }

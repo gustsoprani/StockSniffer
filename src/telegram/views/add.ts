@@ -43,14 +43,16 @@ function withDraftPhoto({ snapshot }: AddDraft, message: TelegramMessage): Teleg
 	return snapshot.imageUrl ? { ...message, photoUrl: snapshot.imageUrl } : message;
 }
 
-/** Nome da peça, loja e preços. */
+/** Nome da peça, loja, preços e, se for o caso, o aviso da moeda. */
 function addPreviewHeader(draft: AddDraft, productName: string): string {
 	const { snapshot } = draft;
 	const prices = [pricesText({ priceCents: snapshot.priceCents, pixPriceCents: snapshot.pixPriceCents ?? null })];
 	// Preço por tamanho: o do produto é o mais barato, e o do tamanho escolhido aparece na pergunta do alvo.
 	if (snapshot.sizes.some((s) => s.priceCents !== undefined)) prices[0] = `a partir de ${prices[0]}`;
 	if (snapshot.listPriceCents !== undefined) prices.push(`De ${formatBrl(snapshot.listPriceCents)}`);
-	return `<b>${escapeHtml(productName)}</b>\n${escapeHtml(draft.storeName)} · ${prices.join(' · ')}`;
+	const lines = [`<b>${escapeHtml(productName)}</b>`, `${escapeHtml(draft.storeName)} · ${prices.join(' · ')}`];
+	if (draft.currencyUnverified) lines.push('Não consegui conferir se esse preço está em reais. Confira na loja.');
+	return lines.join('\n');
 }
 
 /** Botões da prévia, com ✓ nos tamanhos marcados. */

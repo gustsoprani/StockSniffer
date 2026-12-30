@@ -1,6 +1,6 @@
 /**
  * Utilitários para ler pedaços de HTML sem montar a árvore inteira.
- * As páginas têm ~600 KB e o Worker tem 10 ms de CPU, então os módulos
+ * As páginas têm ~600 KB e o plano grátis limita a CPU, então os módulos
  * procuram só os blocos que interessam, por índice e expressão regular.
  */
 import { normalizeDomain } from './domain';

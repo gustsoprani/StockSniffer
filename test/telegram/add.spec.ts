@@ -13,6 +13,7 @@ import { productName } from '../../src/telegram/add';
 import type { InlineButton } from '../../src/telegram/client';
 import { type BotContext, handleUpdate } from '../../src/telegram/commands';
 import { NOW, createProduct, createSource, createStore, getSourceByUrl } from '../db/helpers';
+import lojaintegradaPage from '../fixtures/lojaintegrada-produto.html?raw';
 import nuvemshopPerSize from '../fixtures/nuvemshop-precos-por-tamanho.html?raw';
 import nuvemshopOneSize from '../fixtures/nuvemshop-tamanho-unico.html?raw';
 import shopifyPage from '../fixtures/shopify-pagina.html?raw';
@@ -370,6 +371,61 @@ describe('/add: prévia', () => {
 		await s.run(url);
 		expect(s.sent[0].html).toContain(`Essa peça já está cadastrada: #${product.id} Calça`);
 		expect(s.previewed).toEqual([]);
+	});
+
+	it('página que não diz a moeda: a prévia avisa, logo abaixo do preço', async () => {
+		const silent = shopifyPage.replace('"active":"BRL"', '"rate":"1.0"');
+		const preview = async (page: string) => {
+			const s = setup((url) => (url.endsWith('.js') ? shopifyProduct : page));
+			await s.run('https://loja.example/products/calca');
+			return s.sent[0].html.split('\n').slice(1, 4);
+		};
+		const [prices, ...rest] = await preview(silent);
+		expect(prices).toContain('cartão R$ 200,00');
+		expect(rest).toEqual(['Não consegui conferir se esse preço está em reais. Confira na loja.', '']);
+		expect((await preview(shopifyPage)).join()).not.toContain('reais');
+	});
+
+	it('peça que a loja renomeou, com o link velho ou o novo: os ids dos tamanhos dizem que é a mesma', async () => {
+		await seedUoouStore();
+		const s = setup();
+		await s.run(PRODUCT_URL);
+		await pickSizes(s, [3]);
+		await s.run('pular');
+		expect(await count('products')).toBe(1);
+
+		s.sent.length = 0;
+		await s.run('https://www.loja-uoou.com.br/produto/calca-com-outro-nome');
+		expect(s.sent.map((m) => m.html)).toEqual([expect.stringMatching(/^Essa peça já está cadastrada: #1 Produto de teste/)]);
+		expect(await getPendingAction(env.DB, CHAT_ID, NOW)).toBeNull();
+	});
+
+	it('peça com outros ids na mesma loja abre a prévia', async () => {
+		await seedUoouStore();
+		const s = setup((url) => (url.endsWith('outra') ? partial.replaceAll('900000', '910000') : partial));
+		await s.run(PRODUCT_URL);
+		await pickSizes(s, [3]);
+		await s.run('pular');
+		s.sent.length = 0;
+		await s.run('https://www.loja-uoou.com.br/produto/outra');
+		expect(s.sent[0].html).toContain('Marque o seu tamanho');
+	});
+
+	it('duas peças da Loja Integrada com as mesmas opções de tamanho são duas peças', async () => {
+		const other = lojaintegradaPage.replaceAll(/data-produto-id="(\d+)"/g, 'data-produto-id="77$1"');
+		const s = setup((url) => (url.endsWith('outra') ? other : lojaintegradaPage));
+		await s.run('https://www.loja.example/bota');
+		await pickSizes(s, [1]);
+		await s.run('pular');
+		expect(await count('products')).toBe(1);
+
+		s.sent.length = 0;
+		await s.run('https://www.loja.example/outra');
+		expect(s.sent[0].html).toContain('Marque o seu tamanho');
+
+		s.sent.length = 0;
+		await s.run('https://www.loja.example/bota-com-outro-nome');
+		expect(s.sent[0].html).toMatch(/^Essa peça já está cadastrada: #1/);
 	});
 
 	describe('loja fechada', () => {

@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { checkSource } from '../../src/check/check-source';
+import { type CheckReport, checkSource } from '../../src/check/check-source';
 import { LIST_PAGE_SIZE, PENDING_ACTION_TTL_MS, RESERVATION_MS } from '../../src/config';
 import { openAlert } from '../../src/db/alerts';
 import { getProduct, setProductActive } from '../../src/db/products';
@@ -367,14 +367,68 @@ describe('/lista: painel', () => {
 		expect(s.checked).toEqual([source.id]);
 		expect(s.answers[0].text).toBe('Checando...');
 		const lines = s.texts[0].message.html.split('\n');
-		// O resultado vem no topo, antes do cartão.
-		expect(lines.slice(0, 3)).toEqual([
+		// Deu certo: o estoque e o preço estão no cartão logo abaixo, e o topo só confirma o toque.
+		expect(lines.slice(0, 3)).toEqual(['<b>Checado agora</b> (30/11 às 09:00)', '', `<b>#${product.id} Calça de teste</b>`]);
+		expect(lines).toContain('Checada às 09:00 · próxima às 09:10');
+	});
+
+	it('Checar com duas fontes: só a que deu errado ganha uma linha', async () => {
+		const { product, source, store } = await seed(env.DB);
+		const second = { productId: product.id, storeId: store.id, url: 'https://loja-exemplo.com.br/outra', sizeLabel: '42' };
+		await createSource(env.DB, second, NOW);
+		const s = setup();
+		const { checkOne } = s.ctx.checker;
+		s.ctx.checker = {
+			...s.ctx.checker,
+			checkOne: async (id, now, origin) => {
+				if (id !== source.id) throw new Error('sem memória');
+				return checkOne(id, now, origin);
+			},
+		};
+		await s.click(`pk:${product.id}:0`);
+		expect(s.texts[0].message.html.split('\n').slice(0, 3)).toEqual([
 			'<b>Checado agora</b> (30/11 às 09:00)',
-			'Loja Exemplo: 2 unidades · Pix R$ 190,00 · cartão R$ 200,00. Próxima checagem: 30/11 às 09:10.',
+			'Loja Exemplo: a checagem falhou (sem memória).',
 			'',
 		]);
-		expect(lines[3]).toBe(`<b>#${product.id} Calça de teste</b>`);
-		expect(lines).toContain('Checada às 09:00 · próxima às 09:10');
+	});
+
+	it.each([
+		[
+			'salto que espera a segunda leitura',
+			{ jump: { type: 'price_drop', confirmed: false } },
+			'cartão R$ 200,00 (mudança grande, a confirmar)',
+		],
+		['alerta que não saiu', { alerts: { types: ['restock'], error: 'HTTP 502' } }, 'O alerta não saiu: HTTP 502'],
+	] satisfies Array<[string, Partial<CheckReport>, string]>)(
+		'Checar que deu certo, mas com %s: continua detalhado',
+		async (_name, extra, detail) => {
+			const { product } = await seed(env.DB);
+			const s = setup();
+			s.ctx.checker = {
+				...s.ctx.checker,
+				checkOne: async (id, now) => ({
+					sourceId: id,
+					outcome: 'ok',
+					state: { priceCents: 20000, pixPriceCents: null, listPriceCents: null, available: true, stock: 2 },
+					snapshotRecorded: false,
+					nextCheckAt: now + 3 * MINUTE,
+					...extra,
+				}),
+			};
+			await s.click(`pk:${product.id}:0`);
+			const top = s.texts[0].message.html.split(`<b>#${product.id}`)[0];
+			expect(top).toContain('Loja Exemplo: 2 unidades');
+			expect(top).toContain(detail);
+		},
+	);
+
+	it('Checar com tudo desativado diz que não há o que checar', async () => {
+		const { product, source } = await seed(env.DB);
+		await env.DB.prepare('UPDATE sources SET active = 0 WHERE id = ?').bind(source.id).run();
+		const s = setup();
+		await s.click(`pk:${product.id}:0`);
+		expect(s.texts[0].message.html.split('\n')[1]).toBe('Nenhuma fonte ativa para checar.');
 	});
 
 	it('Checar com a loja bloqueando: visita mesmo assim e diz o que aconteceu', async () => {
@@ -690,7 +744,7 @@ describe('/historico', () => {
 		await run(`/histórico ${product.id}`);
 		const lines = sent[0].html.split('\n');
 		expect(lines[0]).toBe(`<b>Histórico: #${product.id} Calça de teste</b>`);
-		const newer = lines.findIndex((l) => l.startsWith('30/11 às 10:00 · 2 unidades'));
+		const newer = lines.findIndex((l) => l.startsWith('desde 30/11 às 10:00 · 2 unidades'));
 		expect(lines.slice(1, 3)).toEqual(['', '<b>Loja Exemplo</b> · tamanho 42']);
 		expect(lines.at(-2)).toBe('');
 		const older = lines.indexOf('30/11 às 09:00 · 2 unidades · Pix R$ 190,00 · cartão R$ 200,00');
@@ -739,7 +793,7 @@ describe('/historico', () => {
 				{ at: NOW + 4 * DAY, stock: 2 },
 			]);
 			expect(await periodLines(product.id)).toEqual([
-				'02/12 a 04/12 · 2 unidades · cartão R$ 200,00',
+				'desde 02/12 · 2 unidades · cartão R$ 200,00',
 				'01/12 às 10:00 · esgotado · cartão R$ 200,00',
 				'01/12 às 09:00 · 2 unidades · cartão R$ 200,00',
 				'30/11 às 09:00 · esgotado · cartão R$ 200,00',
@@ -752,7 +806,30 @@ describe('/historico', () => {
 				{ at: NOW, stock: 2 },
 				{ at: NOW + HOUR, stock: 2, other: 1 },
 			]);
-			expect(await periodLines(product.id)).toEqual(['30/11 às 09:00 · 2 unidades · cartão R$ 200,00']);
+			expect(await periodLines(product.id)).toEqual(['desde 30/11 às 09:00 · 2 unidades · cartão R$ 200,00']);
+		});
+
+		it('peça que não está sendo lida mostra até quando se sabe, e não "desde"', async () => {
+			const { product, source, store } = await seed(env.DB);
+			await record(source.id, [
+				{ at: NOW, stock: 2 },
+				{ at: NOW + 2 * DAY, stock: 2 },
+			]);
+			const known = ['30/11 a 02/12 · 2 unidades · cartão R$ 200,00'];
+			const current = ['desde 30/11 · 2 unidades · cartão R$ 200,00'];
+			expect(await periodLines(product.id)).toEqual(current);
+
+			await setProductActive(env.DB, product.id, false, NOW);
+			expect(await periodLines(product.id)).toEqual(known);
+			await setProductActive(env.DB, product.id, true, NOW);
+			expect(await periodLines(product.id)).toEqual(current);
+
+			await env.DB.prepare('UPDATE sources SET fail_count = 1 WHERE id = ?').bind(source.id).run();
+			expect(await periodLines(product.id)).toEqual(known);
+			await env.DB.prepare('UPDATE sources SET fail_count = 0 WHERE id = ?').bind(source.id).run();
+
+			await closeStore(store.id, NOW);
+			expect(await periodLines(product.id)).toEqual(known);
 		});
 
 		it('mostra os 10 períodos mais novos, por mais registros que cada um tenha', async () => {
@@ -761,7 +838,7 @@ describe('/historico', () => {
 			await record(source.id, items);
 			const lines = await periodLines(product.id);
 			expect(lines).toHaveLength(10);
-			expect(lines[0]).toMatch(/^22\/12 a 23\/12 /);
+			expect(lines[0]).toMatch(/^desde 22\/12 /);
 			expect(lines[9]).toMatch(/^04\/12 a 05\/12 /);
 		});
 
@@ -769,12 +846,12 @@ describe('/historico', () => {
 			const { product, source } = await seed(env.DB);
 			const days = Array.from({ length: HISTORY_READ_LIMIT + 1 }, (_, i) => ({ at: NOW + (i - HISTORY_READ_LIMIT) * DAY, stock: 2 }));
 			await record(source.id, days.slice(1));
-			expect(await periodLines(product.id)).toEqual(['23/08 a 30/11 · 2 unidades · cartão R$ 200,00']);
+			expect(await periodLines(product.id)).toEqual(['desde 23/08 · 2 unidades · cartão R$ 200,00']);
 			await record(source.id, days.slice(0, 1));
 			expect(await periodLines(product.id)).toEqual(['até 30/11 · 2 unidades · cartão R$ 200,00']);
 			await record(source.id, [{ at: NOW + DAY, stock: 0 }]);
 			expect(await periodLines(product.id)).toEqual([
-				'01/12 às 09:00 · esgotado · cartão R$ 200,00',
+				'desde 01/12 às 09:00 · esgotado · cartão R$ 200,00',
 				'até 30/11 · 2 unidades · cartão R$ 200,00',
 			]);
 		});
@@ -814,7 +891,7 @@ describe('/historico', () => {
 				[
 					'<p><b>Histórico: #7 A &amp; B</b></p><p><b>Loja Exemplo</b> · tamanho 42</p><table compact striped>',
 					'<tr><th align="left">Período</th><th align="left">Estoque</th><th align="right">Pix</th><th align="right">Cartão</th></tr>',
-					'<tr><td align="left">30/11 às 10:00</td><td align="left">2 un.</td><td align="right">1.140,00</td><td align="right">1.200,00</td></tr>',
+					'<tr><td align="left">desde 30/11 às 10:00</td><td align="left">2 un.</td><td align="right">1.140,00</td><td align="right">1.200,00</td></tr>',
 					'<tr><td align="left">30/11 às 09:00</td><td align="left">esgotado</td><td align="right">-</td><td align="right">1.200,00</td></tr>',
 					'</table><p>Menor preço: cartão R$ 1.200,00</p>',
 				].join(''),
@@ -824,7 +901,7 @@ describe('/historico', () => {
 		it('loja sem preço no Pix não tem a coluna; sem a contagem, o estoque é "disponível"', async () => {
 			expect(cells((await history([snapshot(0, {})])).richHtml ?? '')).toEqual([
 				['Período', 'Estoque', 'Cartão'],
-				['30/11 às 09:00', 'disponível', '1.200,00'],
+				['desde 30/11 às 09:00', 'disponível', '1.200,00'],
 			]);
 		});
 

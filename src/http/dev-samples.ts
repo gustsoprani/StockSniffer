@@ -7,6 +7,7 @@ import type { NewBaseline } from '../alerts/rules';
 import { suspectReading } from '../check/reading-checks';
 import type { SourceWithStore } from '../db/sources';
 import type { Product, Snapshot } from '../db/types';
+import { telegramBackMessage } from '../report/messages';
 import type { TelegramMessage } from '../telegram/client';
 import type { ProductView } from '../telegram/views/common';
 import { listPageMessage, panelCardMessage, panelHistoryMessage } from '../telegram/views/panel';
@@ -132,7 +133,7 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 			ctx,
 			{ priceCents: 21000, pixPriceCents: 19950, listPriceCents: 26000, available: true, stock: 1 },
 			[{ type: 'restock' }, { type: 'low_stock', stock: 1 }],
-			SAMPLE_PHOTO,
+			{ imageUrl: SAMPLE_PHOTO },
 		),
 		sourceAlertMessage(
 			ctx,
@@ -148,7 +149,14 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 				},
 				{ type: 'target_price', targetCents: 20000, price: { kind: 'pix', cents: 19950 } },
 			],
-			BROKEN_PHOTO,
+			{ imageUrl: BROKEN_PHOTO },
+		),
+		// Salto de preço que valeu sem a página dizer a moeda.
+		sourceAlertMessage(
+			ctx,
+			{ priceCents: 21000, pixPriceCents: null, listPriceCents: null, available: true, stock: null },
+			[{ type: 'price_drop', kind: 'card', fromCents: 42000, toCents: 21000, lowestEver: true }],
+			{ currencyUnverified: true },
 		),
 		sourceAlertMessage(ctx, { priceCents: 21000, pixPriceCents: 19950, listPriceCents: null, available: false, stock: null }, [
 			{ type: 'size_missing', labels: ['42'], since: now - 2 * 24 * HOUR, onPage: ['P', 'M', 'G', 'GG'] },
@@ -169,6 +177,7 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 		}),
 		storeClosedMessage(store, { closedUrl: 'https://example.com/password', since: now - 2 * HOUR }),
 		storeReopenedMessage(store, { closedForMs: 3 * HOUR + 20 * 60 * 1000, reopenedAt: now }),
+		telegramBackMessage(now - 3 * HOUR),
 		// Fonte com dois tamanhos: o alerta mostra cada um com o seu estoque.
 		sourceAlertMessage(
 			{ ...ctx, source: { ...ctx.source, sizeLabel: 'M|G' } },
@@ -186,7 +195,7 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 			},
 			[{ type: 'restock', sizes: ['M'] }],
 		),
-		// O painel do /lista: a página da lista, o histórico e o cartão, com a foto como prévia de link.
+		// O painel do /lista: a página da lista, o histórico e o cartão depois do Checar, com a foto como prévia de link.
 		listPageMessage(sampleList(now), 0, now),
 		panelHistoryMessage(
 			card.product,
@@ -200,6 +209,8 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 			],
 			0,
 		),
-		panelCardMessage(card, new Map(), 0, now),
+		panelCardMessage(card, new Map(), 0, now, [
+			{ source: card.sources[0], report: { sourceId: 0, outcome: 'ok', snapshotRecorded: false, nextCheckAt: now + HOUR } },
+		]),
 	];
 }

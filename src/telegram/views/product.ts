@@ -184,10 +184,15 @@ function historyPeriods(snapshots: readonly Snapshot[], sizeLabel: string): Hist
 	return periods;
 }
 
-/** `26/12 a 29/12`, ou a data com a hora em que começou, quando acabou no mesmo dia. */
-function periodText({ from, to }: HistoryPeriod, startUnknown: boolean): string {
+/**
+ * `26/12 a 29/12`, ou a data com a hora em que começou, quando acabou no mesmo
+ * dia. `ongoing`: é assim que a peça está agora, e o período ainda não acabou.
+ */
+function periodText({ from, to }: HistoryPeriod, { startUnknown, ongoing }: { startUnknown: boolean; ongoing: boolean }): string {
 	if (startUnknown) return `até ${formatDate(to)}`;
-	return formatDate(from) === formatDate(to) ? formatDateTime(from) : `${formatDate(from)} a ${formatDate(to)}`;
+	const sameDay = formatDate(from) === formatDate(to);
+	if (ongoing) return `desde ${sameDay ? formatDateTime(from) : formatDate(from)}`;
+	return sameDay ? formatDateTime(from) : `${formatDate(from)} a ${formatDate(to)}`;
 }
 
 /** O histórico numa tabela por link. O `html` traz os mesmos dados em linhas, para se o Telegram recusar a tabela. */
@@ -200,10 +205,12 @@ export function historyMessage(product: Product, histories: readonly SourceHisto
 		lines.push('', name);
 		blocks.push(paragraph(name));
 		const periods = historyPeriods(snapshots, source.sizeLabel);
+		// Pausada, com a loja fechada ou falhando, a peça não está sendo lida, e o último registro não diz como ela está agora.
+		const readNow = isScheduled(product, source) && source.failCount === 0;
 		const shown = periods.slice(0, HISTORY_MAX_PERIODS).map((period, i) => ({
 			...period,
 			// O período mais antigo da leitura pode ter começado antes dela.
-			when: periodText(period, truncated && i === periods.length - 1),
+			when: periodText(period, { startUnknown: truncated && i === periods.length - 1, ongoing: readNow && i === 0 }),
 		}));
 		if (shown.length === 0) {
 			lines.push('Sem registros ainda.');
@@ -279,8 +286,22 @@ export function checkResultMessage(product: Product, checks: readonly SourceChec
 	return { html: [`<b>Checagem: #${product.id} ${escapeHtml(product.name)}</b>`, ...checkResultLines(checks)].join('\n') };
 }
 
-/** Uma linha por fonte (mais o erro do alerta, se houver), igual no /checar e no cartão do painel. */
-export function checkResultLines(checks: readonly SourceCheck[]): string[] {
+/** O que o cartão não mostra: a checagem que falhou, o salto que espera a segunda leitura e o alerta que não saiu. */
+export function checkProblemLines(checks: readonly SourceCheck[]): string[] {
+	return checks.length === 0
+		? checkResultLines(checks)
+		: checks.filter((check) => !checkSettled(check)).flatMap((check) => checkResultLines([check]));
+}
+
+/** A leitura deu certo e já vale. */
+function checkSettled(check: SourceCheck): boolean {
+	if (!('report' in check)) return false;
+	const { outcome, jump, alerts } = check.report;
+	return outcome === 'ok' && jump?.confirmed !== false && !alerts?.error;
+}
+
+/** Uma linha por fonte (mais o erro do alerta, se houver). */
+function checkResultLines(checks: readonly SourceCheck[]): string[] {
 	const lines: string[] = [];
 	for (const check of checks) {
 		const store = escapeHtml(check.source.store.name);

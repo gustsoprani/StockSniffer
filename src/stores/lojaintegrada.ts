@@ -6,9 +6,11 @@
  *   (uma grade por opção, como tamanho ou cor) e `var produto_preco`, o preço
  *   atual (com a promoção, quando há);
  * - tamanhos: um link `atributo-item` por valor da grade, com `data-variacao-id`
- *   e o rótulo em `data-variacao-nome`, na ordem da loja;
+ *   e o rótulo em `data-variacao-nome`, na ordem da loja. Esse id é o da opção
+ *   ("38"), o mesmo em todas as peças da loja;
  * - cada tamanho tem um bloco `acoes-produto` com o mesmo `data-variacao-id` e a
- *   classe `disponivel` ou `indisponivel`. Quando dá para comprar, o bloco traz
+ *   classe `disponivel` ou `indisponivel`. O `data-produto-id` dele é só daquele
+ *   tamanho daquela peça, e é ele que vira o `variantId`. Quando dá para comprar, o bloco traz
  *   o preço (`data-sell-price`, em reais com ponto), o "De" (`<s class="preco-venda">`)
  *   e o Pix ("ou R$ X via Pix"). O tema repete os blocos para o celular; vale o primeiro;
  * - o bloco do produto (`data-variacao-id=""`) traz os preços do produto. Com
@@ -35,13 +37,15 @@ interface Prices {
 }
 
 interface Block {
+	/** `data-produto-id`: o id deste tamanho nesta peça, ou o da peça no bloco do produto. */
+	productId: string;
 	available: boolean;
 	prices: Prices;
 }
 
 const GENERATOR = 'Loja Integrada';
 const PRODUCT_ID = /\bvar PRODUTO_ID\s*=/;
-const BLOCK_TAG = /<div class="acoes-produto\b([^"]*)" data-produto-id="\d+" data-variacao-id="(\d*)">/g;
+const BLOCK_TAG = /<div class="acoes-produto\b([^"]*)" data-produto-id="(\d+)" data-variacao-id="(\d*)">/g;
 const BRL = String.raw`R\$\s*[\d.]+,\d{2}`;
 const LIST_PRICE = new RegExp(String.raw`<s class="preco-venda[^"]*">\s*(${BRL})\s*</s>`);
 const PIX_PRICE = new RegExp(String.raw`class="desconto-a-vista">\s*ou\s*<strong[^>]*>\s*(${BRL})\s*</strong>\s*via Pix`, 'i');
@@ -75,16 +79,16 @@ function readPrices(block: string): Prices {
 function readBlocks(html: string): Map<string, Block> {
 	const blocks = new Map<string, Block>();
 	for (const m of html.matchAll(BLOCK_TAG)) {
-		const id = m[2];
+		const [, className, productId, id] = m;
 		if (blocks.has(id)) continue;
-		const classes = m[1].split(/\s+/);
+		const classes = className.split(/\s+/);
 		let body: string;
 		try {
 			body = readBalancedDiv(html, m.index);
 		} catch (e) {
 			throw new ParseError('preço', (e as Error).message);
 		}
-		blocks.set(id, { available: classes.includes('disponivel'), prices: readPrices(body) });
+		blocks.set(id, { productId, available: classes.includes('disponivel'), prices: readPrices(body) });
 	}
 	return blocks;
 }
@@ -114,7 +118,7 @@ function buildSizes(html: string, blocks: Map<string, Block>): SizeState[] {
 	if (grades === 0) {
 		const product = blocks.get('');
 		if (!product) throw new ParseError('tamanhos', 'produto sem grade e sem o bloco acoes-produto dele');
-		return [{ label: ONE_SIZE_LABEL, available: product.available }];
+		return [{ label: ONE_SIZE_LABEL, available: product.available, variantId: product.productId }];
 	}
 	if (grades > 1) throw new ParseError('grade', `produto com ${grades} grades; o módulo ainda não separa o estoque por elas`);
 
@@ -123,15 +127,15 @@ function buildSizes(html: string, blocks: Map<string, Block>): SizeState[] {
 	const sized = labels.map(({ id, label }) => {
 		const block = blocks.get(id);
 		if (!block) throw new ParseError('tamanhos', `tamanho ${label} sem bloco acoes-produto`);
-		return { id, label, block };
+		return { label, block };
 	});
 
 	// Preço só por tamanho quando os tamanhos à venda cobram diferente.
 	const priced = sized.filter(({ block }) => block.prices.priceCents !== undefined);
 	const key = ({ prices }: Block) => `${prices.priceCents}/${prices.listPriceCents}/${prices.pixPriceCents}`;
 	const pricesVary = new Set(priced.map(({ block }) => key(block))).size > 1;
-	return sized.map(({ id, label, block }) => {
-		const size: SizeState = { label, available: block.available, variantId: id };
+	return sized.map(({ label, block }) => {
+		const size: SizeState = { label, available: block.available, variantId: block.productId };
 		if (pricesVary && block.prices.priceCents !== undefined) Object.assign(size, block.prices);
 		return size;
 	});

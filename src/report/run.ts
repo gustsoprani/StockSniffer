@@ -25,6 +25,8 @@ export interface DailyReport {
 	problems: HealthProblem[];
 	/** A mensagem não saiu. */
 	error?: string;
+	/** Qual mensagem não saiu, para ela ser tentada de novo. */
+	unsent?: 'weekly' | 'health';
 }
 
 /** `weekly` força (ou impede) o resumo, fora do dia dele. */
@@ -57,7 +59,7 @@ export async function runDailyReport(
 	try {
 		await deps.notify(message);
 	} catch (e) {
-		return { sent: 'none', problems, error: e instanceof Error ? e.message : String(e) };
+		return { sent: 'none', problems, error: e instanceof Error ? e.message : String(e), unsent: sent };
 	}
 	// Só depois de a mensagem sair, para o aviso perdido não se perder de novo.
 	await clearLostAlerts(

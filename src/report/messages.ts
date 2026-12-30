@@ -16,6 +16,11 @@ export function healthAlertMessage(problems: readonly HealthProblem[]): Telegram
 	return { html: fit(html) };
 }
 
+/** O teste que mostra que o Telegram voltou, quando nenhum outro aviso saiu antes. */
+export function telegramBackMessage(since: number): TelegramMessage {
+	return { html: `O Telegram voltou a aceitar meus avisos. Ele recusou o de ${formatDateTime(since)}.` };
+}
+
 export interface WeeklyInput {
 	products: readonly Product[];
 	sources: readonly SourceWithStore[];

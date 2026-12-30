@@ -18,7 +18,7 @@ import { jumpRecheckAt, nextCheckAt, nextStoreCheckAt, notifyRetryAt } from '../
 import { getAdapter } from '../stores/registry';
 import type { ProductSnapshot, StoreAdapter } from '../stores/types';
 import { type ClassifiedFailure, showsStoreOpen } from './classify';
-import { currencyFailure, fetchForeignCurrency } from './currency';
+import { checkCurrency, currencyFailure } from './currency';
 import { type CheckDeps, loggedHeaders, resolveDeps } from './deps';
 import { readProduct } from './read-product';
 import { type SuspectReading, type ValueJump, jumpValue, suspectReading, valueJump } from './reading-checks';
@@ -142,7 +142,11 @@ async function checkReading(db: D1Database, ctx: CheckContext, snapshot: Product
  */
 function jumpConfirmed(source: Source, seen: string | null, now: number): boolean {
 	if (source.jumpSeenAt === null) return false;
-	return source.jumpSeenValue === seen || now - source.jumpSeenAt >= JUMP_CONFIRM_MAX_MS;
+	return source.jumpSeenValue === seen || jumpExpired(source, now);
+}
+
+function jumpExpired({ jumpSeenAt }: Pick<Source, 'jumpSeenAt'>, now: number): boolean {
+	return jumpSeenAt !== null && now - jumpSeenAt >= JUMP_CONFIRM_MAX_MS;
 }
 
 /** A leitura que virou a base depois de leituras suspeitas seguidas: o que não batia e quantas foram. */
@@ -177,7 +181,7 @@ async function saveReading(
 	// A leitura que virou a base já se repetiu, e o preço dela não se compara com o anterior.
 	const jumpType = baseline ? null : valueJump(previousState(source), state, snapshot.sizes);
 	const jumpSeen = jumpType && jumpValue(jumpType, state);
-	if (jumpType && !jumpConfirmed(source, jumpSeen, now)) {
+	const holdJump = async (type: ValueJump): Promise<CheckReport> => {
 		// Salto de valor: só vale se a segunda leitura, daqui a 2 ou 3 min, mostrar o mesmo. A que mostra outro salto
 		// passa a ser a que espera, no intervalo normal: página que muda a cada leitura não ganha visita a mais.
 		const recheckAt = source.jumpSeenAt === null ? jumpRecheckAt(now, random) : next;
@@ -185,12 +189,17 @@ async function saveReading(
 		const keep = { notifyAttempts, pendingAlert, sizeMissingSince, suspectCount: 0 };
 		const waiting = { jumpSeenAt: source.jumpSeenAt ?? now, jumpSeenValue: jumpSeen };
 		await saveCheckOkKeepingState(db, sourceId, { ...keep, ...waiting, nextCheckAt: recheckAt }, now);
-		return { ...report, nextCheckAt: recheckAt, snapshotRecorded: false, jump: { type: jumpType, confirmed: false } };
-	}
+		return { ...report, nextCheckAt: recheckAt, snapshotRecorded: false, jump: { type, confirmed: false } };
+	};
+	if (jumpType && !jumpConfirmed(source, jumpSeen, now)) return holdJump(jumpType);
+	let currencyUnverified = false;
 	if (jumpType === 'price_drop' || jumpType === 'price_rise') {
 		// O salto se repetiu: antes de valer, confere se não foi a loja que trocou a moeda.
-		const currency = await fetchForeignCurrency(source.url, adapter, deps.fetcher);
-		if (currency !== null) return saveFailure(db, ctx, { outcome: 'module_broken', error: currencyFailure(currency).error });
+		const { foreign, verified } = await checkCurrency(source.url, adapter, deps.fetcher);
+		if (foreign !== null) return saveFailure(db, ctx, { outcome: 'module_broken', error: currencyFailure(foreign).error });
+		// Sem a página, o salto espera como se não tivesse se repetido, até o mesmo prazo.
+		if (!verified && !jumpExpired(source, now)) return holdJump(jumpType);
+		currencyUnverified = !verified;
 	}
 	const jump = jumpType ? { jump: { type: jumpType, confirmed: true } } : {};
 
@@ -207,6 +216,7 @@ async function saveReading(
 		imageUrl: snapshot.imageUrl,
 		previousAvailableSizes: previousAvailable,
 		sizes,
+		currencyUnverified,
 		...(baseline && { newBaseline: { kind: baseline.suspect.kind, reason: baseline.suspect.reason } }),
 	};
 	const alerts = notify && (await sendSourceAlerts(db, source, store, state, notify, page, now));

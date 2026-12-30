@@ -48,7 +48,7 @@ describe('sourceAlertMessage', () => {
 	});
 
 	it('com a foto da página, a mensagem leva photoUrl', () => {
-		const message = sourceAlertMessage(CTX, STATE, [{ type: 'restock' }], 'https://cdn.example/calca.jpg');
+		const message = sourceAlertMessage(CTX, STATE, [{ type: 'restock' }], { imageUrl: 'https://cdn.example/calca.jpg' });
 		expect(message.photoUrl).toBe('https://cdn.example/calca.jpg');
 	});
 
@@ -156,6 +156,21 @@ describe('mensagens de loja', () => {
 		expect(storeReopenedMessage(store, reopening).html.split('\n')[1]).toBe(
 			'Ficou fechada por 3 h 20 min e reabriu em 08/12 às 18:39. O aviso não saiu na hora; as peças dela já voltaram a ser checadas.',
 		);
+	});
+});
+
+describe('sourceAlertMessage: moeda sem conferir', () => {
+	const drop: SourceTrigger = { type: 'price_drop', kind: 'pix', fromCents: 20000, toCents: 11000, lowestEver: false };
+	const warning = 'Não consegui conferir a moeda desse preço. Confira na loja antes de comprar.';
+
+	it('o aviso vem logo depois da queda', () => {
+		const lines = sourceAlertMessage(CTX, STATE, [drop], { currencyUnverified: true }).html.split('\n');
+		expect(lines[1]).toMatch(/^O preço no Pix caiu 45%/);
+		expect(lines.slice(2, 4)).toEqual([warning, '']);
+	});
+
+	it('com a moeda conferida, não aparece', () => {
+		expect(sourceAlertMessage(CTX, STATE, [drop], { currencyUnverified: false }).html).not.toContain('moeda');
 	});
 });
 

@@ -114,8 +114,8 @@ describe('rotas /dev/*', () => {
 		};
 		const response = await handleRequest(request('/dev/telegram', { token: TOKEN }), devEnv(), { ...DEPS, notify });
 		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ sent: 12 });
-		expect(sent).toHaveLength(12);
+		expect(await response.json()).toEqual({ sent: 14 });
+		expect(sent).toHaveLength(14);
 		expect(sent[0].html).toContain('Teste do StockSniffer');
 		expect(sent.map((m) => m.html.split('\n')[0])).toEqual([
 			'<b>Teste do StockSniffer</b>',
@@ -123,25 +123,28 @@ describe('rotas /dev/*', () => {
 			'<b>Calça de exemplo</b>',
 			'<b>Calça de exemplo</b>',
 			'<b>Calça de exemplo</b>',
+			'<b>Calça de exemplo</b>',
 			'<b>Fonte com problema: Calça de exemplo</b>',
 			'<b>Loja fechou: Loja Exemplo</b>',
 			'<b>Loja reabriu: Loja Exemplo</b>',
+			expect.stringMatching(/^O Telegram voltou a aceitar meus avisos\./),
 			'<b>Calça de exemplo</b>',
 			'<b>6 produtos</b> · 3 com o seu tamanho',
 			'<b>Histórico: #0 Calça de exemplo</b>',
-			'<b>#0 Calça de exemplo</b>',
+			expect.stringMatching(/^<b>Checado agora<\/b>/),
 		]);
-		expect(sent.map((m) => m.photoUrl !== undefined)).toEqual([false, true, true, ...Array(9).fill(false)]);
-		expect(sent[4].html).toContain('nenhum tamanho em comum (antes: 40, 42, 44; agora: P, M, G)');
-		expect(sent[4].buttons?.at(-1)).toEqual([{ text: 'Manter', callbackData: 'keep:0' }]);
+		expect(sent.map((m) => m.photoUrl !== undefined)).toEqual([false, true, true, ...Array(11).fill(false)]);
+		expect(sent[3].html).toContain('Não consegui conferir a moeda');
+		expect(sent[5].html).toContain('nenhum tamanho em comum (antes: 40, 42, 44; agora: P, M, G)');
+		expect(sent[5].buttons?.at(-1)).toEqual([{ text: 'Manter', callbackData: 'keep:0' }]);
 		// Fonte com dois tamanhos: cada um com o seu estoque.
-		expect(sent[8].html).toContain('Tamanhos: M 4 unidades · G esgotado');
+		expect(sent[10].html).toContain('Tamanhos: M 4 unidades · G esgotado');
 		// O histórico: os dias iguais numa linha, e as duas mudanças do mesmo dia separadas.
-		expect(sent[10].html.split('\n').filter((line) => line.includes(' · Pix '))).toHaveLength(4);
-		expect(sent[10].richHtml?.match(/<tr>/g)).toHaveLength(5);
+		expect(sent[12].html.split('\n').filter((line) => line.includes(' · Pix '))).toHaveLength(4);
+		expect(sent[12].richHtml?.match(/<tr>/g)).toHaveLength(5);
 		// O cartão do painel: a foto como prévia de link, para a mensagem poder ser editada no lugar.
-		expect(sent[11]).toMatchObject({ previewUrl: 'https://placehold.co/600x800.jpg' });
-		expect(sent[11]).not.toHaveProperty('photoUrl');
+		expect(sent[13]).toMatchObject({ previewUrl: 'https://placehold.co/600x800.jpg' });
+		expect(sent[13]).not.toHaveProperty('photoUrl');
 		expect((await handleRequest(request('/dev/telegram', { method: 'GET', token: TOKEN }), devEnv(), DEPS)).status).toBe(405);
 	});
 

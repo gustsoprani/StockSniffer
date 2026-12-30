@@ -164,7 +164,7 @@ export const JUMP_RECHECK_MS = 2.5 * MINUTE;
 
 /**
  * Tempo, desde o primeiro salto, para duas leituras seguidas mostrarem o mesmo.
- * Depois dele, vale a leitura do momento.
+ * Depois dele, vale a leitura do momento, mesmo sem a moeda conferida.
  */
 export const JUMP_CONFIRM_MAX_MS = 60 * MINUTE;
 
@@ -206,6 +206,13 @@ export const HEALTH_WEBHOOK_ERROR_WINDOW_MS = 24 * 60 * MINUTE;
  */
 export const HEARTBEAT_EVERY_MINUTES = 10;
 export const HEARTBEAT_TIMEOUT_MS = 10_000;
+
+/**
+ * Com o Telegram recusando mensagens, de quanto em quanto tempo o robô tenta de
+ * novo a que não tem outra nova tentativa. Um pouco menos de 1 h: a tentativa
+ * sai junto do sinal de vida, e o Cron atrasa alguns segundos de um para outro.
+ */
+export const TELEGRAM_RETRY_MS = 55 * MINUTE;
 
 /** Tempo máximo de um envio ao Telegram. */
 export const TELEGRAM_TIMEOUT_MS = 10_000;

@@ -21,6 +21,10 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+/** A conferência anterior não tinha falha, ou já tinha. */
+const FIRST = { failedBefore: false, telegramDown: false };
+const AGAIN = { failedBefore: true, telegramDown: false };
+
 const watched = { DB: env.DB, HEALTHCHECK_URL: WATCHER };
 
 /** Endereço e corpo de cada chamada ao vigia. */
@@ -64,13 +68,13 @@ describe('heartbeatFailures', () => {
 
 describe('sendHeartbeat', () => {
 	it('sem o endereço do vigia, não chama nada', async () => {
-		expect(await sendHeartbeat({ DB: env.DB }, NOW, false)).toBe(false);
+		expect(await sendHeartbeat({ DB: env.DB }, NOW, FIRST)).toBe(false);
 		expect(fetchSpy).not.toHaveBeenCalled();
 	});
 
 	it('em dia: chama o endereço do vigia', async () => {
 		await seed(env.DB);
-		expect(await sendHeartbeat(watched, NOW, false)).toBe(false);
+		expect(await sendHeartbeat(watched, NOW, FIRST)).toBe(false);
 		expect(pings()).toEqual([{ url: WATCHER, body: 'em dia' }]);
 	});
 
@@ -78,8 +82,8 @@ describe('sendHeartbeat', () => {
 		// A fonte do seed vence em NOW e nunca é checada aqui.
 		await seed(env.DB);
 		const late = NOW + 2 * HOUR;
-		expect(await sendHeartbeat(watched, late, false)).toBe(true);
-		expect(await sendHeartbeat(watched, late + 10 * MINUTE, true)).toBe(true);
+		expect(await sendHeartbeat(watched, late, FIRST)).toBe(true);
+		expect(await sendHeartbeat(watched, late + 10 * MINUTE, AGAIN)).toBe(true);
 		expect(pings()).toEqual([
 			{ url: WATCHER, body: 'link sem checagem: 1' },
 			{ url: `${WATCHER}/fail`, body: 'link sem checagem: 1' },
@@ -92,15 +96,26 @@ describe('sendHeartbeat', () => {
 		await env.DB.prepare('UPDATE stores SET block_streak = 3, blocked_until = ? WHERE id = ?')
 			.bind(late + HOUR, store.id)
 			.run();
-		expect(await sendHeartbeat(watched, late, true)).toBe(false);
+		expect(await sendHeartbeat(watched, late, AGAIN)).toBe(false);
 		expect(pings()).toEqual([{ url: WATCHER, body: 'em dia' }]);
 	});
 
 	it('alerta que não sai em 5 tentativas vira falha', async () => {
 		const { source } = await seed(env.DB);
 		await env.DB.prepare('UPDATE sources SET notify_attempts = 5, last_checked_at = ? WHERE id = ?').bind(NOW, source.id).run();
-		await sendHeartbeat(watched, NOW, true);
+		await sendHeartbeat(watched, NOW, AGAIN);
 		expect(pings()).toEqual([{ url: `${WATCHER}/fail`, body: 'link com alerta que não saiu: 1' }]);
+	});
+
+	it('Telegram sem aceitar mensagem vira falha na segunda conferência seguida', async () => {
+		await seed(env.DB);
+		expect(await sendHeartbeat(watched, NOW, { ...FIRST, telegramDown: true })).toBe(true);
+		expect(await sendHeartbeat(watched, NOW, { ...AGAIN, telegramDown: true })).toBe(true);
+		const body = 'o Telegram não aceitou a última mensagem';
+		expect(pings()).toEqual([
+			{ url: WATCHER, body },
+			{ url: `${WATCHER}/fail`, body },
+		]);
 	});
 
 	it.each([
@@ -115,7 +130,7 @@ describe('sendHeartbeat', () => {
 		],
 	])('%s: vai para o log de erro, sem lançar nem mostrar o endereço', async (_, reply, message) => {
 		fetchSpy.mockImplementation(reply);
-		expect(await sendHeartbeat(watched, NOW, false)).toBe(false);
+		expect(await sendHeartbeat(watched, NOW, FIRST)).toBe(false);
 		expect(errorLog).toHaveBeenCalledExactlyOnceWith({ message: 'sinal de vida', error: message });
 		expect(JSON.stringify(errorLog.mock.calls)).not.toContain('uuid-de-teste');
 	});
