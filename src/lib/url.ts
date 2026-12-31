@@ -46,8 +46,15 @@ export function cleanProductUrl(raw: string): string | null {
 	return url.href;
 }
 
-/** Pontuação, aspas e fecha-parênteses no fim. O link de uma peça não termina assim. */
-const TRAILING_PUNCTUATION = /[.,;:!?…'"’”»)\]}>]+$/;
+/** Pontuação, aspas e fecha-parênteses. O link de uma peça não termina assim. */
+const PUNCTUATION = '.,;:!?…\'"’”»)]}>';
+
+/** Anda de trás para a frente: a regex equivalente tenta de novo a cada sinal repetido, e o tempo cresce com o quadrado do texto. */
+function trimPunctuation(link: string): string {
+	let end = link.length;
+	while (end > 0 && PUNCTUATION.includes(link[end - 1])) end--;
+	return link.slice(0, end);
+}
 
 /**
  * O primeiro link de uma mensagem. Ao compartilhar pelo app da loja, o link
@@ -57,7 +64,7 @@ const TRAILING_PUNCTUATION = /[.,;:!?…'"’”»)\]}>]+$/;
  */
 export function findUrlInText(text: string): string | null {
 	const withScheme = /https?:\/\/\S+/i.exec(text);
-	if (withScheme) return withScheme[0].replace(TRAILING_PUNCTUATION, '');
+	if (withScheme) return trimPunctuation(withScheme[0]);
 	const bare = /(?:^|\s)((?:[a-z0-9-]+\.)+[a-z]{2,}\/\S*)/i.exec(text);
-	return bare ? `https://${bare[1].replace(TRAILING_PUNCTUATION, '')}` : null;
+	return bare ? `https://${trimPunctuation(bare[1])}` : null;
 }

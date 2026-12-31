@@ -71,6 +71,7 @@ describe('findUrlInText', () => {
 		['“https://loja.com.br/produto/calca”.', 'aspas curvas e ponto'],
 		['<https://loja.com.br/produto/calca>', 'sinal de maior'],
 		['Olha loja.com.br/produto/calca!', 'exclamação, sem "https://"'],
+		['https://loja.com.br/produto/calca?!?!…»}]', 'vários sinais seguidos'],
 	])('a pontuação da frase não entra no link: %s', (text) => {
 		expect(findUrlInText(text)).toBe('https://loja.com.br/produto/calca');
 	});
@@ -78,6 +79,7 @@ describe('findUrlInText', () => {
 	it('pontuação no meio do link fica, e a barra e o "=" no fim também', () => {
 		expect(findUrlInText('https://loja.com.br/p/calca-(preta)-n.42/')).toBe('https://loja.com.br/p/calca-(preta)-n.42/');
 		expect(findUrlInText('https://loja.com.br/p?cor=')).toBe('https://loja.com.br/p?cor=');
+		expect(findUrlInText('https://loja.com.br/p!!!x')).toBe('https://loja.com.br/p!!!x');
 	});
 
 	it.each(['', 'quero uma calça', 'loja.com.br', 'R$ 189,90', '189.90'])('%j não tem link', (text) => {
