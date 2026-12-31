@@ -4,9 +4,11 @@
  * Nos outros dias, só manda mensagem, com som, se a conferência achar problema.
  */
 import { WEEKLY_SUMMARY_WEEKDAY } from '../config';
+import { listActiveSourceAlerts } from '../db/alerts';
 import { listProducts } from '../db/products';
 import { getSnapshotsAt } from '../db/snapshots';
 import { clearLostAlerts, listSourcesWithStore } from '../db/sources';
+import { errorMessage } from '../lib/error';
 import { weekdayInSaoPaulo } from '../lib/time';
 import type { Notifier, WebhookInfo } from '../telegram/client';
 import { type HealthProblem, type WebhookStatus, assessHealth } from './health';
@@ -29,6 +31,11 @@ export interface DailyReport {
 	unsent?: 'weekly' | 'health';
 }
 
+/** O dia do resumo semanal, no horário de Brasília. */
+export function isSummaryDay(now: number): boolean {
+	return weekdayInSaoPaulo(now) === WEEKLY_SUMMARY_WEEKDAY;
+}
+
 /** `weekly` força (ou impede) o resumo, fora do dia dele. */
 export async function runDailyReport(
 	db: D1Database,
@@ -36,9 +43,14 @@ export async function runDailyReport(
 	deps: DailyDeps,
 	options: { weekly?: boolean } = {},
 ): Promise<DailyReport> {
-	const [products, sources, webhook] = await Promise.all([listProducts(db), listSourcesWithStore(db), readWebhook(deps)]);
-	const problems = assessHealth({ products, sources, webhook }, now);
-	const weekly = options.weekly ?? weekdayInSaoPaulo(now) === WEEKLY_SUMMARY_WEEKDAY;
+	const [products, sources, failingSince, webhook] = await Promise.all([
+		listProducts(db),
+		listSourcesWithStore(db),
+		listActiveSourceAlerts(db, 'source_failing'),
+		readWebhook(deps),
+	]);
+	const problems = assessHealth({ products, sources, webhook, failingSince }, now);
+	const weekly = options.weekly ?? isSummaryDay(now);
 
 	let message;
 	if (weekly) {
@@ -59,13 +71,18 @@ export async function runDailyReport(
 	try {
 		await deps.notify(message);
 	} catch (e) {
-		return { sent: 'none', problems, error: e instanceof Error ? e.message : String(e), unsent: sent };
+		return { sent: 'none', problems, error: errorMessage(e), unsent: sent };
 	}
-	// Só depois de a mensagem sair, para o aviso perdido não se perder de novo.
-	await clearLostAlerts(
-		db,
-		problems.filter((p) => p.kind === 'alert_lost'),
-	);
+	// Só depois de a mensagem sair, para o aviso perdido não se perder de novo. Um erro aqui não sobe: a mensagem já
+	// saiu, e a conferência seria refeita de hora em hora. O aviso que ficar aparece de novo amanhã.
+	try {
+		await clearLostAlerts(
+			db,
+			problems.filter((p) => p.kind === 'alert_lost'),
+		);
+	} catch (e) {
+		console.error({ message: 'avisos perdidos não foram apagados', error: errorMessage(e) });
+	}
 	return { sent, problems };
 }
 
@@ -73,6 +90,6 @@ async function readWebhook(deps: DailyDeps): Promise<WebhookStatus> {
 	try {
 		return { info: await deps.webhookInfo() };
 	} catch (e) {
-		return { error: e instanceof Error ? e.message : String(e) };
+		return { error: errorMessage(e) };
 	}
 }

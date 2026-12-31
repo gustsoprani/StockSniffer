@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { NO_PRICE_HISTORY, getLatestSnapshot, getPriceHistory, insertSnapshot } from '../../src/db/snapshots';
 import { getSource, saveCheckSuccess } from '../../src/db/sources';
 import { NOW, createSource, getSourceByUrl, seed } from './helpers';
@@ -76,10 +76,17 @@ describe('sources', () => {
 		expect(reread?.failCount).toBe(2);
 	});
 
-	it('falha alto se o banco tiver um resultado desconhecido', async () => {
+	it('resultado desconhecido vale como ausente, com o erro no log: uma versão antiga lê o banco da nova sem parar', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 		const { source } = await seed(env.DB);
 		await env.DB.prepare(`UPDATE sources SET last_outcome = 'banana' WHERE id = ?`).bind(source.id).run();
-		await expect(getSource(env.DB, source.id)).rejects.toThrow(/banana/);
+		expect((await getSource(env.DB, source.id))?.lastOutcome).toBeNull();
+		expect(error).toHaveBeenCalledExactlyOnceWith({
+			message: 'valor desconhecido no banco',
+			column: 'sources.last_outcome',
+			value: 'banana',
+		});
+		error.mockRestore();
 	});
 });
 

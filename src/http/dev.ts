@@ -4,6 +4,7 @@
  */
 import { getSource } from '../db/sources';
 import { getStore } from '../db/stores';
+import { errorMessage } from '../lib/error';
 import type { Checker, CheckerApi } from '../scheduler/checker';
 import type { Notifier } from '../telegram/client';
 import { MIN_SECRET_LENGTH, safeEqual } from './auth';
@@ -82,7 +83,7 @@ async function sendSamples(deps: DevDeps, photo: string | null): Promise<Respons
 		try {
 			await deps.notify(message);
 		} catch (e) {
-			return Response.json({ sent: index, error: e instanceof Error ? e.message : String(e) }, { status: 502 });
+			return Response.json({ sent: index, error: errorMessage(e) }, { status: 502 });
 		}
 	}
 	return Response.json({ sent: messages.length });

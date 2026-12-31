@@ -166,12 +166,6 @@ describe('checkSource: falhas', () => {
 		expect(report).toMatchObject({ outcome: 'product_removed', nextCheckAt: NOW + 120 * MINUTE });
 	});
 
-	it('erro que não é de busca é bug: sobe sem gravar nada', async () => {
-		const { source } = await seed(env.DB);
-		await expect(checkSource(env.DB, source.id, NOW, deps(failingFetcher(new Error('bug'))))).rejects.toThrow('bug');
-		expect(await getSource(env.DB, source.id)).toMatchObject({ lastCheckedAt: null, nextCheckAt: NOW });
-	});
-
 	it('ok depois de falhas zera o fail_count e limpa o erro', async () => {
 		const { source } = await seed(env.DB);
 		await checkSource(env.DB, source.id, NOW, deps(fakeFetcher({ status: 503 })));

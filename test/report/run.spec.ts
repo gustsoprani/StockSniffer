@@ -1,10 +1,11 @@
 import { env } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { openAlert } from '../../src/db/alerts';
 import { insertSnapshot, getSnapshotsAt } from '../../src/db/snapshots';
 import { saveCheckSuccess } from '../../src/db/sources';
 import { type DailyDeps, runDailyReport } from '../../src/report/run';
 import type { TelegramMessage, WebhookInfo } from '../../src/telegram/client';
-import { NOW, seed } from '../db/helpers';
+import { NOW, brokenDb, seed } from '../db/helpers';
 import { DAY, HOUR } from './helpers';
 
 /** NOW (30/11/2026, 12:00 UTC) é uma segunda; o dia seguinte, terça. */
@@ -89,6 +90,35 @@ describe('runDailyReport', () => {
 			error: 'falha de rede ao falar com o Telegram',
 			unsent: 'weekly',
 		});
+	});
+
+	it('erro ao apagar os avisos perdidos não sobe: a mensagem já saiu', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { source } = await seed(env.DB);
+		await env.DB.prepare('UPDATE sources SET lost_alert_json = ?, last_checked_at = ?, next_check_at = ? WHERE id = ?')
+			.bind(JSON.stringify({ types: ['restock'], since: NOW }), TUESDAY, TUESDAY + HOUR, source.id)
+			.run();
+		const { sent, deps: d } = deps();
+		const db = brokenDb(env.DB, (sql) => sql.includes('lost_alert_json = NULL'));
+		expect(await runDailyReport(db, TUESDAY, d)).toMatchObject({ sent: 'health', problems: [{ kind: 'alert_lost' }] });
+		expect(sent).toHaveLength(1);
+		expect(error).toHaveBeenCalledExactlyOnceWith({ message: 'avisos perdidos não foram apagados', error: 'D1 fora do ar' });
+		error.mockRestore();
+	});
+
+	it('peça falhando um dia depois do alerta volta a aparecer, com a data dele', async () => {
+		const { source } = await seed(env.DB);
+		await env.DB.prepare(
+			"UPDATE sources SET last_outcome = 'module_broken', fail_count = 7, last_checked_at = ?, next_check_at = ? WHERE id = ?",
+		)
+			.bind(TUESDAY, TUESDAY + HOUR, source.id)
+			.run();
+		await openAlert(env.DB, { subjectType: 'source', subjectId: source.id, type: 'source_failing' }, 'module_broken', TUESDAY - 25 * HOUR);
+		const { sent, deps: d } = deps();
+		expect(await runDailyReport(env.DB, TUESDAY, d)).toMatchObject({ problems: [{ kind: 'still_failing', since: TUESDAY - 25 * HOUR }] });
+		expect(sent[0].html).toContain(
+			'#1 Calça de teste (Loja Exemplo): com falha desde 30/11 às 08:00 (o módulo não conseguiu ler a página).',
+		);
 	});
 
 	it('`weekly` força o resumo fora da segunda', async () => {

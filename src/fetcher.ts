@@ -4,6 +4,7 @@
  * fica sem suporte: o robô não troca de IP para contornar bloqueio.
  */
 import { FETCH_TIMEOUT_MS, MAX_BODY_BYTES, MAX_REDIRECTS, USER_AGENT } from './config';
+import { errorMessage } from './lib/error';
 import type { FetchedPage } from './stores/types';
 
 export type FetchErrorKind = 'timeout' | 'network' | 'redirect' | 'too_large';
@@ -44,9 +45,7 @@ export async function fetchPage(url: string, timeoutMs = FETCH_TIMEOUT_MS): Prom
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	const { signal } = controller;
 	const fail = (e: unknown) =>
-		signal.aborted
-			? new FetchError('timeout', `sem resposta em ${timeoutMs} ms`)
-			: new FetchError('network', e instanceof Error ? e.message : String(e));
+		signal.aborted ? new FetchError('timeout', `sem resposta em ${timeoutMs} ms`) : new FetchError('network', errorMessage(e));
 
 	try {
 		let current = url;

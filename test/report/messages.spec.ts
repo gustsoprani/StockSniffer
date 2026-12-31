@@ -95,6 +95,7 @@ describe('weeklySummaryMessage', () => {
 			lastReadAt: null,
 			lastCheckedAt: null,
 			homeCheckedAt: null,
+			errorStreak: 0,
 		};
 		const sources = [
 			source({ id: 1, failCount: 2, lastOutcome: 'blocked' }),
@@ -134,6 +135,7 @@ describe('weeklySummaryMessage', () => {
 			lastReadAt: null,
 			lastCheckedAt: null,
 			homeCheckedAt: null,
+			errorStreak: 0,
 		};
 		const sources = [source({ lastOutcome: 'blocked', store: blocked })];
 		const { html } = weeklySummaryMessage({ products: [product()], sources, weekStart: new Map(), problems: [], since: SINCE }, NOW);
@@ -177,6 +179,7 @@ describe('weeklySummaryMessage', () => {
 					lastReadAt: null,
 					lastCheckedAt: null,
 					homeCheckedAt: null,
+					errorStreak: 0,
 				},
 			}),
 		];
@@ -246,6 +249,26 @@ describe('healthAlertMessage', () => {
 				sourceId: 9,
 				alert: { types: ['restock'], since: NOW - HOUR },
 			},
+			{ kind: 'source_error', product: { id: 9, name: 'Cinto' }, storeName: 'Loja K', failCount: 4 },
+			{ kind: 'store_error', storeName: 'Loja L', errorStreak: 5 },
+			{
+				kind: 'still_failing',
+				storeName: 'Loja M & N',
+				products: [
+					{ id: 10, name: 'Gorro' },
+					{ id: 11, name: 'Luva' },
+				],
+				since: NOW - 26 * HOUR,
+				outcomes: ['module_broken', 'network_error'],
+			},
+			{
+				kind: 'still_failing',
+				storeName: 'Loja O',
+				products: [{ id: 12, name: 'Sapato' }],
+				since: NOW - 26 * HOUR,
+				outcomes: ['module_broken'],
+			},
+			{ kind: 'still_failing', storeName: 'Loja P', products: [{ id: 13, name: 'Bolsa' }], since: null, outcomes: ['unknown_page'] },
 		]);
 		expect(message.silent).toBeUndefined();
 		expect(message.html.split('\n')).toEqual([
@@ -262,8 +285,13 @@ describe('healthAlertMessage', () => {
 			'Loja H: fechada, com a visita à página inicial atrasada desde 30/11 às 06:00. Confira se já reabriu.',
 			'#7 Boné (Loja I): o aviso de 30/11 às 06:00 (reposição, estoque baixo) não saiu, e a loja está fechada. O robô tenta de novo na próxima leitura da peça.',
 			'#7 Boné (Loja I): o aviso de 30/11 às 09:00 (queda de preço) não saiu, e a loja está bloqueando o robô. O robô tenta de novo na próxima leitura da peça.',
-			'#7 Boné (Loja I): o aviso de 30/11 às 09:00 (queda de preço) não saiu, e a página da peça está com falha. O robô tenta de novo na próxima leitura da peça.',
+			'#7 Boné (Loja I): o aviso de 30/11 às 09:00 (queda de preço) não saiu, e a última checagem da peça falhou. O robô tenta de novo na próxima leitura da peça.',
 			'#8 Meia (Loja J): o aviso de 30/11 às 08:00 (reposição) não saiu a tempo, e o motivo dele já passou. Confira a peça na loja.',
+			'#9 Cinto (Loja K): 4 falhas seguidas, a última por erro do robô. O motivo está no log.',
+			'Loja L: o robô deu erro nas últimas 5 visitas à página inicial. O motivo está no log.',
+			'Loja M &amp; N: 2 peças com falha desde 29/11 às 07:00 (o módulo não conseguiu ler a página, erro de rede).',
+			'#12 Sapato (Loja O): com falha desde 29/11 às 07:00 (o módulo não conseguiu ler a página).',
+			'#13 Bolsa (Loja P): com falha (página desconhecida), e o aviso disso não saiu.',
 			'',
 			'A conferência roda de novo amanhã.',
 		]);

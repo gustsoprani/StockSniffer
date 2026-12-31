@@ -8,7 +8,8 @@ import { listProducts } from '../db/products';
 import { getPriceHistory, listRecentSnapshots } from '../db/snapshots';
 import { type SourceWithStore, listSourcesWithStore, postponeSources } from '../db/sources';
 import type { AlertType, Product } from '../db/types';
-import { type BotContext, errorMessage } from './context';
+import { errorMessage } from '../lib/error';
+import type { BotContext } from './context';
 import type { ProductView } from './views/common';
 import type { SourceCheck, SourceHistory } from './views/product';
 

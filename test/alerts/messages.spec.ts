@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { escapeHtml, sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from '../../src/alerts/messages';
+import {
+	escapeHtml,
+	sourceAlertMessage,
+	sourceFailingMessage,
+	storeBlockedMessage,
+	storeClosedMessage,
+	storeReopenedMessage,
+} from '../../src/alerts/messages';
 import type { SourceTrigger } from '../../src/alerts/rules';
 import type { SourceState } from '../../src/db/types';
 import { NOW } from '../db/helpers';
@@ -117,16 +124,14 @@ describe('sourceFailingMessage', () => {
 		['module_broken', 'O módulo da loja não conseguiu ler a página (preço: ausente).'],
 		['product_removed', 'O produto saiu do ar (HTTP 404). A fonte continua sendo checada'],
 		['network_error', 'Erro de rede (sem resposta em 15000 ms).'],
-		[
-			'suspect',
-			'A leitura da página não bateu com a anterior: nenhum tamanho em comum (antes: 40; agora: P). Enquanto isso, não sai alerta de preço nem de estoque; se a leitura nova se repetir, ela passa a valer como base.',
-		],
+		// O erro em si fica no log: o texto dele não diz nada para quem recebe o aviso.
+		['robot_error', 'O robô deu erro ao tratar a leitura. O motivo está no log.'],
 	] as const)('%s', (outcome, text) => {
 		const messages = {
 			module_broken: 'preço: ausente',
 			product_removed: 'HTTP 404',
 			network_error: 'sem resposta em 15000 ms',
-			suspect: 'nenhum tamanho em comum (antes: 40; agora: P)',
+			robot_error: 'D1_ERROR: no such column',
 		};
 		const { html } = sourceFailingMessage(CTX, { outcome, error: { message: messages[outcome] }, failCount: 4 });
 		expect(html).toContain(`4 falhas seguidas. ${text}`);
@@ -135,6 +140,25 @@ describe('sourceFailingMessage', () => {
 
 describe('mensagens de loja', () => {
 	const store = { name: 'Loja Exemplo', domain: 'loja.example' };
+
+	describe('loja bloqueando há horas', () => {
+		const blocked = { ...store, id: 1, status: 'open' as const, lastReadAt: Date.UTC(2026, 11, 8, 23, 50), productCount: 3 };
+
+		it('sem som, desde quando e quantas peças ficam sem vigia', () => {
+			expect(storeBlockedMessage(blocked)).toEqual({
+				html: '<b>Loja bloqueando o robô: Loja Exemplo</b>\nSem leitura desde 08/12 às 20:50. As 3 peças dela estão sem vigia. Confira na loja.',
+				buttons: [[{ text: 'Abrir na loja', url: 'https://loja.example/' }]],
+				silent: true,
+			});
+			expect(storeBlockedMessage({ ...blocked, productCount: 1 }).html).toContain('A peça dela está sem vigia. Confira na loja.');
+		});
+
+		it('com a loja fechada, o que falta ver é a reabertura', () => {
+			expect(storeBlockedMessage({ ...blocked, status: 'closed' }).html.split('\n')[1]).toBe(
+				'Sem leitura desde 08/12 às 20:50. Para o robô, ela segue fechada; confira se já reabriu.',
+			);
+		});
+	});
 
 	it('loja fechou: desde quando, no horário de Brasília, e a página de bloqueio', () => {
 		const message = storeClosedMessage(store, { closedUrl: 'https://loja.example/password', since: Date.UTC(2026, 11, 8, 21, 39) });

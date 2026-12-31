@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { type WebhookStatus, assessHealth } from '../../src/report/health';
+import { type HealthInput, type WebhookStatus, assessHealth as assess } from '../../src/report/health';
 import { NOW } from '../db/helpers';
 import { DAY, HOUR, MINUTE, product, source } from './helpers';
 
 const WEBHOOK_OK: WebhookStatus = {
 	info: { url: 'https://example.com/hook', pendingUpdateCount: 0, lastErrorAt: null, lastErrorMessage: null },
 };
+
+/** Sem `failingSince`, nenhuma fonte tem alerta de falha ativo. */
+function assessHealth(input: Omit<HealthInput, 'failingSince'> & Partial<HealthInput>, now: number) {
+	return assess({ failingSince: new Map(), ...input }, now);
+}
 
 describe('assessHealth: fontes paradas', () => {
 	it('fonte em dia não é problema', () => {
@@ -63,6 +68,7 @@ describe('assessHealth: fontes paradas', () => {
 					lastReadAt: null,
 					lastCheckedAt: null,
 					homeCheckedAt: null,
+					errorStreak: 0,
 				},
 			}),
 		];
@@ -85,6 +91,7 @@ describe('assessHealth: loja bloqueando o robô', () => {
 			lastReadAt: null,
 			lastCheckedAt: null,
 			homeCheckedAt: null,
+			errorStreak: 0,
 		};
 		const late = source({ nextCheckAt: NOW - 2 * HOUR, lastCheckedAt: NOW - 13 * HOUR, store: blocked });
 		expect(assessHealth({ products: [product()], sources: [late], webhook: WEBHOOK_OK }, NOW)).toEqual([]);
@@ -169,6 +176,81 @@ describe('assessHealth: link que redireciona', () => {
 	it('loja já fechada tem alerta próprio, e link que voltou a responder não é problema', () => {
 		expect(assess(redirecting({ status: 'closed', lastCheckedAt: NOW - 10 * MINUTE }))).toEqual([]);
 		expect(assess(source({ store: { ...source().store, lastCheckedAt: NOW - 10 * MINUTE } }))).toEqual([]);
+	});
+});
+
+describe('assessHealth: erro do próprio robô', () => {
+	const about = { product: { id: 1, name: 'Calça' }, storeName: 'Loja A' };
+	const store = (overrides: Partial<ReturnType<typeof source>['store']>) => ({ ...source().store, ...overrides });
+	const assess = (...sources: ReturnType<typeof source>[]) => assessHealth({ products: [product()], sources, webhook: WEBHOOK_OK }, NOW);
+
+	it('na peça: a partir de 3 falhas seguidas, se a última foi erro do robô', () => {
+		expect(assess(source({ lastOutcome: 'robot_error', failCount: 3 }))).toEqual([{ kind: 'source_error', ...about, failCount: 3 }]);
+		expect(assess(source({ lastOutcome: 'robot_error', failCount: 2 }))).toEqual([]);
+	});
+
+	it('na loja: a partir de 3 visitas seguidas, aberta ou fechada, uma vez por loja', () => {
+		const problem = { kind: 'store_error', storeName: 'Loja A', errorStreak: 3 };
+		expect(assess(source({ store: store({ errorStreak: 3 }) }), source({ id: 2, store: store({ errorStreak: 3 }) }))).toEqual([problem]);
+		expect(assess(source({ store: store({ errorStreak: 3, status: 'closed', nextCheckAt: NOW }) }))).toEqual([problem]);
+		expect(assess(source({ store: store({ errorStreak: 2 }) }))).toEqual([]);
+		expect(assess(source({ active: false, store: store({ errorStreak: 3 }) }))).toEqual([]);
+	});
+});
+
+describe('assessHealth: falha que continua um dia depois do alerta', () => {
+	const failing = (overrides: Parameters<typeof source>[0] = {}) => source({ lastOutcome: 'module_broken', failCount: 6, ...overrides });
+	const products = [product(), product({ id: 2, name: 'Camisa' }), product({ id: 3, name: 'Boné', active: false })];
+	const assess = (sources: ReturnType<typeof source>[], failingSince: Array<[number, number]>) =>
+		assessHealth({ products, sources, webhook: WEBHOOK_OK, failingSince: new Map(failingSince) }, NOW);
+	const pants = { id: 1, name: 'Calça' };
+
+	it('entra quando o alerta tem mais de 24 h', () => {
+		expect(assess([failing()], [[1, NOW - DAY + 1]])).toEqual([]);
+		expect(assess([failing()], [[1, NOW - DAY]])).toEqual([
+			{ kind: 'still_failing', storeName: 'Loja A', products: [pants], since: NOW - DAY, outcomes: ['module_broken'] },
+		]);
+	});
+
+	it('uma linha por loja: as peças sem repetir, o alerta mais antigo e cada motivo', () => {
+		const sources = [
+			failing(),
+			failing({ id: 2 }),
+			failing({ id: 3, productId: 2, lastOutcome: 'network_error' }),
+			failing({ id: 4, productId: 3 }),
+		];
+		const since: Array<[number, number]> = [
+			[1, NOW - 30 * HOUR],
+			[2, NOW - 40 * HOUR],
+			[3, NOW - 26 * HOUR],
+			[4, NOW - 90 * HOUR],
+		];
+		expect(assess(sources, since)).toEqual([
+			{
+				kind: 'still_failing',
+				storeName: 'Loja A',
+				products: [pants, { id: 2, name: 'Camisa' }],
+				since: NOW - 40 * HOUR,
+				outcomes: ['module_broken', 'network_error'],
+			},
+		]);
+	});
+
+	it('sem alerta ativo, ninguém avisou: entra na hora, a partir da falha que devia ter avisado', () => {
+		expect(assess([failing({ lastOutcome: 'unknown_page', failCount: 3 })], [])).toMatchObject([
+			{ kind: 'still_failing', since: null, outcomes: ['unknown_page'] },
+		]);
+		expect(assess([failing({ failCount: 2 })], [])).toEqual([]);
+	});
+
+	it('fica fora: produto fora do ar, loja fechada, loja bloqueando e loja que já tem a linha de sem leitura', () => {
+		const old: Array<[number, number]> = [[1, NOW - 3 * DAY]];
+		const store = (overrides: Partial<ReturnType<typeof source>['store']>) => ({ ...source().store, ...overrides });
+		expect(assess([failing({ lastOutcome: 'product_removed' })], old)).toEqual([]);
+		expect(assess([failing({ store: store({ status: 'closed', nextCheckAt: NOW }) })], old)).toEqual([]);
+		expect(assess([failing({ store: store({ blockStreak: 1, blockedUntil: NOW + HOUR }) })], old)).toEqual([]);
+		const unread = failing({ lastOutcome: 'network_error', store: store({ lastReadAt: NOW - 13 * HOUR }) });
+		expect(assess([unread], old).map((p) => p.kind)).toEqual(['store_unread']);
 	});
 });
 

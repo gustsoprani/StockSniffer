@@ -1,5 +1,6 @@
 /** Texto dos alertas no HTML do Telegram. Funções puras. */
 import { SUSPECT_ACCEPT_AT } from '../config';
+import type { LongBlockedStore } from '../db/stores';
 import type { LastError, Outcome, Product, SizeReading, Source, SourceState, Store } from '../db/types';
 import { formatBrl } from '../lib/money';
 import { sizeLabelText } from '../lib/size-label';
@@ -129,8 +130,8 @@ export function sourceAlertMessage(
 	return { html, buttons, ...(imageUrl && { photoUrl: imageUrl }) };
 }
 
-/** Falha que conta na fonte. Loja fechada e robô bloqueado são da loja e têm alerta próprio. */
-export type SourceFailureOutcome = Exclude<Outcome, 'ok' | 'store_closed' | 'blocked'>;
+/** Falha que conta na fonte. Loja fechada e robô bloqueado são da loja, e a leitura suspeita mostra que a página abre. */
+export type SourceFailureOutcome = Exclude<Outcome, 'ok' | 'store_closed' | 'blocked' | 'suspect'>;
 
 function failureDetail(outcome: SourceFailureOutcome, error: LastError): string {
 	switch (outcome) {
@@ -144,11 +145,8 @@ function failureDetail(outcome: SourceFailureOutcome, error: LastError): string 
 			return `O produto saiu do ar (${error.message}). A fonte continua sendo checada, porque a página pode voltar na reposição.`;
 		case 'network_error':
 			return `Erro de rede (${error.message}).`;
-		case 'suspect':
-			return (
-				`A leitura da página não bateu com a anterior: ${error.message}. Enquanto isso, não sai alerta de preço nem de ` +
-				'estoque; se a leitura nova se repetir, ela passa a valer como base.'
-			);
+		case 'robot_error':
+			return 'O robô deu erro ao tratar a leitura. O motivo está no log.';
 	}
 }
 
@@ -172,6 +170,16 @@ export function storeClosedMessage(store: Pick<Store, 'name' | 'domain'>, closur
 		`Página de bloqueio: ${escapeHtml(closure.closedUrl)}`,
 	].join('\n');
 	return { html, buttons: [[{ text: 'Abrir na loja', url: `https://${store.domain}/` }]] };
+}
+
+/** Loja que bloqueia o robô há horas. Sem som: não pede pressa, e pode sair de madrugada. */
+export function storeBlockedMessage({ name, domain, status, lastReadAt, productCount }: LongBlockedStore): TelegramMessage {
+	const products = productCount === 1 ? 'A peça dela está sem vigia.' : `As ${productCount} peças dela estão sem vigia.`;
+	const detail = status === 'closed' ? 'Para o robô, ela segue fechada; confira se já reabriu.' : `${products} Confira na loja.`;
+	const html = [`<b>Loja bloqueando o robô: ${escapeHtml(name)}</b>`, `Sem leitura desde ${formatDateTime(lastReadAt)}. ${detail}`].join(
+		'\n',
+	);
+	return { html, buttons: [[{ text: 'Abrir na loja', url: `https://${domain}/` }]], silent: true };
 }
 
 /** `late`: o aviso não saiu na hora da reabertura, e este é de uma tentativa seguinte. */

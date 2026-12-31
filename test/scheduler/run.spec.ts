@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CheckDeps } from '../../src/check/check-source';
 import { RESERVATION_MS } from '../../src/config';
 import { getSource } from '../../src/db/sources';
@@ -58,7 +58,8 @@ describe('runDueChecks', () => {
 		expect(report.checked.map((r) => r.sourceId)).toEqual([a2.id, d.id]);
 	});
 
-	it('o erro de uma fonte não impede as outras; ela fica reservada', async () => {
+	it('o erro de uma fonte não impede as outras; ela volta em 5 min', async () => {
+		vi.spyOn(console, 'error').mockImplementationOnce(() => {});
 		const { a1, b, c } = await seedStores();
 		const deps: CheckDeps = {
 			...DEPS,
@@ -71,7 +72,7 @@ describe('runDueChecks', () => {
 
 		expect(report.checked.map((r) => r.sourceId)).toEqual([a1.id, c.id]);
 		expect(report.errors).toEqual([{ subject: 'source', id: b.id, message: 'bug no módulo' }]);
-		expect(await getSource(env.DB, b.id)).toMatchObject({ lastCheckedAt: null, nextCheckAt: NOW + RESERVATION_MS });
+		expect(await getSource(env.DB, b.id)).toMatchObject({ lastOutcome: 'robot_error', failCount: 1, nextCheckAt: NOW + RESERVATION_MS });
 	});
 
 	it('duas execuções ao mesmo tempo não visitam a mesma fonte: a reserva é de quem chega antes', async () => {
@@ -118,6 +119,23 @@ describe('runDueChecks: estado da loja', () => {
 		expect(report.stores).toMatchObject([{ storeId: a, verdict: 'open', change: 'none' }]);
 		expect(report.checked.map((r) => r.sourceId)).toEqual([b.id, c.id]);
 		for (const id of [a1.id, a2.id]) expect((await getSource(env.DB, id))?.lastCheckedAt).toBeNull();
+	});
+
+	it('duas execuções ao mesmo tempo: só quem reservou a loja visita a home, e a outra não visita as peças dela', async () => {
+		const { a1 } = await seedStores();
+		await env.DB.prepare('UPDATE stores SET next_check_at = ? WHERE id = ?')
+			.bind(NOW - MINUTE, a1.storeId)
+			.run();
+		const visited: string[] = [];
+		const deps: CheckDeps = {
+			...WITH_HOME,
+			fetcher: async (url) => {
+				visited.push(url);
+				return WITH_HOME.fetcher(url);
+			},
+		};
+		await Promise.all([runDue(NOW, deps), runDue(NOW, deps)]);
+		expect(visited.filter((url) => url.startsWith('https://a.com.br/'))).toEqual(['https://a.com.br/']);
 	});
 
 	it('depois da reabertura, a rodada pega várias fontes da loja, as esgotadas primeiro', async () => {

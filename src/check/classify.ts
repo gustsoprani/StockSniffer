@@ -7,8 +7,8 @@ import { type FetchedPage, ParseError, type ProductSnapshot, type StoreAdapter }
 /** O que a busca devolveu: a página, ou o erro que impediu de chegar nela. */
 export type FetchResult = { page: FetchedPage } | { error: FetchError };
 
-/** Os resultados que saem só da página. A leitura suspeita depende da anterior e é decidida depois, na checagem. */
-export type PageFailureOutcome = Exclude<Outcome, 'ok' | 'suspect'>;
+/** Os resultados que saem só da página. A leitura suspeita depende da anterior, e o erro do robô não é da página. */
+export type PageFailureOutcome = Exclude<Outcome, 'ok' | 'suspect' | 'robot_error'>;
 
 export interface ClassifiedFailure {
 	outcome: PageFailureOutcome;

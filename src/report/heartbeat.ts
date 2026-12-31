@@ -7,6 +7,7 @@
 import { HEARTBEAT_EVERY_MINUTES, HEARTBEAT_TIMEOUT_MS } from '../config';
 import { listProducts } from '../db/products';
 import { listSourcesWithStore } from '../db/sources';
+import { errorMessage } from '../lib/error';
 import { type HealthProblem, assessChecks } from './health';
 
 export interface HeartbeatEnv {
@@ -25,6 +26,8 @@ const FAILURES: Partial<Record<HealthProblem['kind'], string>> = {
 	stale: 'link sem checagem',
 	store_overdue: 'loja fechada sem visita',
 	undelivered: 'link com alerta que não saiu',
+	source_error: 'link com erro do robô',
+	store_error: 'loja com erro do robô',
 };
 
 /** Uma linha por tipo de falha, como "link sem checagem: 2". Vazia quando está tudo em dia. */
@@ -45,14 +48,15 @@ export function isHeartbeatMinute(now: number): boolean {
  * chamada saber. A falha só vai para o vigia quando a conferência anterior
  * também achou (`failedBefore`): logo depois de um bloqueio ou de uma
  * reabertura, os links da loja ficam vencidos por alguns minutos, até a fila andar.
- * `telegramDown` também conta como falha: a última mensagem não saiu.
+ * `telegramDown` também conta como falha: a última mensagem não saiu. Igual ao
+ * `dailyStuck`: a conferência diária falhou mais de uma vez, e só o vigia pode contar.
  *
  * Nada aqui lança erro: o vigia fora do ar não pode atrapalhar as checagens.
  */
 export async function sendHeartbeat(
 	env: HeartbeatEnv,
 	now: number,
-	{ failedBefore, telegramDown }: { failedBefore: boolean; telegramDown: boolean },
+	{ failedBefore, telegramDown, dailyStuck }: { failedBefore: boolean; telegramDown: boolean; dailyStuck: boolean },
 ): Promise<boolean> {
 	if (!env.HEALTHCHECK_URL) return false;
 	let failed = failedBefore;
@@ -61,12 +65,13 @@ export async function sendHeartbeat(
 		const failures = [
 			...heartbeatFailures(assessChecks({ products, sources }, now)),
 			...(telegramDown ? ['o Telegram não aceitou a última mensagem'] : []),
+			...(dailyStuck ? ['a conferência diária não saiu'] : []),
 		];
 		failed = failures.length > 0;
 		if (failed) console.warn({ message: 'sinal de vida', failures, reported: failedBefore });
 		await ping(env.HEALTHCHECK_URL, failed && failedBefore, failed ? failures.join('\n') : 'em dia');
 	} catch (e) {
-		console.error({ message: 'sinal de vida', error: e instanceof Error ? e.message : String(e) });
+		console.error({ message: 'sinal de vida', error: errorMessage(e) });
 	}
 	return failed;
 }

@@ -3,13 +3,22 @@
  * gravação: se o Telegram falhar, nada é dado como avisado e a próxima
  * checagem tenta de novo.
  */
-import { SOURCE_FAILING_ALERT_AT } from '../config';
+import { SOURCE_FAILING_ALERT_AT, STORE_UNREAD_ALERT_MS } from '../config';
 import { type AlertChanges, clearAlert, getActiveAlert, listActiveAlertTypes, openAlert } from '../db/alerts';
 import { getProduct } from '../db/products';
 import { getPriceHistory } from '../db/snapshots';
+import { listLongBlockedStores } from '../db/stores';
 import type { AlertType, LastError, PriceAnchor, Product, Source, SourceState, Store } from '../db/types';
+import { errorMessage } from '../lib/error';
 import { type Notifier, TelegramError, type TelegramMessage } from '../telegram/client';
-import { type SourceFailureOutcome, sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from './messages';
+import {
+	type SourceFailureOutcome,
+	sourceAlertMessage,
+	sourceFailingMessage,
+	storeBlockedMessage,
+	storeClosedMessage,
+	storeReopenedMessage,
+} from './messages';
 import { type MissingSizes, type NewBaseline, planSourceAlerts } from './rules';
 
 /** O que uma checagem mandou, ou tentou mandar, para o Telegram. */
@@ -26,7 +35,7 @@ async function deliver(notify: Notifier, message: TelegramMessage, types: AlertT
 		await notify(message);
 		return { types };
 	} catch (e) {
-		const report: AlertReport = { types, error: e instanceof Error ? e.message : String(e) };
+		const report: AlertReport = { types, error: errorMessage(e) };
 		if (e instanceof TelegramError && e.retryAfterMs !== undefined) report.retryAfterMs = e.retryAfterMs;
 		return report;
 	}
@@ -144,6 +153,25 @@ export async function sendStoreClosedAlert(
 	const report = await deliver(notify, storeClosedMessage(store, closure), ['store_closed']);
 	if (!report.error) await openAlert(db, { subjectType: 'store', subjectId: store.id, type: 'store_closed' }, closure.closedUrl, now);
 	return report;
+}
+
+/**
+ * Lojas que bloqueiam o robô há mais de STORE_UNREAD_ALERT_MS, um aviso por
+ * episódio: a primeira resposta da loja encerra o alerta (`recordStoreRead`). O
+ * que não sair é tentado de novo na próxima chamada.
+ */
+export async function sendLongBlockedAlerts(
+	db: D1Database,
+	notify: Notifier,
+	now: number,
+): Promise<Array<{ storeId: number; alerts: AlertReport }>> {
+	const sent = [];
+	for (const store of await listLongBlockedStores(db, now - STORE_UNREAD_ALERT_MS)) {
+		const alerts = await deliver(notify, storeBlockedMessage(store), ['store_blocked']);
+		if (!alerts.error) await openAlert(db, { subjectType: 'store', subjectId: store.id, type: 'store_blocked' }, null, now);
+		sent.push({ storeId: store.id, alerts });
+	}
+	return sent;
 }
 
 /**

@@ -1,6 +1,6 @@
 import { type AlertReport, sendSourceFailingAlert, sendStoreClosedAlert, sendStoreReopenedAlert } from '../alerts/send';
 import { listWatchedSources, markSuspectsUnknown } from '../db/sources';
-import { closeStore, confirmStoreOpen, getStore, rescheduleStoreCheck, reopenStore } from '../db/stores';
+import { clearStoreErrors, closeStore, confirmStoreOpen, getStore, rescheduleStoreCheck, reopenStore } from '../db/stores';
 import type { HomeReference, Outcome, Source, Store } from '../db/types';
 import { nextCheckAt, nextStoreCheckAt, retryAfterMs, storeBlockedUntil } from '../scheduler/next-check';
 import { getAdapter } from '../stores/registry';
@@ -8,6 +8,7 @@ import { showsStoreOpen } from './classify';
 import { type CheckDeps, fetchResult, resolveDeps } from './deps';
 import { type HomeVerdict, decideHome, homeUrl } from './home';
 import { readProduct } from './read-product';
+import { recordStoreError } from './robot-error';
 import { type StoreBlock, holdStore, recordStoreRead } from './store-block';
 
 /**
@@ -59,19 +60,32 @@ interface StoreVisit {
  * peça, e a peça lida vale mais que a home. Na loja fechada, home que bloqueia
  * o robô segue a regra de bloqueio da loja (`store-block.ts`); na aberta, só a home
  * é adiada. Com `deps.notify`, avisa quando a loja fecha, quando reabre e quando
- * um link que redireciona junta falhas.
+ * um link que redireciona junta falhas. Um erro do próprio robô é contado na loja
+ * (`robot-error.ts`) e sobe.
  */
 export async function checkStore(db: D1Database, storeId: number, now: number, deps: Partial<CheckDeps> = {}): Promise<StoreCheckReport> {
 	const resolved = resolveDeps(deps);
-	const { fetcher, random } = resolved;
 	const store = await getStore(db, storeId);
 	if (!store) throw new Error(`loja ${storeId} não existe`);
+	try {
+		const report = await visitStore(db, store, resolved, now);
+		if (store.errorStreak > 0) await clearStoreErrors(db, storeId);
+		return report;
+	} catch (e) {
+		await recordStoreError(db, store, e, resolved.random, now);
+		throw e;
+	}
+}
+
+async function visitStore(db: D1Database, store: Store, deps: CheckDeps, now: number): Promise<StoreCheckReport> {
+	const storeId = store.id;
+	const { fetcher, random } = deps;
 	const adapter = getAdapter(store.adapterId);
 	if (!adapter) throw new Error(`módulo de loja "${store.adapterId}" não registrado`);
 
 	const sources = await listWatchedSources(db, storeId);
 	const suspects = store.status === 'open' ? sources.filter((source) => isSuspect(source, store)) : [];
-	const visit: StoreVisit = { store, suspects, deps: resolved, now };
+	const visit: StoreVisit = { store, suspects, deps, now };
 	const home = decideHome(await fetchResult(fetcher, homeUrl(store.domain, sources[0]?.url)), store, adapter);
 
 	if (home.verdict === 'open') {

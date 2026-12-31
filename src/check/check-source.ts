@@ -17,11 +17,12 @@ import { sameSizeLabel, splitSizeLabel } from '../lib/size-label';
 import { jumpRecheckAt, nextCheckAt, nextStoreCheckAt, notifyRetryAt } from '../scheduler/next-check';
 import { getAdapter } from '../stores/registry';
 import type { ProductSnapshot, StoreAdapter } from '../stores/types';
-import { type ClassifiedFailure, showsStoreOpen } from './classify';
+import { type ClassifiedFailure, type PageFailureOutcome, showsStoreOpen } from './classify';
 import { checkCurrency, currencyFailure } from './currency';
 import { type CheckDeps, loggedHeaders, resolveDeps } from './deps';
 import { readProduct } from './read-product';
 import { type SuspectReading, type ValueJump, jumpValue, suspectReading, valueJump } from './reading-checks';
+import { recordSourceError } from './robot-error';
 import { availableSizeLabels, missingSizeLabels, mySizeReadings, shouldRecordSnapshot, toSourceState } from './source-state';
 import { type StoreBlock, holdStore, recordStoreRead } from './store-block';
 
@@ -66,7 +67,8 @@ export interface CheckReport {
  * checagem na fonte e no histórico. Com `store_closed`, mexe também na loja:
  * fecha direto quando o módulo reconheceu a página de bloqueio; senão, marca a
  * confirmação pela home. Com `deps.notify`, manda os alertas (`alerts/rules.ts`).
- * Uma leitura ok ainda passa pelas conferências do `reading-checks.ts`.
+ * Uma leitura ok ainda passa pelas conferências do `reading-checks.ts`. Um erro
+ * do próprio robô conta como falha da fonte (`robot-error.ts`) e sobe.
  */
 export async function checkSource(db: D1Database, sourceId: number, now: number, deps: Partial<CheckDeps> = {}): Promise<CheckReport> {
 	const resolved = resolveDeps(deps);
@@ -78,8 +80,17 @@ export async function checkSource(db: D1Database, sourceId: number, now: number,
 		headers ??= loggedHeaders(page.headers);
 		return page;
 	};
-	const report = await runCheck(db, sourceId, now, { ...resolved, fetcher });
-	return headers ? { ...report, headers } : report;
+	const source = await getSource(db, sourceId);
+	if (!source) throw new Error(`fonte ${sourceId} não existe`);
+	const store = await getStore(db, source.storeId);
+	if (!store) throw new Error(`loja ${source.storeId} da fonte ${sourceId} não existe`);
+	try {
+		const report = await runCheck(db, { source, store, deps: { ...resolved, fetcher }, now });
+		return headers ? { ...report, headers } : report;
+	} catch (e) {
+		await recordSourceError(db, { source, store }, e, resolved, now);
+		throw e;
+	}
 }
 
 interface CheckContext {
@@ -90,14 +101,11 @@ interface CheckContext {
 	now: number;
 }
 
-async function runCheck(db: D1Database, sourceId: number, now: number, deps: CheckDeps): Promise<CheckReport> {
-	const source = await getSource(db, sourceId);
-	if (!source) throw new Error(`fonte ${sourceId} não existe`);
-	const store = await getStore(db, source.storeId);
-	if (!store) throw new Error(`loja ${source.storeId} da fonte ${sourceId} não existe`);
+async function runCheck(db: D1Database, visit: Omit<CheckContext, 'adapter'>): Promise<CheckReport> {
+	const { source, store, deps, now } = visit;
 	const adapter = getAdapter(store.adapterId);
 	if (!adapter) throw new Error(`módulo de loja "${store.adapterId}" não registrado`);
-	const ctx: CheckContext = { source, store, adapter, deps, now };
+	const ctx: CheckContext = { ...visit, adapter };
 
 	const result = await readProduct(source.url, adapter, deps.fetcher);
 	if (result.outcome === 'blocked') return saveBlocked(db, ctx, result);
@@ -121,18 +129,34 @@ async function checkReading(db: D1Database, ctx: CheckContext, snapshot: Product
 	const latest = await getLatestSnapshot(db, source.id);
 	const suspect = latest ? suspectReading(latest.sizes, snapshot.sizes) : null;
 	if (suspect === null) return saveReading(db, ctx, snapshot, latest);
-	// Leitura que não bate com a anterior: sem alerta e sem estado novo, até ela se repetir. Com ids novos, a segunda vem
-	// em 2 a 3 min e já vale, porque pode ser uma reposição curta; página que troca de id a cada leitura não ganha visita
-	// a mais e, como a grade sem tamanho em comum, espera SUSPECT_ACCEPT_AT.
+	// Leitura que não bate com a anterior: sem alerta e sem estado novo, até ela se repetir. Com ids novos, basta a segunda
+	// mostrar os mesmos, mesmo que uma falha de rede ou um bloqueio tenha ficado entre as duas.
 	const suspectCount = source.suspectCount + 1;
-	const { reason, variantIds } = suspect;
-	const repeated = variantIds !== undefined && source.lastError?.variantIds === variantIds;
-	if (!repeated && suspectCount < SUSPECT_ACCEPT_AT) {
-		const recheckAt = variantIds !== undefined && suspectCount === 1 ? jumpRecheckAt(ctx.now, ctx.deps.random) : undefined;
-		const error = { message: reason, title: snapshot.title, variantIds };
-		return saveFailure(db, ctx, { outcome: 'suspect', error }, { suspectCount, recheckAt });
-	}
+	const repeated = suspect.variantIds !== undefined && source.suspectVariantIds === suspect.variantIds;
+	if (!repeated && suspectCount < SUSPECT_ACCEPT_AT) return saveSuspect(db, ctx, snapshot.title, suspect, suspectCount);
 	return saveReading(db, ctx, snapshot, latest, { suspect, suspectCount });
+}
+
+/**
+ * Guarda a leitura suspeita. Ela não conta como falha e zera as que havia,
+ * porque a página abriu. Com ids novos, a segunda leitura vem em 2 a 3 min: pode
+ * ser uma reposição curta. Página que troca de id a cada leitura não ganha visita
+ * a mais e, como a grade sem tamanho em comum, espera SUSPECT_ACCEPT_AT.
+ */
+async function saveSuspect(
+	db: D1Database,
+	{ source, deps: { random }, now }: CheckContext,
+	title: string,
+	{ reason, variantIds }: SuspectReading,
+	count: number,
+): Promise<CheckReport> {
+	const outcome = 'suspect';
+	const error = { message: reason, title };
+	const next =
+		variantIds !== undefined && count === 1 ? jumpRecheckAt(now, random) : nextCheckAt({ outcome, failCount: count }, now, random);
+	const suspect = { count, variantIds: variantIds ?? null };
+	await saveCheckFailure(db, source.id, { outcome, error, failCount: 0, nextCheckAt: next, suspect }, now);
+	return { sourceId: source.id, outcome, error, snapshotRecorded: false, nextCheckAt: next };
 }
 
 /**
@@ -264,8 +288,8 @@ async function saveReading(
 /**
  * A loja bloqueou o robô. O bloqueio é da loja, não da página: ela inteira fica
  * em espera, e a fonte grava o resultado sem somar falha e volta quando a espera
- * acabar. Não sai aviso: o bloqueio vai e volta ao longo do dia, e quem fala dele
- * é a conferência diária, quando a loja passa horas sem nenhuma leitura.
+ * acabar. Não sai aviso daqui: o bloqueio vai e volta ao longo do dia. Quem avisa
+ * é o `sendLongBlockedAlerts`, quando a loja passa horas sem nenhuma leitura.
  */
 async function saveBlocked(
 	db: D1Database,
@@ -289,24 +313,26 @@ async function saveBlocked(
 	};
 }
 
-/** Uma falha da página, ou a leitura suspeita, que só se descobre depois do parse. O bloqueio tem caminho próprio. */
-type Failure = Omit<ClassifiedFailure, 'outcome'> & { outcome: Exclude<Outcome, 'ok' | 'blocked'> };
+/** Uma falha da página. O bloqueio tem caminho próprio. */
+type Failure = Omit<ClassifiedFailure, 'outcome'> & { outcome: Exclude<PageFailureOutcome, 'blocked'> };
 
-async function saveFailure(
-	db: D1Database,
-	{ source, store, adapter, deps, now }: CheckContext,
-	failure: Failure,
-	suspect?: { suspectCount: number; recheckAt?: number },
-): Promise<CheckReport> {
+/** A última checagem pediu uma segunda leitura para 2 a 3 min depois: ela viu ids novos ou um salto pela primeira vez. */
+function awaitsSecondReading({ lastOutcome, lastCheckedAt, suspectCount, suspectVariantIds, jumpSeenAt }: Source): boolean {
+	if (lastOutcome === 'suspect') return suspectCount === 1 && suspectVariantIds !== null;
+	return lastOutcome === 'ok' && jumpSeenAt !== null && jumpSeenAt === lastCheckedAt;
+}
+
+async function saveFailure(db: D1Database, { source, store, deps, now }: CheckContext, failure: Failure): Promise<CheckReport> {
 	const { random, notify } = deps;
 	const sourceId = source.id;
 	const storeClosed = failure.outcome === 'store_closed';
 	const failCount = storeClosed ? source.failCount : source.failCount + 1;
+	// A rede falhou bem na segunda leitura: ela volta no mesmo prazo, uma vez, porque a reposição que pediu a leitura pode ser curta.
 	const next =
-		suspect?.recheckAt ??
-		nextCheckAt({ outcome: failure.outcome, failCount }, now, random, adapter.soldOutIntervalMs, adapter.checkIntervalMs);
-	const saved = { outcome: failure.outcome, error: failure.error, failCount, nextCheckAt: next, suspectCount: suspect?.suspectCount };
-	await saveCheckFailure(db, sourceId, saved, now);
+		failure.outcome === 'network_error' && awaitsSecondReading(source)
+			? jumpRecheckAt(now, random)
+			: nextCheckAt({ outcome: failure.outcome, failCount }, now, random);
+	await saveCheckFailure(db, sourceId, { outcome: failure.outcome, error: failure.error, failCount, nextCheckAt: next }, now);
 	const report: CheckReport = { sourceId, outcome: failure.outcome, error: failure.error, snapshotRecorded: false, nextCheckAt: next };
 	if (failure.outcome !== 'store_closed') {
 		const failing = { outcome: failure.outcome, error: failure.error, failCount };

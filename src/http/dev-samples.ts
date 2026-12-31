@@ -2,12 +2,18 @@
  * Mensagens de exemplo da rota POST /dev/telegram: uma de cada tipo de alerta,
  * com dados fictícios, montadas pelas mesmas funções dos alertas de verdade.
  */
-import { sourceAlertMessage, sourceFailingMessage, storeClosedMessage, storeReopenedMessage } from '../alerts/messages';
+import {
+	sourceAlertMessage,
+	sourceFailingMessage,
+	storeBlockedMessage,
+	storeClosedMessage,
+	storeReopenedMessage,
+} from '../alerts/messages';
 import type { NewBaseline } from '../alerts/rules';
 import { suspectReading } from '../check/reading-checks';
 import type { SourceWithStore } from '../db/sources';
 import type { Product, Snapshot } from '../db/types';
-import { telegramBackMessage } from '../report/messages';
+import { healthAlertMessage, telegramBackMessage } from '../report/messages';
 import type { TelegramMessage } from '../telegram/client';
 import type { ProductView } from '../telegram/views/common';
 import { listPageMessage, panelCardMessage, panelHistoryMessage } from '../telegram/views/panel';
@@ -51,6 +57,7 @@ function sampleView(now: number, id: number, name: string, photo: string | null,
 		lostAlert: null,
 		sizeMissingSince: null,
 		suspectCount: 0,
+		suspectVariantIds: null,
 		jumpSeenAt: null,
 		jumpSeenValue: null,
 		anchorPixCents: 19950,
@@ -69,6 +76,7 @@ function sampleView(now: number, id: number, name: string, photo: string | null,
 			lastReadAt: now,
 			lastCheckedAt: null,
 			homeCheckedAt: null,
+			errorStreak: 0,
 		},
 	};
 	return { product, sources: [source] };
@@ -175,9 +183,31 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 			},
 			failCount: 3,
 		}),
+		// Erro do próprio robô, no lugar de uma falha da página.
+		sourceFailingMessage(ctx, { outcome: 'robot_error', error: { message: 'erro de exemplo' }, failCount: 3 }),
+		storeBlockedMessage({ ...store, id: 0, status: 'open', lastReadAt: now - 12 * HOUR, productCount: 3 }),
 		storeClosedMessage(store, { closedUrl: 'https://example.com/password', since: now - 2 * HOUR }),
 		storeReopenedMessage(store, { closedForMs: 3 * HOUR + 20 * 60 * 1000, reopenedAt: now }),
 		telegramBackMessage(now - 3 * HOUR),
+		// A conferência das 9h com as falhas que se arrastam e os erros do robô.
+		healthAlertMessage([
+			{ kind: 'source_error', product: ctx.product, storeName: store.name, failCount: 3 },
+			{ kind: 'store_error', storeName: store.name, errorStreak: 3 },
+			{
+				kind: 'still_failing',
+				storeName: 'Loja de Teste',
+				products: [ctx.product, { id: 0, name: 'Camisa de exemplo' }],
+				since: now - 26 * HOUR,
+				outcomes: ['module_broken'],
+			},
+			{
+				kind: 'still_failing',
+				storeName: 'Loja de Teste',
+				products: [ctx.product],
+				since: null,
+				outcomes: ['unknown_page'],
+			},
+		]),
 		// Fonte com dois tamanhos: o alerta mostra cada um com o seu estoque.
 		sourceAlertMessage(
 			{ ...ctx, source: { ...ctx.source, sizeLabel: 'M|G' } },

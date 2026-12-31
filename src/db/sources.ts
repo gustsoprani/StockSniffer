@@ -33,6 +33,7 @@ interface SourceRow {
 	lost_alert_json: string | null;
 	size_missing_since: number | null;
 	suspect_count: number;
+	suspect_variant_ids: string | null;
 	jump_seen_at: number | null;
 	jump_seen_value: string | null;
 	anchor_pix_cents: number | null;
@@ -65,6 +66,7 @@ function toSource(row: SourceRow): Source {
 		lostAlert: parseHeldAlert(row.lost_alert_json),
 		sizeMissingSince: row.size_missing_since,
 		suspectCount: row.suspect_count,
+		suspectVariantIds: row.suspect_variant_ids,
 		jumpSeenAt: row.jump_seen_at,
 		jumpSeenValue: row.jump_seen_value,
 		anchorPixCents: row.anchor_pix_cents,
@@ -107,6 +109,7 @@ export type SourceStore = Pick<
 	| 'lastReadAt'
 	| 'lastCheckedAt'
 	| 'homeCheckedAt'
+	| 'errorStreak'
 >;
 
 export interface SourceWithStore extends Source {
@@ -120,7 +123,7 @@ export async function listSourcesWithStore(db: D1Database, productId?: number): 
 			`SELECT s.*, st.name AS store_name, st.domain AS store_domain, st.status AS store_status, st.status_since AS store_status_since,
 			   st.block_streak AS store_block_streak, st.blocked_until AS store_blocked_until, st.last_read_at AS store_last_read_at,
 			   st.last_checked_at AS store_last_checked_at, st.home_checked_at AS store_home_checked_at,
-			   st.next_check_at AS store_next_check_at
+			   st.next_check_at AS store_next_check_at, st.error_streak AS store_error_streak
 			 FROM sources s JOIN stores st ON st.id = s.store_id
 			 WHERE ?1 IS NULL OR s.product_id = ?1
 			 ORDER BY s.product_id, s.id`,
@@ -138,6 +141,7 @@ export async function listSourcesWithStore(db: D1Database, productId?: number): 
 				store_last_checked_at: number | null;
 				store_home_checked_at: number | null;
 				store_next_check_at: number | null;
+				store_error_streak: number;
 			}
 		>();
 	return results.map((row) => ({
@@ -154,6 +158,7 @@ export async function listSourcesWithStore(db: D1Database, productId?: number): 
 			lastReadAt: row.store_last_read_at,
 			lastCheckedAt: row.store_last_checked_at,
 			homeCheckedAt: row.store_home_checked_at,
+			errorStreak: row.store_error_streak,
 		},
 	}));
 }
@@ -199,7 +204,8 @@ export async function saveCheckSuccess(
 			`UPDATE sources SET
 			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, notify_attempts = 0, next_check_at = ?,
 			   price_cents = ?, pix_price_cents = ?, list_price_cents = ?, available = ?, stock = ?,
-			   image_url = COALESCE(?, image_url), size_missing_since = ?, suspect_count = 0, jump_seen_at = NULL, jump_seen_value = NULL,
+			   image_url = COALESCE(?, image_url), size_missing_since = ?, suspect_count = 0, suspect_variant_ids = NULL,
+			   jump_seen_at = NULL, jump_seen_value = NULL,
 			   anchor_pix_cents = COALESCE(?, anchor_pix_cents), anchor_card_cents = COALESCE(?, anchor_card_cents),
 			   my_sizes_json = ?, pending_alert_json = NULL, lost_alert_json = COALESCE(?, lost_alert_json)
 			 WHERE id = ?`,
@@ -228,7 +234,8 @@ export async function saveCheckSuccess(
  * leitura tem um salto esperando a segunda. Atualiza a agenda, as tentativas,
  * o aviso pendente, desde quando falta tamanho, as leituras suspeitas e o
  * salto, mas não o estado: a próxima checagem compara de novo com o estado
- * anterior. Sem `lostAlert`, o aviso perdido que já estava lá continua.
+ * anterior. Os ids da leitura suspeita saem: ela virou a base ou deixou de
+ * esperar. Sem `lostAlert`, o aviso perdido que já estava lá continua.
  */
 export async function saveCheckOkKeepingState(
 	db: D1Database,
@@ -245,7 +252,7 @@ export async function saveCheckOkKeepingState(
 		.prepare(
 			`UPDATE sources SET
 			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, notify_attempts = ?, next_check_at = ?,
-			   size_missing_since = ?, suspect_count = ?, jump_seen_at = ?, jump_seen_value = ?,
+			   size_missing_since = ?, suspect_count = ?, suspect_variant_ids = NULL, jump_seen_at = ?, jump_seen_value = ?,
 			   pending_alert_json = ?, lost_alert_json = COALESCE(?, lost_alert_json)
 			 WHERE id = ?`,
 		)
@@ -319,28 +326,22 @@ export interface CheckFailure {
 	/** Falhas seguidas, já contando esta quando ela conta como falha. */
 	failCount: number;
 	nextCheckAt: number;
-	/** Só na leitura suspeita: as seguidas, já contando esta. As outras falhas não mexem na contagem. */
-	suspectCount?: number;
+	/** Só na leitura suspeita: quantas seguidas, já contando esta, e os ids novos dela. As outras falhas não mexem no que ela guardou. */
+	suspect?: { count: number; variantIds: string | null };
 }
 
 /** Grava uma checagem que não deu ok. O último estado conhecido (preços e estoque) continua o mesmo. */
 export async function saveCheckFailure(db: D1Database, sourceId: number, failure: CheckFailure, now: number): Promise<void> {
+	const { outcome, error, failCount, nextCheckAt, suspect } = failure;
 	await db
 		.prepare(
 			`UPDATE sources SET
-			   last_checked_at = ?, last_outcome = ?, last_error = ?, fail_count = ?, next_check_at = ?,
-			   suspect_count = COALESCE(?, suspect_count)
-			 WHERE id = ?`,
+			   last_checked_at = ?1, last_outcome = ?2, last_error = ?3, fail_count = ?4, next_check_at = ?5,
+			   suspect_count = COALESCE(?6, suspect_count),
+			   suspect_variant_ids = CASE WHEN ?6 IS NULL THEN suspect_variant_ids ELSE ?7 END
+			 WHERE id = ?8`,
 		)
-		.bind(
-			now,
-			failure.outcome,
-			JSON.stringify(failure.error),
-			failure.failCount,
-			failure.nextCheckAt,
-			failure.suspectCount ?? null,
-			sourceId,
-		)
+		.bind(now, outcome, JSON.stringify(error), failCount, nextCheckAt, suspect?.count ?? null, suspect?.variantIds ?? null, sourceId)
 		.run();
 }
 

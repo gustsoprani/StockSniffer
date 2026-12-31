@@ -32,7 +32,8 @@ const MINUTE = 60 * 1000;
  * que pode ir com foto e, se a foto falhar, de novo só com o texto. Na Shopify, um
  * salto de preço lê também o HTML da peça, com até 6 buscas a mais. A da home
  * gasta até 13, porque pode ler também uma peça, mais um alerta para
- * cada outro link com problema. O sinal de vida soma uma. O limite é de 50 por chamada.
+ * cada outro link com problema. O sinal de vida soma uma, e a loja que bloqueia
+ * o robô há horas, um aviso. O limite é de 50 por chamada.
  */
 export const SOURCES_PER_RUN = 3;
 
@@ -132,6 +133,15 @@ export const LOW_STOCK_ALERT_THRESHOLD = 2;
 export const SOURCE_FAILING_ALERT_AT = 3;
 
 /**
+ * Falha de página ainda sem solução tanto tempo depois do alerta volta a
+ * aparecer na conferência diária, todo dia: o alerta sai uma vez só.
+ */
+export const SOURCE_FAILING_REMIND_MS = 24 * 60 * MINUTE;
+
+/** Erros seguidos do próprio robô, na mesma fonte ou na mesma loja, até o vigia externo receber falha. */
+export const ROBOT_ERROR_ALERT_AT = 3;
+
+/**
  * Tempo com um dos meus tamanhos fora da página até o aviso de tamanho sumido.
  * Os quatro módulos leem os tamanhos esgotados também, então sumir quer dizer
  * que a loja trocou o nome do tamanho ou tirou ele da grade. Dois dias dão
@@ -143,11 +153,12 @@ export const SIZE_MISSING_ALERT_MS = 2 * 24 * 60 * MINUTE;
 
 /**
  * Leituras seguidas que não batem com a anterior até a nova virar a base, com
- * um aviso. Antes disso, elas contam como falha e não geram alerta nem gravam
- * estado. Para nenhum tamanho em comum, ler de novo logo não adianta: um módulo
- * que lê errado erra igual. Os mesmos tamanhos com outros ids não esperam tanto
- * porque é assim que aparece a reposição da loja que recadastra a peça, então
- * a segunda leitura vem em JUMP_RECHECK_MS e, igual à primeira, já vale.
+ * um aviso. Antes disso, elas não geram alerta nem gravam estado, e também não
+ * contam como falha, porque a página abriu. Para nenhum tamanho em comum, ler de
+ * novo logo não adianta: um módulo que lê errado erra igual. Os mesmos tamanhos
+ * com outros ids não esperam tanto porque é assim que aparece a reposição da loja
+ * que recadastra a peça, então a segunda leitura vem em JUMP_RECHECK_MS e, igual
+ * à primeira, já vale.
  */
 export const SUSPECT_ACCEPT_AT = 3;
 
@@ -190,10 +201,10 @@ export const HEALTH_OVERDUE_MS = 60 * MINUTE;
 export const HEALTH_STALE_MS = 12 * 60 * MINUTE;
 
 /**
- * Loja sem leitura há mais que isto entra no aviso da conferência diária, todo
- * dia, enquanto o robô não consegue ler ela. É o único aviso de loja que
- * bloqueia o robô: um por bloqueio era a maior parte das mensagens, e nenhum
- * pedia ação. A conferência roda uma vez por dia, então o silêncio chega a 36 h.
+ * Loja sem leitura há mais que isto entra na conferência diária, todo dia,
+ * enquanto o robô não consegue ler ela. Se é por bloqueio, sai também um aviso
+ * na hora, sem som, um por episódio. O bloqueio mais curto não avisa: um por
+ * bloqueio era a maior parte das mensagens, e nenhum pedia ação.
  */
 export const STORE_UNREAD_ALERT_MS = 12 * 60 * MINUTE;
 
@@ -208,8 +219,8 @@ export const HEARTBEAT_EVERY_MINUTES = 10;
 export const HEARTBEAT_TIMEOUT_MS = 10_000;
 
 /**
- * Com o Telegram recusando mensagens, de quanto em quanto tempo o robô tenta de
- * novo a que não tem outra nova tentativa. Um pouco menos de 1 h: a tentativa
+ * Com o Telegram recusando mensagens, ou com a conferência diária parada num
+ * erro, de quanto em quanto tempo o robô tenta de novo o que não tem outra nova tentativa. Um pouco menos de 1 h: a tentativa
  * sai junto do sinal de vida, e o Cron atrasa alguns segundos de um para outro.
  */
 export const TELEGRAM_RETRY_MS = 55 * MINUTE;

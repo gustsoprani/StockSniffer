@@ -59,6 +59,15 @@ export async function seed(db: D1Database) {
 	return { store, product, source };
 }
 
+/** O banco de teste com alguns comandos lançando erro, como um bug no SQL ou o D1 fora do ar. */
+export function brokenDb(db: D1Database, breaks: (sql: string) => boolean): D1Database {
+	const prepare = (sql: string) => {
+		if (breaks(sql)) throw new Error('D1 fora do ar');
+		return db.prepare(sql);
+	};
+	return { prepare, batch: (statements: D1PreparedStatement[]) => db.batch(statements) } as D1Database;
+}
+
 /** A fonte com este link, como foi gravado. */
 export async function getSourceByUrl(db: D1Database, url: string): Promise<Source | null> {
 	const row = await db.prepare('SELECT id FROM sources WHERE url = ?').bind(url).first<{ id: number }>();

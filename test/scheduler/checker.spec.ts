@@ -6,7 +6,7 @@ import { getSource } from '../../src/db/sources';
 import type { Source } from '../../src/db/types';
 import worker from '../../src/index';
 import { Checker, getChecker } from '../../src/scheduler/checker';
-import { NOW, createProduct, createSource, createStore } from '../db/helpers';
+import { NOW, brokenDb, createProduct, createSource, createStore } from '../db/helpers';
 import { HOUR, MINUTE } from '../report/helpers';
 import { messageUpdate } from '../telegram/helpers';
 import partial from '../fixtures/uoou-produto-parcial.html?raw';
@@ -214,6 +214,119 @@ describe('Checker (Durable Object)', () => {
 			await cron(10, 90);
 			expect(new Set(pings)).toEqual(new Set(['ok']));
 			expect(messages).toHaveLength(1);
+		});
+	});
+
+	describe('conferência diária que para num erro', () => {
+		const watcher = 'https://vigia.example/uuid-de-teste';
+		const TUESDAY = NOW + 24 * HOUR;
+		/** A consulta que só a conferência diária faz. */
+		const dailyBreaks = brokenDb(env.DB, (sql) => sql.includes("subject_type = 'source' AND type = ?"));
+		let messages: string[];
+		let pings: string[];
+
+		beforeEach(() => {
+			messages = [];
+			pings = [];
+			fetchSpy.mockImplementation(async (input, init) => {
+				const url = String(input);
+				if (url.startsWith(watcher)) {
+					pings.push(url === watcher ? 'ok' : String(init?.body));
+					return new Response('OK');
+				}
+				if (url.endsWith('/getWebhookInfo')) return Response.json({ ok: true, result: { url: 'https://example.com/hook' } });
+				if (!url.startsWith('https://api.telegram.org/')) return new Response(partial);
+				messages.push(JSON.parse(String(init?.body)).text.split('\n')[0]);
+				return Response.json({ ok: true, result: {} });
+			});
+			for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {});
+		});
+
+		/** A peça falha sem que o alerta tenha saído: a conferência tem o que contar, e o vigia não. */
+		async function seedFailing(at: number) {
+			await env.DB.prepare("UPDATE sources SET last_outcome = 'unknown_page', fail_count = 3, last_checked_at = ?, next_check_at = ?")
+				.bind(at, at + 23 * HOUR)
+				.run();
+		}
+
+		/** Uma instância nova por chamada, como em produção. `from` e `to` em minutos depois de `start`. */
+		async function cron(start: number, from: number, to: number, db = env.DB) {
+			const watched = { ...env, DB: db, HEALTHCHECK_URL: watcher };
+			await runInDurableObject(getChecker(env), async (_, state) => {
+				for (let minute = from; minute <= to; minute += 10) await new Checker(state, watched).runDue(start + minute * MINUTE);
+			});
+		}
+		const daily = (at: number, db = env.DB) =>
+			runInDurableObject(getChecker(env), (_, state) => new Checker(state, { ...env, DB: db }).runDaily(at));
+
+		it.each([
+			['num dia comum, sai a conferência', TUESDAY, '<b>Robô com problema</b>'],
+			['na segunda, sai o resumo', NOW, expect.stringContaining('<b>Resumo da semana</b>')],
+		])('às 9h lança erro e, às 10h, é refeita: %s', async (_, nine, message) => {
+			await seedFailing(nine);
+			await expect(daily(nine, dailyBreaks)).rejects.toThrow('D1 fora do ar');
+			await cron(nine, 10, 50);
+			expect(messages).toEqual([]);
+			await cron(nine, 60, 130);
+			expect(messages).toEqual([message]);
+			expect(new Set(pings)).toEqual(new Set(['ok']));
+		});
+
+		it('se ela continua dando erro, o vigia fica sabendo', async () => {
+			await seedFailing(TUESDAY);
+			await expect(daily(TUESDAY, dailyBreaks)).rejects.toThrow();
+			await cron(TUESDAY, 10, 80, dailyBreaks);
+			// A segunda tentativa é às 10h; a falha vai na segunda conferência seguida que a acha.
+			expect(pings).toEqual([...Array(6).fill('ok'), 'a conferência diária não saiu', 'a conferência diária não saiu']);
+			expect(messages).toEqual([]);
+		});
+
+		it('a conferência de domingo refeita na madrugada de segunda não vira o resumo', async () => {
+			const sunday = NOW - 24 * HOUR;
+			await seedFailing(sunday);
+			await expect(daily(sunday, dailyBreaks)).rejects.toThrow();
+			// 16 h depois das 9h de domingo: 1h de segunda.
+			await cron(sunday, 16 * 60, 16 * 60);
+			expect(messages).toEqual(['<b>Robô com problema</b>']);
+		});
+	});
+
+	describe('loja bloqueando o robô há mais de 12 h', () => {
+		const watcher = 'https://vigia.example/uuid-de-teste';
+		let calls: string[];
+
+		beforeEach(async () => {
+			calls = [];
+			fetchSpy.mockImplementation(async (input, init) => {
+				const url = String(input);
+				calls.push(url.startsWith('https://api.telegram.org/') ? JSON.parse(String(init?.body)).text.split('\n')[0] : url);
+				return url === watcher ? new Response('OK') : Response.json({ ok: true, result: {} });
+			});
+			for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {});
+			await env.DB.prepare('UPDATE stores SET block_streak = 7, blocked_until = ?, last_read_at = ?')
+				.bind(NOW + HOUR, NOW - 13 * HOUR)
+				.run();
+		});
+
+		const runDue = (minute: number, db = env.DB) => {
+			const watched = { ...env, DB: db, HEALTHCHECK_URL: watcher };
+			return runInDurableObject(getChecker(env), (_, state) => new Checker(state, watched).runDue(NOW + minute * MINUTE));
+		};
+
+		it('o aviso sai junto do sinal de vida, uma vez', async () => {
+			const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+			await runDue(1);
+			expect(calls).toEqual([]);
+			await runDue(10);
+			await runDue(20);
+			expect(calls).toEqual(['<b>Loja bloqueando o robô: Loja</b>', watcher, watcher]);
+			expect(log).toHaveBeenCalledWith(expect.objectContaining({ message: 'alerta', storeId: source.storeId, types: ['store_blocked'] }));
+		});
+
+		it('um erro nele não cala o sinal de vida', async () => {
+			const db = brokenDb(env.DB, (sql) => sql.includes('COUNT(DISTINCT s.product_id)'));
+			await runDue(10, db);
+			expect(calls).toEqual([watcher]);
 		});
 	});
 

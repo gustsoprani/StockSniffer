@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { AlertReport } from '../alerts/send';
+import { type AlertReport, sendLongBlockedAlerts } from '../alerts/send';
 import { type CheckDeps, type CheckReport, checkSource } from '../check/check-source';
 import { type StoreCheckReport, checkStore } from '../check/check-store';
 import { type Preview, previewPage } from '../check/preview';
@@ -7,9 +7,10 @@ import type { StoreBlock } from '../check/store-block';
 import { TELEGRAM_UPDATE_TTL_MS } from '../config';
 import { pruneUpdates } from '../db/telegram-updates';
 import { fetchPage } from '../fetcher';
+import { errorMessage } from '../lib/error';
 import { isHeartbeatMinute, sendHeartbeat } from '../report/heartbeat';
 import { telegramBackMessage } from '../report/messages';
-import { type DailyReport, runDailyReport } from '../report/run';
+import { type DailyReport, isSummaryDay, runDailyReport } from '../report/run';
 import { getAdapter } from '../stores/registry';
 import { type Notifier, botFromEnv, notifierFromEnv, webhookInfoFromEnv } from '../telegram/client';
 import { receiveUpdate } from '../telegram/receive';
@@ -27,8 +28,8 @@ const HEARTBEAT_FAILED = 'heartbeatFailed';
  * CPU, e o Worker, 10 ms. O estado das checagens fica no D1. Um campo daqui só
  * serve durante uma chamada, como as visitas em andamento: parado por uns 10 s,
  * o objeto sai da memória, e isso acontece entre um minuto e outro do Cron. O
- * que é só dele e precisa durar, HEARTBEAT_FAILED e a situação do Telegram, fica
- * no armazenamento do objeto.
+ * que é só dele e precisa durar, HEARTBEAT_FAILED e o que o TelegramWatch anota,
+ * fica no armazenamento do objeto.
  */
 export class Checker extends DurableObject<Env> {
 	// Enquanto uma busca espera a loja, o objeto atende outras chamadas. Sem isto, o Checar tocado no meio da visita
@@ -37,7 +38,7 @@ export class Checker extends DurableObject<Env> {
 	private readonly storeVisits = new InFlight<StoreCheckReport>();
 	private readonly telegram = new TelegramWatch(this.ctx.storage);
 
-	/** Uma execução do agendador. No fim, nos minutos certos, o sinal de vida. */
+	/** Uma execução do agendador. No fim, nos minutos certos, o aviso de loja que bloqueia há horas e o sinal de vida. */
 	async runDue(now: number): Promise<RunReport> {
 		const report = await runDueChecks(this.env.DB, now, {
 			source: (id) => this.checkOne(id, now, 'cron'),
@@ -47,6 +48,7 @@ export class Checker extends DurableObject<Env> {
 			console.error(`checagem da ${subject === 'store' ? 'loja' : 'fonte'} ${id} falhou: ${message}`);
 		}
 		if (isHeartbeatMinute(now)) {
+			await this.warnLongBlocked(now);
 			await this.retryTelegram(now);
 			await this.heartbeat(now);
 		}
@@ -56,37 +58,52 @@ export class Checker extends DurableObject<Env> {
 	private async heartbeat(now: number): Promise<void> {
 		const failedBefore = (await this.ctx.storage.get<boolean>(HEARTBEAT_FAILED)) ?? false;
 		const telegramDown = (await this.telegram.outage()) !== undefined;
-		const failed = await sendHeartbeat(this.env, now, { failedBefore, telegramDown });
+		const dailyStuck = await this.telegram.dailyStuck();
+		const failed = await sendHeartbeat(this.env, now, { failedBefore, telegramDown, dailyStuck });
 		if (failed !== failedBefore) await this.ctx.storage.put(HEARTBEAT_FAILED, failed);
 	}
 
+	/** Um erro aqui não pode calar o sinal de vida, que vem depois. */
+	private async warnLongBlocked(now: number): Promise<void> {
+		try {
+			for (const { storeId, alerts } of await sendLongBlockedAlerts(this.env.DB, this.notifier(now), now)) {
+				logAlerts({ storeId }, alerts, 'cron');
+			}
+		} catch (e) {
+			console.error({ message: 'aviso de loja bloqueando', error: errorMessage(e) });
+		}
+	}
+
 	/**
-	 * Tenta de novo, de hora em hora, a mensagem diária que não saiu. Sem ela, e
+	 * Tenta de novo, de hora em hora, a conferência diária que não saiu. Sem ela, e
 	 * com o Telegram ainda dado como fora, manda um aviso curto: num dia quieto não
 	 * há outro envio que mostre que ele voltou, e o vigia ficaria em falha. Os
 	 * alertas têm a sua própria nova tentativa, e o primeiro que sai já resolve.
 	 */
 	private async retryTelegram(now: number): Promise<void> {
 		try {
-			if (retryDue(await this.telegram.unsentDaily(), now)) await this.runDaily(now);
+			const unsent = await this.telegram.unsentDaily();
+			// A mesma mensagem que não saiu: a conferência de domingo, tentada de madrugada, não vira o resumo de segunda.
+			if (unsent && retryDue(unsent, now)) await this.runDaily(now, unsent.kind === 'weekly');
 			const outage = await this.telegram.outage();
 			if (outage && retryDue(outage, now)) await this.notifier(now)(telegramBackMessage(outage.since));
 		} catch (e) {
-			console.error({ message: 'nova tentativa no Telegram', error: e instanceof Error ? e.message : String(e) });
+			console.error({ message: 'nova tentativa no Telegram', error: errorMessage(e) });
 		}
 	}
 
 	/**
 	 * A tarefa diária: conferência de saúde e, no dia dele, o resumo semanal.
-	 * `weekly` força o resumo, e o que não saiu antes também: a segunda sem
-	 * Telegram não pode deixar a semana sem ele. Depois, apaga os updates do
-	 * Telegram antigos.
+	 * `weekly` diz se é para mandar o resumo. Sem ele, vai no dia certo ou quando
+	 * o último não saiu: uma segunda com problema não pode deixar a semana sem
+	 * resumo. Depois, apaga os updates do Telegram antigos.
 	 */
 	async runDaily(now: number, weekly?: boolean): Promise<DailyReport> {
 		const deps = { notify: this.notifier(now), webhookInfo: () => webhookInfoFromEnv(this.env) };
-		const force = weekly ?? ((await this.telegram.unsentDaily())?.kind === 'weekly' ? true : undefined);
-		const report = await runDailyReport(this.env.DB, now, deps, force === undefined ? {} : { weekly: force });
-		await this.telegram.dailyDone(report, now);
+		const summary = weekly ?? ((await this.telegram.unsentDaily())?.kind === 'weekly' || isSummaryDay(now));
+		await this.telegram.dailyStarted(summary ? 'weekly' : 'health', now);
+		const report = await runDailyReport(this.env.DB, now, deps, { weekly: summary });
+		await this.telegram.dailyDone(report);
 		const updatesPruned = await pruneUpdates(this.env.DB, now - TELEGRAM_UPDATE_TTL_MS);
 		const problems = report.problems.map((p) => p.kind);
 		const line = { message: 'resumo', sent: report.sent, problems, error: report.error, updatesPruned };
