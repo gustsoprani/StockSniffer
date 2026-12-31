@@ -66,7 +66,7 @@ npx wrangler deploy
 curl https://stock-sniffer.<seu-subdomínio>.workers.dev/health
 ```
 
-Se a conta ainda não tem um subdomínio `workers.dev`, o Wrangler pede para escolher um. O endereço do Worker sai no fim do deploy, e o `/health` responde `{"ok":true}`.
+Se a conta ainda não tem um subdomínio `workers.dev`, o Wrangler pede para escolher um. O endereço do Worker sai no fim do deploy, e o `/health` responde `{"ok":true}`. Nos segundos depois do primeiro deploy, ele ainda pode dar 404 com `error code: 1042`. Espere um pouco e tente de novo.
 
 ## 5. Grave os segredos
 
@@ -121,6 +121,7 @@ Cada cópia precisa do seu check. Com um só para duas, a que está viva esconde
 
 ## Se travar
 
+- O bot não respondeu à primeira mensagem: os segredos do passo 5 levam alguns segundos para valer. Mande de novo.
 - O bot não responde e o `getWebhookInfo` mostra 401: o segredo do passo 6 não é o do passo 5.
 - O bot não responde e não há erro nenhum: confira o `TELEGRAM_CHAT_ID`. O robô ignora calado as mensagens de outro chat.
 - O link não é reconhecido: a loja usa uma plataforma sem módulo.
