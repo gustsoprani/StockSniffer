@@ -9,6 +9,8 @@ export default defineConfig({
 			return {
 				wrangler: { configPath: './wrangler.jsonc' },
 				miniflare: {
+					// Só nos testes: o Vitest procura este módulo do Node em cada arquivo, e sem ele a saída enche de aviso.
+					compatibilityFlags: ['enable_nodejs_inspector_module'],
 					// Os do .dev.vars são de verdade; com estes, nenhum teste fala com o bot real.
 					bindings: {
 						TEST_MIGRATIONS: migrations,

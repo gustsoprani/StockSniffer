@@ -7,14 +7,21 @@
 const DESTRUCTIVE = /\b(DROP|DELETE|TRUNCATE|RENAME|UPDATE|REPLACE)\b/gi;
 
 /**
- * Tira comentários e textos entre aspas, para um "delete" num comentário ou num valor padrão não contar.
+ * Comentário ou texto entre aspas, o que abrir primeiro, como o SQLite lê. Um `--` dentro de aspas faz parte
+ * do texto, e uma aspa dentro de um comentário não abre texto nenhum. Tirar um tipo de cada vez erra um dos
+ * dois casos e esconde o comando que vem depois. O que não fecha fica, e a trava erra para o lado seguro.
+ */
+const COMMENT_OR_QUOTED = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g;
+
+/** O que a chave estrangeira faz quando a linha de cima muda. Faz parte do `CREATE TABLE` e não mexe em dado nenhum na hora. */
+const FOREIGN_KEY_ACTION = /\bON\s+(?:DELETE|UPDATE)\b/gi;
+
+/**
+ * Só os comandos: um "delete" num comentário, num valor padrão ou numa chave estrangeira não conta.
  * @param {string} sql
  */
-export function stripCommentsAndStrings(sql) {
-	return sql
-		.replace(/--[^\n]*/g, ' ')
-		.replace(/\/\*[\s\S]*?\*\//g, ' ')
-		.replace(/'(?:[^']|'')*'/g, "''");
+function commandsOnly(sql) {
+	return sql.replace(COMMENT_OR_QUOTED, ' ').replace(FOREIGN_KEY_ACTION, ' ');
 }
 
 /**
@@ -23,7 +30,7 @@ export function stripCommentsAndStrings(sql) {
  * @returns {string[]}
  */
 export function destructiveCommands(sql) {
-	return [...new Set([...stripCommentsAndStrings(sql).matchAll(DESTRUCTIVE)].map((m) => m[1].toUpperCase()))];
+	return [...new Set([...commandsOnly(sql).matchAll(DESTRUCTIVE)].map((m) => m[1].toUpperCase()))];
 }
 
 /**

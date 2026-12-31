@@ -52,8 +52,20 @@ describe('Checker (Durable Object)', () => {
 		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 		await getChecker(env).checkOne(source.id, NOW, 'bot');
 		expect(log).toHaveBeenCalledWith(
-			expect.objectContaining({ message: 'alerta', origin: 'bot', sourceId: source.id, types: ['target_price'] }),
+			expect.objectContaining({ message: 'alerta', origin: 'bot', sourceId: source.id, types: 'target_price' }),
 		);
+	});
+
+	it('lista sai como texto no log, para dar para filtrar no painel', async () => {
+		await env.DB.prepare("UPDATE sources SET size_label = '42|XGG|99'").run();
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		await getChecker(env).checkOne(source.id, NOW, 'dev');
+		expect(log).toHaveBeenCalledWith(expect.objectContaining({ message: 'checagem', missingSizes: 'XGG, 99' }));
+
+		// Treze horas depois, nem a peça nem a loja foram lidas de novo, e o Telegram não diz como está o webhook.
+		fetchSpy.mockImplementation(async (input) => Response.json({ ok: !String(input).endsWith('/getWebhookInfo'), result: {} }));
+		await getChecker(env).runDaily(NOW + 13 * HOUR, false);
+		expect(log).toHaveBeenCalledWith(expect.objectContaining({ message: 'resumo', problems: 'stale, store_unread, webhook_unknown' }));
 	});
 
 	it('checkStoreOne registra a visita à home no log', async () => {
@@ -90,7 +102,7 @@ describe('Checker (Durable Object)', () => {
 			expect.objectContaining({
 				message: 'alerta',
 				sourceId: source.id,
-				types: ['target_price'],
+				types: 'target_price',
 				error: expect.stringContaining('recusou'),
 			}),
 		);
@@ -344,7 +356,7 @@ describe('Checker (Durable Object)', () => {
 			await runDue(10);
 			await runDue(20);
 			expect(calls).toEqual(['<b>Loja bloqueando o robô: Loja</b>', watcher, watcher]);
-			expect(log).toHaveBeenCalledWith(expect.objectContaining({ message: 'alerta', storeId: source.storeId, types: ['store_blocked'] }));
+			expect(log).toHaveBeenCalledWith(expect.objectContaining({ message: 'alerta', storeId: source.storeId, types: 'store_blocked' }));
 		});
 
 		it('um erro nele não cala o sinal de vida', async () => {

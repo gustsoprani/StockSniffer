@@ -39,4 +39,4 @@ npm run db:backup         # exporta o D1 de produção para local/ e testa a res
 npm run cf-typegen        # regenera worker-configuration.d.ts
 ```
 
-Rode `npm run cf-typegen` depois de mudar o `wrangler.jsonc` ou os nomes de variáveis no `.dev.vars`.
+Rode `npm run cf-typegen` depois de mudar o `wrangler.jsonc` ou os nomes de variáveis no `.dev.vars.example`. O CI gera os tipos de novo antes do typecheck.

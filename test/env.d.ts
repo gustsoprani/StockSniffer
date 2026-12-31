@@ -17,6 +17,12 @@ declare module '*.json?raw' {
 	export default content;
 }
 
+/** Migração importada como texto, para a trava ler o que está no disco. */
+declare module '*.sql?raw' {
+	const content: string;
+	export default content;
+}
+
 /** `import.meta.glob` do Vite, só com a forma usada nos testes: o conteúdo de cada arquivo como texto. */
 interface ImportMeta {
 	glob(pattern: string | string[], options: { query: '?raw'; import: 'default'; eager: true }): Record<string, string>;

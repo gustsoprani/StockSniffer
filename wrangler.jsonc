@@ -11,7 +11,6 @@
 		},
 	},
 	"upload_source_maps": true,
-	"compatibility_flags": ["nodejs_compat"],
 	// URL *.workers.dev ligada (o webhook do Telegram usa). Preview URLs desligadas: cada versão
 	// enviada ganharia uma URL pública rodando com o D1 de produção.
 	"workers_dev": true,

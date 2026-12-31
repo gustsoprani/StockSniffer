@@ -2,7 +2,7 @@
  * Regras de privacidade das fixtures, sem acesso a disco, para os testes
  * rodarem igual aos scripts. Uma fixture guarda a estrutura da página da loja,
  * e nenhum valor que leve de volta à peça: ids, preços, datas, SKU, fotos,
- * nomes e domínio são trocados.
+ * cores, nomes e domínio são trocados.
  *
  * `fictionalize` aplicada duas vezes dá o mesmo texto. É assim que o teste
  * confere as fixtures commitadas: se ela mudar alguma coisa, sobrou valor real.
@@ -44,6 +44,12 @@ const ID = new RegExp(
 	].join('|') + '(?<!\\d)\\d{4,}',
 	'g',
 );
+
+/** Cor em hexadecimal (`#abc`, `#aabbcc`). O `&` antes é de entidade do HTML (`&#128512;`), que não é cor. */
+const COLOR = /(?<!&)#(?:[0-9a-f]{3}){1,2}(?![0-9a-z])/gi;
+/** Preto, branco e cinza estão em qualquer página. A cor de uma peça, escolhida pela loja, leva de volta a ela. */
+const NEUTRAL_COLOR = /^#(?:(.)\1\1|(..)\2\2)$/i;
+const BLACK = '#000000';
 
 /** Preço em centavos (`"price":20000`). O zero da Shopify quer dizer "sem preço" e fica. */
 const CENTS = new RegExp(`(?<=${Q}(?:(?:compare_at_)?price(?:_min|_max|_number_raw)?)${Q}:\\s*)\\d+`, 'g');
@@ -147,6 +153,7 @@ export function fictionalize(text) {
 			.replace(/a\d{5}-\w+(?=\\?\/[po]v\\?\/)/g, 'a00001-teste00001')
 			.replace(/(\/0{25}\d\/)[\w-]+(?=-large-\d)/g, '$1produto-teste')
 			.replace(/("sku":\s*)"([^"]+)"/g, (_, key, value) => `${key}"SKU-${sku(value)}"`)
+			.replace(COLOR, (color) => (NEUTRAL_COLOR.test(color) ? color : BLACK))
 			.replace(ID, (value) => String(FIRST_ID - 1 + id(value)))
 			// Parcelas da Nuvemshop, com as taxas da loja. O parser não lê.
 			.replace(/(&quot;installments_data&quot;:&quot;)\{.*?\}(?=&quot;[,}])/g, '$1{}')
@@ -155,14 +162,18 @@ export function fictionalize(text) {
 
 /**
  * O que ainda parece real, em qualquer lugar do texto: número comprido fora da
- * faixa fictícia, hash, data e domínio. Pega o que `fictionalize` não conhece,
- * como o atributo de id de uma plataforma nova.
+ * faixa fictícia, hash, cor, data e domínio. Pega o que `fictionalize` não
+ * conhece, como o atributo de id de uma plataforma nova.
  * @param {string} text
  * @returns {string[]}
  */
 export function realLookingValues(text) {
 	const found = [];
-	for (const [value] of text.replace(CENTS, '').matchAll(/(?<![0-9a-z#])\d{5,}(?![0-9a-z])/gi)) {
+	for (const [value] of text.matchAll(COLOR)) if (!NEUTRAL_COLOR.test(value)) found.push(value);
+	for (const [value] of text
+		.replace(CENTS, '')
+		.replace(COLOR, '')
+		.matchAll(/(?<!&#|[0-9a-z])\d{5,}(?![0-9a-z])/gi)) {
 		const number = Number(value);
 		if (number >= 10_000 && (number < FIRST_ID || number > LAST_ID)) found.push(value);
 	}
