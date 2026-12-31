@@ -57,6 +57,12 @@ describe('fictionalize', () => {
 		);
 	});
 
+	it('cor vira preto, e as neutras ficam como estão', () => {
+		expect(fictionalize('{"color_hexa":"#1a2b3c"}<i style="color:#abc;background:#fff;border-color:#c8c8c8">')).toBe(
+			'{"color_hexa":"#000000"}<i style="color:#000000;background:#fff;border-color:#c8c8c8">',
+		);
+	});
+
 	it('troca nomes, SKU, foto, data e domínio da página da Uoou', () => {
 		const out = fictionalize(
 			[
@@ -82,14 +88,22 @@ describe('realLookingValues', () => {
 		['hash de foto', '<img src="/fotos/0123456789abcdef0123.jpg">', ['0123456789abcdef0123']],
 		['data', '{"criado":"2025-03-04"}', ['2025-03-04']],
 		['domínio', '<a href="https://www.marca-inventada.com.br/x">', ['www.marca-inventada.com.br']],
+		['cor', '{"color_hexa":"#1A2B3C"} <i style="color:#abc">', ['#1A2B3C', '#abc']],
+		['cor só com números', '<i style="color:#123456">', ['#123456']],
+		['número comprido depois de um #', '<a href="#7654321">', ['7654321']],
 	])('acha %s', (_, text, found) => {
 		expect(realLookingValues(text)).toEqual(found);
 	});
 
-	it('aceita ids da faixa fictícia, preço em centavos, cor e domínio de plataforma', () => {
+	it('aceita ids da faixa fictícia, preço em centavos, cor neutra e domínio de plataforma', () => {
 		const text =
-			'<div slot="9000001" style="color:#093618">{"price":123456}<img src="https://cdn.shopify.com/s/files/1/0000/0000/0000/x.jpg">';
+			'<div slot="9000001" style="color:#000000;background:#fff;border-color:#C8c8C8">{"price":123456}<img src="https://cdn.shopify.com/s/files/1/0000/0000/0000/x.jpg">';
 		expect(realLookingValues(text)).toEqual([]);
+	});
+
+	it('entidade do HTML com número não é cor', () => {
+		expect(realLookingValues('&#039;&#123;&#128512;')).toEqual([]);
+		expect(fictionalize('&#039;&#123;&#128512;')).toBe('&#039;&#123;&#128512;');
 	});
 
 	it('o script não grava a fixture se sobrar valor real', () => {

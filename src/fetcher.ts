@@ -20,7 +20,7 @@ export class FetchError extends Error {
 	}
 }
 
-/** Assinatura de fetchPage, para quem precisa receber o buscador como parâmetro (testes, plano B). */
+/** Assinatura de fetchPage, para os testes passarem um buscador falso. */
 export type PageFetcher = (url: string) => Promise<FetchedPage>;
 
 /** Assinatura de photoExists, também para os testes. */

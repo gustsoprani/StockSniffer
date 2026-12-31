@@ -92,10 +92,12 @@ export const FAILURE_BACKOFF_MAX_MS = 6 * 60 * MINUTE;
 
 /**
  * Teto da espera de uma loja que bloqueou o robô. A espera começa em 30 min, ou
- * no `blockWaitMs` do módulo, e dobra até aqui. Em dezembro de 2026, a Shopify
- * bloqueava mais ou menos 60% das visitas, também depois de 5 a 6 h parada:
- * esperar mais não diminuía o bloqueio, só tirava as chances de leitura. Um
- * `Retry-After` maior ainda vale, até FAILURE_BACKOFF_MAX_MS.
+ * no `blockWaitMs` do módulo, e dobra até aqui. Esperar mais não ajudou: na
+ * semana em que a Shopify mais bloqueou (uns 60% das visitas, em dezembro de
+ * 2026), o bloqueio vinha também depois de 5 a 6 h parada, e a espera longa só
+ * tirava chances de leitura. Na semana seguinte, já com este teto, foram 16%, e
+ * não dá para saber se foi por causa dele. Um `Retry-After` maior ainda vale,
+ * até FAILURE_BACKOFF_MAX_MS.
  */
 export const STORE_BLOCK_MAX_MS = 120 * MINUTE;
 

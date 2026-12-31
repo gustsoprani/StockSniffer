@@ -106,7 +106,7 @@ export class Checker extends DurableObject<Env> {
 		const report = await runDailyReport(this.env.DB, now, deps, { weekly: summary });
 		await this.telegram.dailyDone(report);
 		const updatesPruned = await pruneUpdates(this.env.DB, now - TELEGRAM_UPDATE_TTL_MS);
-		const problems = report.problems.map((p) => p.kind);
+		const problems = asText(report.problems.map((p) => p.kind));
 		const line = { message: 'resumo', sent: report.sent, problems, error: report.error, updatesPruned };
 		if (report.error) console.error(line);
 		else console.log(line);
@@ -178,6 +178,11 @@ export type CheckOrigin = 'cron' | 'bot' | 'dev';
 
 // O D1 só guarda o último resultado de cada fonte e de cada loja; o histórico das checagens fica no log.
 
+/** Uma lista no log não serve de filtro no Observability; um texto serve. */
+function asText(list: readonly string[]): string {
+	return list.join(', ');
+}
+
 function logCheck(check: CheckReport, origin: CheckOrigin, now: number) {
 	console.log(checkLog(check, origin, now));
 	logAlerts({ sourceId: check.sourceId }, check.alerts, origin);
@@ -193,7 +198,7 @@ function logStoreCheck(check: StoreCheckReport, origin: CheckOrigin, now: number
 /** Uma linha por mensagem; a que não saiu vai como erro, para aparecer no filtro de erros do Observability. */
 function logAlerts(subject: { sourceId: number } | { storeId: number }, alerts: AlertReport | undefined, origin: CheckOrigin) {
 	if (!alerts) return;
-	const line = { message: 'alerta', origin, ...subject, types: alerts.types, error: alerts.error };
+	const line = { message: 'alerta', origin, ...subject, types: asText(alerts.types), error: alerts.error };
 	if (alerts.error) console.error(line);
 	else console.log(line);
 }
@@ -238,7 +243,7 @@ function checkLog(check: CheckReport, origin: CheckOrigin, now: number) {
 		storeClosed,
 		notifyAttempts,
 		lostAlert,
-		missingSizes,
+		missingSizes: missingSizes && asText(missingSizes),
 		jump,
 		newBaseline,
 		storeBlock: blockLog(storeBlock, now),
