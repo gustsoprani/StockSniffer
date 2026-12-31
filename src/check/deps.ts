@@ -1,4 +1,5 @@
-import { FetchError, type PageFetcher, fetchPage } from '../fetcher';
+import { STALE_PAGE_MS } from '../config';
+import { FetchError, type PageFetcher, type PhotoProbe, fetchPage } from '../fetcher';
 import type { Notifier } from '../telegram/client';
 import type { FetchResult } from './classify';
 
@@ -12,6 +13,8 @@ export interface CheckDeps {
 	 * dos testes que não tratam de alerta. O Checker sempre passa o do Telegram.
 	 */
 	notify?: Notifier;
+	/** Pergunta se a foto existe em outro formato. Sem ele, vale a foto que a página citou. O Checker sempre passa. */
+	photoExists?: PhotoProbe;
 }
 
 const DEFAULT_DEPS: CheckDeps = { fetcher: fetchPage, random: Math.random };
@@ -44,4 +47,10 @@ export const LOGGED_HEADERS = ['age', 'cache-control', 'cf-cache-status', 'x-cac
 export function loggedHeaders(headers: Headers): Record<string, string> | undefined {
 	const picked = Object.fromEntries(LOGGED_HEADERS.flatMap((name) => (headers.has(name) ? [[name, headers.get(name)!]] : [])));
 	return Object.keys(picked).length > 0 ? picked : undefined;
+}
+
+/** A hora em que a página foi gerada, quando a loja entregou uma cópia com mais de STALE_PAGE_MS (header `age`, em segundos). Nula na página nova. */
+export function stalePageAt(headers: Headers, now: number): number | null {
+	const ageMs = Number(headers.get('age')) * 1000;
+	return ageMs > STALE_PAGE_MS ? now - ageMs : null;
 }

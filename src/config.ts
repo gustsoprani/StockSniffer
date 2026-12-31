@@ -10,6 +10,12 @@ export const FETCH_TIMEOUT_MS = 15_000;
  */
 export const MAX_BODY_BYTES = 5 * 1024 * 1024;
 
+/** A foto que o Telegram baixa por um link tem até 5 MB. */
+export const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+
+/** Tempo máximo da pergunta se uma foto existe. Curto: ela vem antes do alerta, que sai com a foto da página se não houver resposta. */
+export const PHOTO_TIMEOUT_MS = 5_000;
+
 /** Redirecionamentos seguidos por busca. Cada salto é um fetch e conta no limite de 50 por execução do Worker. */
 export const MAX_REDIRECTS = 5;
 
@@ -21,6 +27,12 @@ export const MAX_REDIRECTS = 5;
  */
 export const USER_AGENT = 'StockSniffer/1.0 (+https://github.com/gustsoprani/StockSniffer)';
 
+/**
+ * Página que saiu do cache da loja com mais do que isto é antiga: o cartão e os
+ * alertas dizem a hora dela, porque o preço e o estoque podem já ter mudado.
+ */
+export const STALE_PAGE_MS = 60 * 60 * 1000;
+
 /** Sem nenhuma mudança, a fonte ganha um snapshot quando o último tem esta idade, para o histórico ter um ponto por dia. */
 export const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -30,10 +42,11 @@ const MINUTE = 60 * 1000;
  * Visitas por execução do Cron (uma por minuto), nunca duas na mesma loja. A de
  * uma fonte gasta até 8 buscas externas: a página, 5 redirecionamentos e o alerta,
  * que pode ir com foto e, se a foto falhar, de novo só com o texto. Na Shopify, um
- * salto de preço lê também o HTML da peça, com até 6 buscas a mais. A da home
- * gasta até 13, porque pode ler também uma peça, mais um alerta para
- * cada outro link com problema. O sinal de vida soma uma, e a loja que bloqueia
- * o robô há horas, um aviso. O limite é de 50 por chamada.
+ * salto de preço lê também o HTML da peça, com até 6 buscas a mais. Na
+ * Nuvemshop, uma foto nova soma até 2. A da home gasta até 13, porque pode ler
+ * também uma peça, mais um alerta para cada outro link com problema. O sinal de
+ * vida soma uma, e a loja que bloqueia o robô há horas, um aviso. O limite é de
+ * 50 por chamada.
  */
 export const SOURCES_PER_RUN = 3;
 
@@ -55,18 +68,11 @@ export const CHECK_INTERVAL_MS = 30 * MINUTE;
 export const LOW_STOCK_INTERVAL_MS = 10 * MINUTE;
 export const LOW_STOCK_THRESHOLD = 3;
 
-/** Meu tamanho esgotado: esperando reposição. Um módulo de loja pode usar outro valor (`soldOutIntervalMs`). */
-export const SOLD_OUT_INTERVAL_MS = 120 * MINUTE;
-
 /**
- * Esgotado na Uoou. Lá o alerta que importa é quase sempre a
- * reposição do meu tamanho, e 30 min fazem ela chegar a tempo. Os outros
- * módulos ficam com o padrão.
+ * Meu tamanho esgotado: esperando reposição, que é o alerta mais importante e
+ * pode durar pouco. Um módulo de loja pode usar outro valor (`soldOutIntervalMs`).
  */
-export const UOOU_SOLD_OUT_INTERVAL_MS = 30 * MINUTE;
-
-/** Esgotado na Nuvemshop: o mesmo motivo da Uoou (o alvo nessas lojas é a reposição). */
-export const NUVEMSHOP_SOLD_OUT_INTERVAL_MS = 30 * MINUTE;
+export const SOLD_OUT_INTERVAL_MS = 30 * MINUTE;
 
 /**
  * Shopify, com o meu tamanho disponível ou esgotado. Era 1 h, porque algumas
@@ -220,8 +226,9 @@ export const HEARTBEAT_TIMEOUT_MS = 10_000;
 
 /**
  * Com o Telegram recusando mensagens, ou com a conferência diária parada num
- * erro, de quanto em quanto tempo o robô tenta de novo o que não tem outra nova tentativa. Um pouco menos de 1 h: a tentativa
- * sai junto do sinal de vida, e o Cron atrasa alguns segundos de um para outro.
+ * erro, de quanto em quanto tempo o robô tenta de novo o que não tem outra nova
+ * tentativa. Um pouco menos de 1 h: a tentativa sai junto do sinal de vida, e o
+ * Cron atrasa alguns segundos de um para outro.
  */
 export const TELEGRAM_RETRY_MS = 55 * MINUTE;
 

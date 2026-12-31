@@ -8,7 +8,9 @@
  *   variante é uma combinação de opções (`option0` a `option2`) e traz preço em
  *   centavos (`price_number_raw`), preço "De" (`compare_at_price_number_raw`),
  *   Pix (`price_with_payment_discount_short`), `available` e `stock`
- *   (`null` quando a loja não controla o estoque daquela variante);
+ *   (`null` quando a loja não controla o estoque daquela variante). Com a variante
+ *   à venda, zero ou menos quer dizer que a loja vende sem estoque, e a quantidade
+ *   vira desconhecida;
  * - nome de cada opção: `<label for="variation_N">`, com N = índice + 1;
  * - título: `og:title`; foto: `og:image`.
  *
@@ -26,7 +28,6 @@
  * o tamanho (várias cores, "com e sem desgaste"): o estoque de um tamanho
  * dependeria de qual cor a pessoa quer.
  */
-import { NUVEMSHOP_SOLD_OUT_INTERVAL_MS } from '../config';
 import { decodeEntities, metaContent, ogImageUrl } from '../lib/html';
 import { parseBrl } from '../lib/money';
 import { ONE_SIZE_LABEL, isSizeOption } from '../lib/size-label';
@@ -62,7 +63,7 @@ function toVariant(raw: unknown, i: number): Variant {
 		id: int('id'),
 		options: [v.option0, v.option1, v.option2].filter((o): o is string => typeof o === 'string' && o !== ''),
 		available: v.available,
-		stock: v.stock as number | null,
+		stock: v.available && (v.stock as number) <= 0 ? null : (v.stock as number | null),
 		priceCents,
 	};
 	if (Number.isInteger(v.compare_at_price_number_raw) && (v.compare_at_price_number_raw as number) > priceCents) {
@@ -171,6 +172,12 @@ export function parseNuvemshop(html: string): ProductSnapshot {
 	return snapshot;
 }
 
+/** A página só cita a `.webp`, mas a CDN guarda a foto original no mesmo endereço, em um destes formatos. */
+function originalPhotos(imageUrl: string): string[] {
+	const base = /^(.*)\.webp$/i.exec(imageUrl)?.[1];
+	return base === undefined ? [] : [`${base}.jpg`, `${base}.png`];
+}
+
 const isNuvemshopProduct = (html: string): boolean => metaContent(html, 'og:type') === PRODUCT_TYPE;
 
 export const nuvemshop: StoreAdapter = {
@@ -180,5 +187,5 @@ export const nuvemshop: StoreAdapter = {
 	// Só o `/produtos/<peça>` conta: a mesma peça pode abrir por mais de um caminho.
 	productKey: (productUrl) => /\/produtos\/([^/]+)/i.exec(new URL(productUrl).pathname)?.[1].toLowerCase() ?? pathProductKey(productUrl),
 	parse: parseNuvemshop,
-	soldOutIntervalMs: NUVEMSHOP_SOLD_OUT_INTERVAL_MS,
+	photoAlternatives: originalPhotos,
 };

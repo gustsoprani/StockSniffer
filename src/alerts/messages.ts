@@ -4,7 +4,7 @@ import type { LongBlockedStore } from '../db/stores';
 import type { LastError, Outcome, Product, SizeReading, Source, SourceState, Store } from '../db/types';
 import { formatBrl } from '../lib/money';
 import { sizeLabelText } from '../lib/size-label';
-import { formatDateTime, formatDuration } from '../lib/time';
+import { formatDateTime, formatDuration, formatOrigin } from '../lib/time';
 import { keepSizeButton, pauseButton, sizeButton } from '../telegram/callbacks';
 import type { InlineButton, TelegramMessage } from '../telegram/client';
 import type { NewBaseline, SourceTrigger } from './rules';
@@ -90,6 +90,11 @@ export function sizeReadingsText(sizes: readonly SizeReading[]): string {
 	return sizes.map((s) => `${s.label} ${!s.available ? 'esgotado' : s.stock === null ? 'disponível' : units(s.stock)}`).join(' · ');
 }
 
+/** A página que a loja tirou do cache já era antiga: o preço e o estoque são daquela hora. */
+export function stalePageLine(pageAt: number, now: number): string {
+	return `A loja entregou uma página ${formatOrigin(pageAt, now)}`;
+}
+
 /** O "Pausar" pausa o produto pelo webhook e vira "Retomar" na mesma mensagem. */
 function sourceButtons({ product, source }: SourceContext): InlineButton[][] {
 	return [[{ text: 'Abrir na loja', url: source.url }, pauseButton(product.id)]];
@@ -103,12 +108,17 @@ function sourceHeader({ store, source }: SourceContext): string {
  * Alertas de preço e estoque de uma checagem, numa mensagem só, uma linha por
  * gatilho, na ordem recebida. Com `imageUrl`, a mensagem leva a foto da peça.
  * `currencyUnverified`: o preço pode estar em outra moeda, e a mensagem diz isso.
+ * `stalePage`: a leitura é de uma cópia antiga da página, e a mensagem diz de quando.
  */
 export function sourceAlertMessage(
 	ctx: SourceContext,
 	state: SourceState,
 	triggers: readonly SourceTrigger[],
-	{ imageUrl, currencyUnverified }: { imageUrl?: string; currencyUnverified?: boolean } = {},
+	{
+		imageUrl,
+		currencyUnverified,
+		stalePage,
+	}: { imageUrl?: string; currencyUnverified?: boolean; stalePage?: { pageAt: number; now: number } } = {},
 ): TelegramMessage {
 	const lines = triggers.map(triggerLine);
 	if (currencyUnverified) lines.push('Não consegui conferir a moeda desse preço. Confira na loja antes de comprar.');
@@ -123,6 +133,7 @@ export function sourceAlertMessage(
 			: state.stock !== null
 				? [`Estoque: ${units(state.stock)}`]
 				: []),
+		...(stalePage ? [stalePageLine(stalePage.pageAt, stalePage.now)] : []),
 	];
 	const html = [`<b>${escapeHtml(ctx.product.name)}</b>`, ...lines.map(escapeHtml), '', ...details].join('\n');
 	const missing = triggers.find((t): t is Extract<SourceTrigger, { type: 'size_missing' }> => t.type === 'size_missing');

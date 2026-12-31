@@ -7,9 +7,9 @@
 const SEPARATOR = '|';
 
 /** Nomes que as lojas dão à opção de tamanho. */
-const SIZE_OPTION = /^(tamanho|tam\.?|size|numera[cç][aã]o|medida)$/i;
+const SIZE_OPTION = /^(tamanhos?|tam\.?|size|numera[cç][aã]o|n[uú]mero|medida)$/i;
 
-/** Diz se a opção do produto ("Tamanho", "Numeração", "Medida"...) é a de tamanho. */
+/** Diz se a opção do produto ("Tamanho", "Numeração", "Número"...) é a de tamanho. */
 export function isSizeOption(name: string): boolean {
 	return SIZE_OPTION.test(name.trim());
 }

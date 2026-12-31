@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MAX_BODY_BYTES, MAX_REDIRECTS } from '../src/config';
-import { FetchError, fetchPage } from '../src/fetcher';
+import { MAX_BODY_BYTES, MAX_REDIRECTS, PHOTO_MAX_BYTES } from '../src/config';
+import { FetchError, fetchPage, photoExists } from '../src/fetcher';
 
 const PRODUCT_URL = 'https://www.loja-exemplo.com.br/produto/calca';
 
@@ -153,5 +153,46 @@ describe('fetchPage', () => {
 		await new Promise((resolve) => setTimeout(resolve, 60));
 		// Num Durable Object, um timer pendente segura o evento até disparar.
 		expect(signal?.aborted).toBe(false);
+	});
+});
+
+describe('photoExists', () => {
+	const PHOTO_URL = 'https://cdn.example/calca.jpg';
+	const photo = (type: string, bytes = 90_000, status = 200) =>
+		new Response(null, { status, headers: { 'Content-Type': type, 'Content-Length': String(bytes) } });
+
+	it('pergunta com HEAD, identificado como o robô e sem seguir redirecionamento', async () => {
+		const spy = mockFetch(() => photo('image/jpeg'));
+		expect(await photoExists(PHOTO_URL)).toBe(true);
+		const [url, init] = spy.mock.calls[0];
+		expect(url).toBe(PHOTO_URL);
+		expect(init).toMatchObject({ method: 'HEAD', redirect: 'manual' });
+		expect(new Headers(init?.headers).get('User-Agent')).toMatch(/^StockSniffer\//);
+	});
+
+	it.each([
+		['.png', () => photo('image/png'), true],
+		['no limite do Telegram', () => photo('image/jpeg', PHOTO_MAX_BYTES), true],
+		['acima do limite do Telegram', () => photo('image/jpeg', PHOTO_MAX_BYTES + 1), false],
+		['formato que o Telegram não mostra', () => photo('image/webp'), false],
+		['403, a resposta da CDN para o formato que ela não tem', () => photo('application/xml', 200, 403), false],
+		['403 com tipo de foto', () => photo('image/jpeg', 200, 403), false],
+		['404', () => photo('text/html', 200, 404), false],
+		['redirecionamento', () => redirect('https://cdn.example/sem-foto.jpg'), false],
+	])('%s', async (_, reply, expected) => {
+		mockFetch(reply);
+		expect(await photoExists(PHOTO_URL)).toBe(expected);
+	});
+
+	it.each([500, 503, 429])('HTTP %i não diz se a foto existe', async (status) => {
+		mockFetch(() => photo('image/jpeg', 200, status));
+		await expectFetchError(photoExists(PHOTO_URL), 'network');
+	});
+
+	it('sem resposta, nem por erro de rede nem por demora, também não', async () => {
+		mockFetch(() => Promise.reject(new TypeError('rede caiu')));
+		await expectFetchError(photoExists(PHOTO_URL), 'network');
+		mockFetch((_, init) => new Promise((_resolve, reject) => init.signal?.addEventListener('abort', () => reject(new Error('abortado')))));
+		await expectFetchError(photoExists(PHOTO_URL, 20), 'timeout');
 	});
 });

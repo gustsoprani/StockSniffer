@@ -46,14 +46,18 @@ export function cleanProductUrl(raw: string): string | null {
 	return url.href;
 }
 
+/** Pontuação, aspas e fecha-parênteses no fim. O link de uma peça não termina assim. */
+const TRAILING_PUNCTUATION = /[.,;:!?…'"’”»)\]}>]+$/;
+
 /**
  * O primeiro link de uma mensagem. Ao compartilhar pelo app da loja, o link
  * costuma vir no meio de um texto. Sem "https://", aceita algo como
- * "www.loja.com.br/produto".
+ * "www.loja.com.br/produto". A pontuação da frase, grudada no fim do link, sai:
+ * com ela, a loja responderia que a peça não existe.
  */
 export function findUrlInText(text: string): string | null {
 	const withScheme = /https?:\/\/\S+/i.exec(text);
-	if (withScheme) return withScheme[0];
+	if (withScheme) return withScheme[0].replace(TRAILING_PUNCTUATION, '');
 	const bare = /(?:^|\s)((?:[a-z0-9-]+\.)+[a-z]{2,}\/\S*)/i.exec(text);
-	return bare ? `https://${bare[1]}` : null;
+	return bare ? `https://${bare[1].replace(TRAILING_PUNCTUATION, '')}` : null;
 }

@@ -4,9 +4,9 @@
  * checagem tenta de novo.
  */
 import { SOURCE_FAILING_ALERT_AT, STORE_UNREAD_ALERT_MS } from '../config';
+import { getPriceHistory } from '../check/price-history';
 import { type AlertChanges, clearAlert, getActiveAlert, listActiveAlertTypes, openAlert } from '../db/alerts';
 import { getProduct } from '../db/products';
-import { getPriceHistory } from '../db/snapshots';
 import { listLongBlockedStores } from '../db/stores';
 import type { AlertType, LastError, PriceAnchor, Product, Source, SourceState, Store } from '../db/types';
 import { errorMessage } from '../lib/error';
@@ -67,6 +67,8 @@ export interface SourceAlertResult {
 export interface PageReading {
 	/** A foto da peça, se a página trouxe. */
 	imageUrl?: string;
+	/** A hora da página, se a loja entregou uma cópia antiga. */
+	pageAt?: number | null;
 	/** Fonte com vários tamanhos: os que estavam disponíveis no último snapshot. */
 	previousAvailableSizes?: readonly string[] | null;
 	/** Meus tamanhos fora da página. */
@@ -92,7 +94,7 @@ export async function sendSourceAlerts(
 ): Promise<SourceAlertResult> {
 	const [product, history, active] = await Promise.all([
 		requireProduct(db, source),
-		getPriceHistory(db, source.id, now),
+		getPriceHistory(db, source, now),
 		listActiveAlertTypes(db, 'source', source.id),
 	]);
 	const plan = planSourceAlerts({
@@ -109,7 +111,9 @@ export async function sendSourceAlerts(
 	});
 	const changes = { open: plan.open, clear: plan.clear };
 	if (plan.notify.length === 0) return { changes, anchor: plan.anchor };
-	const message = sourceAlertMessage({ product, store, source }, state, plan.notify, page);
+	const { imageUrl, currencyUnverified, pageAt } = page;
+	const stalePage = pageAt == null ? undefined : { pageAt, now };
+	const message = sourceAlertMessage({ product, store, source }, state, plan.notify, { imageUrl, currencyUnverified, stalePage });
 	return {
 		changes,
 		anchor: plan.anchor,

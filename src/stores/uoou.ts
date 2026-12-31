@@ -23,7 +23,6 @@
  * página, porque cada tamanho lista as variantes de todas as cores e o
  * estoque de uma cor passaria pelo de outra.
  */
-import { UOOU_SOLD_OUT_INTERVAL_MS } from '../config';
 import { ogImageUrl, readBalancedDiv, readBalancedJson } from '../lib/html';
 import { parseBrl } from '../lib/money';
 import { pathProductKey } from '../lib/url';
@@ -239,5 +238,4 @@ export const uoou: StoreAdapter = {
 	detect: (html) => PRODUCT_INFO.test(html) && html.includes('uooucdn.com.br'),
 	productKey: pathProductKey,
 	parse: parseUoou,
-	soldOutIntervalMs: UOOU_SOLD_OUT_INTERVAL_MS,
 };

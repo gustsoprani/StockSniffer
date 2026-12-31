@@ -25,23 +25,23 @@ describe('baseInterval: checagem ok', () => {
 		['estoque 4, ainda folgado', { stock: 4 }, 30 * MINUTE],
 		['estoque 3, baixo', { stock: 3 }, 10 * MINUTE],
 		['estoque 1, baixo', { stock: 1 }, 10 * MINUTE],
-		['esgotado', { available: false, stock: 0 }, 120 * MINUTE],
-		['esgotado sem estoque conhecido', { available: false, stock: null }, 120 * MINUTE],
+		['esgotado', { available: false, stock: 0 }, 30 * MINUTE],
+		['esgotado sem estoque conhecido', { available: false, stock: null }, 30 * MINUTE],
 	])('%s', (_, state, expected) => {
 		expect(baseInterval(ok(state))).toBe(expected);
 	});
 
 	it('o módulo da loja pode trocar só o intervalo de esgotado', () => {
-		expect(baseInterval(ok({ available: false, stock: 0 }), 30 * MINUTE)).toBe(30 * MINUTE);
-		expect(baseInterval(ok({ stock: 1 }), 30 * MINUTE)).toBe(10 * MINUTE);
-		expect(baseInterval(ok({ stock: 10 }), 5 * MINUTE)).toBe(30 * MINUTE);
-		expect(baseInterval({ outcome: 'product_removed', failCount: 10 }, 30 * MINUTE)).toBe(2 * HOUR);
+		expect(baseInterval(ok({ available: false, stock: 0 }), HOUR)).toBe(HOUR);
+		expect(baseInterval(ok({ stock: 1 }), HOUR)).toBe(10 * MINUTE);
+		expect(baseInterval(ok({ stock: 10 }), HOUR)).toBe(30 * MINUTE);
+		expect(baseInterval({ outcome: 'product_removed', failCount: 10 }, HOUR)).toBe(2 * HOUR);
 	});
 
 	it('o módulo da loja pode trocar o intervalo com o tamanho disponível', () => {
 		expect(baseInterval(ok({ stock: 10 }), undefined, HOUR)).toBe(HOUR);
 		expect(baseInterval(ok({ stock: null }), undefined, HOUR)).toBe(HOUR);
-		expect(baseInterval(ok({ available: false, stock: 0 }), undefined, HOUR)).toBe(120 * MINUTE);
+		expect(baseInterval(ok({ available: false, stock: 0 }), undefined, HOUR)).toBe(30 * MINUTE);
 		expect(baseInterval(ok({ stock: 1 }), undefined, HOUR)).toBe(10 * MINUTE);
 	});
 });

@@ -90,6 +90,16 @@ describe('parseNuvemshop', () => {
 		expect(toSourceState(s, 'M').stock).toBeNull();
 	});
 
+	it.each([0, -3])('à venda com estoque %i: a quantidade é desconhecida, e não "última unidade"', (stock) => {
+		// O M da fixture: 3 unidades, à venda.
+		const s = parseNuvemshop(mutate(productBody, '&quot;stock&quot;:3', `&quot;stock&quot;:${stock}`));
+		const m = s.sizes.find((z) => z.label === 'M');
+		expect(m).toMatchObject({ available: true });
+		expect(m?.stock).toBeUndefined();
+		// Esgotado de verdade continua com zero.
+		expect(s.sizes.find((z) => z.label === 'XG')).toMatchObject({ available: false, stock: 0 });
+	});
+
 	it('aceita a opção de cor com um valor só', () => {
 		expect(parseNuvemshop(untracked).sizes.map((z) => z.label)).toEqual(['PP', 'P', 'M', 'G', 'GG', 'XG', 'G2']);
 	});
@@ -146,7 +156,11 @@ describe('nuvemshop (módulo)', () => {
 		expect(detectAdapter(uoouOtherStore)?.id).toBe('uoou');
 	});
 
-	it('esgotado é checado a cada 30 min', () => {
-		expect(nuvemshop.soldOutIntervalMs).toBe(30 * 60 * 1000);
+	it('procura a foto original no lugar da .webp, primeiro em .jpg', () => {
+		expect(nuvemshop.photoAlternatives?.(parseNuvemshop(productBody).imageUrl!)).toEqual([
+			'https://acdn-us.mitiendanube.com/stores/000/000/000/products/produto-teste-640-0.jpg',
+			'https://acdn-us.mitiendanube.com/stores/000/000/000/products/produto-teste-640-0.png',
+		]);
+		expect(nuvemshop.photoAlternatives?.('https://cdn.example/foto.jpg')).toEqual([]);
 	});
 });

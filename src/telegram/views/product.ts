@@ -1,5 +1,5 @@
 /** Respostas dos comandos de um produto: /status, /historico, /checar, /remover e a escolha do produto. Funções puras. */
-import { escapeHtml, sizeReadingsText } from '../../alerts/messages';
+import { escapeHtml, sizeReadingsText, stalePageLine } from '../../alerts/messages';
 import type { CheckReport } from '../../check/check-source';
 import { mySizeReadings, snapshotForSizes } from '../../check/source-state';
 import type { PriceHistory } from '../../db/snapshots';
@@ -10,6 +10,7 @@ import { sizeLabelText, splitSizeLabel } from '../../lib/size-label';
 import { formatDate, formatDateTime, formatMoment } from '../../lib/time';
 import { type PickableCommand, cancelRemoveButton, pickButton, removeButton } from '../callbacks';
 import type { TelegramMessage } from '../client';
+import { MENU } from '../menu';
 import {
 	ALERT_LABELS,
 	OUTCOME_LABELS,
@@ -28,16 +29,7 @@ import {
 export function helpMessage(): TelegramMessage {
 	const html = [
 		'<b>Comandos</b>',
-		'/add: cadastra uma peça pelo link da loja (ou só cole o link)',
-		'/lista: painel dos produtos; toque num deles para ver o cartão',
-		'/status: detalhes de um produto, com foto',
-		'/historico: últimos registros de preço e estoque',
-		'/checar: checa agora',
-		'/alvo: define o preço-alvo (off tira)',
-		'/tamanhos: troca os tamanhos vigiados',
-		'/pausar e /retomar',
-		'/remover: apaga o produto e o histórico',
-		'/cancelar: desiste de uma pergunta do bot',
+		...MENU.map(({ command, description }) => `/${command}: ${description}`),
 		'',
 		'Sem o id, o bot mostra os produtos para escolher. Com ele, vai direto: /status 1, /alvo 1 189,90.',
 	].join('\n');
@@ -100,6 +92,8 @@ function sourceLines(product: Product, s: SourceWithStore, alerts: ReadonlySet<A
 	}
 	if (lines.length > 0) lines.push('');
 	lines.push(checksLine(product, s, now));
+	// Só depois de uma leitura boa: numa falha, a hora seria a da leitura de antes.
+	if (s.lastOutcome === 'ok' && s.pageAt !== null) lines.push(stalePageLine(s.pageAt, now));
 	if (s.lastOutcome !== null && s.lastOutcome !== 'ok' && s.lastError) lines.push(`Erro: ${escapeHtml(s.lastError.message)}`);
 	if (alerts && alerts.size > 0) lines.push(`Alertas ativos: ${[...alerts].map((t) => ALERT_LABELS[t]).join(', ')}`);
 	return lines;

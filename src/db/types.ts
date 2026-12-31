@@ -93,6 +93,14 @@ export interface LastError {
 	title?: string;
 }
 
+/** A foto da peça a gravar na fonte. */
+export interface PagePhoto {
+	/** A que vai para o cartão e para os alertas. */
+	url: string;
+	/** A que a página citou. Nula quando não há outro formato para procurar, ou quando a busca não teve resposta e precisa se repetir. */
+	pageUrl: string | null;
+}
+
 export interface Source {
 	id: number;
 	productId: number;
@@ -112,6 +120,10 @@ export interface Source {
 	stock: number | null;
 	/** Foto da peça na última checagem ok que trouxe uma. */
 	imageUrl: string | null;
+	/** A foto que a página citou, quando a `imageUrl` é a mesma em outro formato (`check/photo.ts`). */
+	imagePageUrl: string | null;
+	/** A hora da página na última checagem ok, quando a loja entregou uma cópia antiga; nula na página nova. */
+	pageAt: number | null;
 	/** Checagens seguidas em que o alerta não saiu. Zera quando um envio dá certo. */
 	notifyAttempts: number;
 	/** O aviso que não saiu e espera a próxima checagem; nulo quando o último envio deu certo. */

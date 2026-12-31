@@ -52,6 +52,8 @@ function sampleView(now: number, id: number, name: string, photo: string | null,
 		available: true,
 		stock: 2,
 		imageUrl: photo,
+		imagePageUrl: null,
+		pageAt: null,
 		notifyAttempts: 0,
 		pendingAlert: null,
 		lostAlert: null,
@@ -129,6 +131,9 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 		source: { id: 0, url: 'https://example.com/produto/calca', sizeLabel: '42' },
 	};
 	const card = sampleView(now, 0, 'Calça de exemplo', photo);
+	// A loja entregou uma cópia antiga da página: o cartão e o alerta de reposição dizem de quando.
+	const pageAt = now - 3 * HOUR;
+	card.sources[0].pageAt = pageAt;
 	return [
 		{
 			html: [
@@ -141,7 +146,7 @@ export function sampleMessages(now: number, photo: string = SAMPLE_PHOTO): Teleg
 			ctx,
 			{ priceCents: 21000, pixPriceCents: 19950, listPriceCents: 26000, available: true, stock: 1 },
 			[{ type: 'restock' }, { type: 'low_stock', stock: 1 }],
-			{ imageUrl: SAMPLE_PHOTO },
+			{ imageUrl: SAMPLE_PHOTO, stalePage: { pageAt, now } },
 		),
 		sourceAlertMessage(
 			ctx,

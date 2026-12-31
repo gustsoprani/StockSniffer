@@ -10,6 +10,7 @@ import { blockStore, getStore } from '../../src/db/stores';
 import type { PageFetcher } from '../../src/fetcher';
 import { type BotContext, handleUpdate } from '../../src/telegram/commands';
 import type { InlineButton } from '../../src/telegram/client';
+import { MENU } from '../../src/telegram/menu';
 import type { Outcome, Snapshot } from '../../src/db/types';
 import { HISTORY_READ_LIMIT } from '../../src/telegram/product-actions';
 import { historyMessage } from '../../src/telegram/views/product';
@@ -84,6 +85,20 @@ describe('ajuda e mensagens sem comando', () => {
 		expect(sent).toHaveLength(1);
 		expect(sent[0].html.split('\n')[0]).toBe('<b>Comandos</b>');
 		expect(sent[0].html).toContain('/cancelar: desiste de uma pergunta do bot');
+	});
+
+	it('o /ajuda lista os comandos do menu, na mesma ordem', async () => {
+		const { run, sent } = setup();
+		await run('/ajuda');
+		const listed = sent[0].html.split('\n').slice(1, MENU.length + 1);
+		expect(listed.map((line) => line.split(':')[0])).toEqual(MENU.map((c) => `/${c.command}`));
+	});
+
+	it.each(MENU.map((c) => c.command))('o /%s, que está no menu, tem resposta', async (command) => {
+		const { run, sent } = setup();
+		await run(`/${command}`);
+		expect(sent.length).toBeGreaterThan(0);
+		expect(sent[0].html).not.toContain('Comando desconhecido');
 	});
 
 	it('texto sem comando e comando desconhecido', async () => {
