@@ -13,11 +13,12 @@ Tem um usuário só, um chat só, e roda de graça na Cloudflare: um Worker, um 
 As mensagens são em português, porque as lojas são brasileiras. O código é em inglês, com comentários em português.
 
 <p>
-  <img src="docs/images/alert-restock.png" alt="Alerta no Telegram: calça de exemplo voltou ao estoque, última unidade" width="32%">
-  <img src="docs/images/alert-price.png" alt="Alerta no Telegram: preço caiu 12% e chegou no preço-alvo" width="48%">
+  <img src="docs/images/demo.gif" alt="Chat do Telegram: o link colado, o tamanho escolhido e os alertas que vieram depois" width="32%" align="top">
+  <img src="docs/images/alert-restock.png" alt="Alerta no Telegram: calça de exemplo voltou ao estoque, última unidade" width="32%" align="top">
+  <img src="docs/images/alert-price.png" alt="Alerta no Telegram: preço caiu 10% e chegou no preço-alvo" width="32%" align="top">
 </p>
 
-Alertas de exemplo: o tamanho 42 de volta, com uma unidade só, e um preço que caiu 12% e chegou no meu alvo.
+Peça e loja inventadas: o tamanho M volta com uma unidade só, depois o preço cai 10% e chega no meu alvo.
 
 ## O que ele faz
 
@@ -61,6 +62,10 @@ Há um módulo por plataforma de loja: Uoou, Nuvemshop, Shopify e Loja Integrada
 ## Limites
 
 Três links por minuto dão no máximo 4.320 checagens por dia, o bastante para uns 90 links de meia em meia hora. No plano grátis, o D1 aceita 5 milhões de linhas lidas e 100 mil gravadas por dia. As leituras crescem com o histórico, então são o primeiro limite a vigiar.
+
+## Publicar a sua cópia
+
+O robô atende um chat só, então cada pessoa publica o seu. O passo a passo está em [docs/PUBLICAR.md](docs/PUBLICAR.md).
 
 ## Como rodar localmente
 
