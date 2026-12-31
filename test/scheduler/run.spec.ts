@@ -135,7 +135,7 @@ describe('runDueChecks: estado da loja', () => {
 			},
 		};
 		await Promise.all([runDue(NOW, deps), runDue(NOW, deps)]);
-		expect(visited.filter((url) => url.startsWith('https://a.com.br'))).toEqual(['https://a.com.br/']);
+		expect(visited.filter((url) => url.startsWith('https://a.com.br/'))).toEqual(['https://a.com.br/']);
 	});
 
 	it('depois da reabertura, a rodada pega várias fontes da loja, as esgotadas primeiro', async () => {
