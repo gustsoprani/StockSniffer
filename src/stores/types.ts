@@ -71,6 +71,11 @@ export interface StoreAdapter {
 	priceCurrency?(html: string): string | null;
 	/** Detecção própria de loja fechada (opcional). */
 	detectClosed?(page: FetchedPage): boolean;
+	/**
+	 * Onde a mesma foto pode estar num formato que o Telegram mostra (opcional), na
+	 * ordem em que o robô procura. Lista vazia se a foto da página já serve.
+	 */
+	photoAlternatives?(imageUrl: string): string[];
 	/** Intervalo com o meu tamanho esgotado, se for diferente do padrão (SOLD_OUT_INTERVAL_MS). */
 	soldOutIntervalMs?: number;
 	/** Intervalo com o meu tamanho disponível, se for diferente do padrão (CHECK_INTERVAL_MS). */

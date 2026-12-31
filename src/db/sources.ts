@@ -2,6 +2,7 @@ import {
 	type HeldAlert,
 	type LastError,
 	type Outcome,
+	type PagePhoto,
 	type PriceAnchor,
 	type SizeReading,
 	type Source,
@@ -28,6 +29,8 @@ interface SourceRow {
 	available: number | null;
 	stock: number | null;
 	image_url: string | null;
+	image_page_url: string | null;
+	page_at: number | null;
 	notify_attempts: number;
 	pending_alert_json: string | null;
 	lost_alert_json: string | null;
@@ -61,6 +64,8 @@ function toSource(row: SourceRow): Source {
 		available: row.available === null ? null : row.available === 1,
 		stock: row.stock,
 		imageUrl: row.image_url,
+		imagePageUrl: row.image_page_url,
+		pageAt: row.page_at,
 		notifyAttempts: row.notify_attempts,
 		pendingAlert: parseHeldAlert(row.pending_alert_json),
 		lostAlert: parseHeldAlert(row.lost_alert_json),
@@ -180,8 +185,8 @@ export async function postponeSources(db: D1Database, ids: readonly number[], un
 /**
  * Grava uma checagem ok: estado atual da fonte, fail_count, tentativas de
  * alerta e leituras suspeitas zerados, sem erro, sem aviso pendente e sem salto
- * esperando confirmação, desde quando falta tamanho na página e a próxima
- * checagem. Sem `imageUrl` nesta checagem, a foto anterior fica. Com `anchor`,
+ * esperando confirmação, desde quando falta tamanho na página, a hora da
+ * página e a próxima checagem. Sem `photo`, a foto anterior fica. Com `anchor`,
  * grava a âncora da queda de preço; o Pix nulo nela mantém o que estava. Sem
  * `lostAlert`, o aviso perdido que já estava lá continua.
  */
@@ -191,20 +196,22 @@ export async function saveCheckSuccess(
 	check: {
 		state: SourceState;
 		nextCheckAt: number;
-		imageUrl?: string;
+		photo?: PagePhoto;
+		pageAt?: number | null;
 		sizeMissingSince: number | null;
 		anchor?: PriceAnchor;
 		lostAlert?: HeldAlert;
 	},
 	now: number,
 ): Promise<void> {
-	const { state, anchor } = check;
+	const { state, anchor, photo } = check;
 	await db
 		.prepare(
 			`UPDATE sources SET
 			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, notify_attempts = 0, next_check_at = ?,
 			   price_cents = ?, pix_price_cents = ?, list_price_cents = ?, available = ?, stock = ?,
-			   image_url = COALESCE(?, image_url), size_missing_since = ?, suspect_count = 0, suspect_variant_ids = NULL,
+			   image_page_url = IIF(? IS NULL, image_page_url, ?), image_url = COALESCE(?, image_url), page_at = ?,
+			   size_missing_since = ?, suspect_count = 0, suspect_variant_ids = NULL,
 			   jump_seen_at = NULL, jump_seen_value = NULL,
 			   anchor_pix_cents = COALESCE(?, anchor_pix_cents), anchor_card_cents = COALESCE(?, anchor_card_cents),
 			   my_sizes_json = ?, pending_alert_json = NULL, lost_alert_json = COALESCE(?, lost_alert_json)
@@ -218,7 +225,10 @@ export async function saveCheckSuccess(
 			state.listPriceCents,
 			state.available ? 1 : 0,
 			state.stock,
-			check.imageUrl ?? null,
+			photo?.url ?? null,
+			photo?.pageUrl ?? null,
+			photo?.url ?? null,
+			check.pageAt ?? null,
 			check.sizeMissingSince,
 			anchor?.pixCents ?? null,
 			anchor?.cardCents ?? null,
@@ -232,17 +242,18 @@ export async function saveCheckSuccess(
 /**
  * Checagem ok que não vale ainda: o alerta não saiu (o Telegram falhou) ou a
  * leitura tem um salto esperando a segunda. Atualiza a agenda, as tentativas,
- * o aviso pendente, desde quando falta tamanho, as leituras suspeitas e o
- * salto, mas não o estado: a próxima checagem compara de novo com o estado
- * anterior. Os ids da leitura suspeita saem: ela virou a base ou deixou de
- * esperar. Sem `lostAlert`, o aviso perdido que já estava lá continua.
+ * o aviso pendente, desde quando falta tamanho, as leituras suspeitas, o
+ * salto e a hora da página, mas não o estado: a próxima checagem compara de
+ * novo com o estado anterior. Os ids da leitura suspeita saem: ela virou a base
+ * ou deixou de esperar. Sem `lostAlert`, o aviso perdido que já estava lá
+ * continua.
  */
 export async function saveCheckOkKeepingState(
 	db: D1Database,
 	sourceId: number,
 	check: Pick<
 		Source,
-		'nextCheckAt' | 'notifyAttempts' | 'pendingAlert' | 'sizeMissingSince' | 'suspectCount' | 'jumpSeenAt' | 'jumpSeenValue'
+		'nextCheckAt' | 'notifyAttempts' | 'pendingAlert' | 'sizeMissingSince' | 'suspectCount' | 'jumpSeenAt' | 'jumpSeenValue' | 'pageAt'
 	> & {
 		lostAlert?: HeldAlert;
 	},
@@ -253,7 +264,7 @@ export async function saveCheckOkKeepingState(
 			`UPDATE sources SET
 			   last_checked_at = ?, last_outcome = 'ok', last_error = NULL, fail_count = 0, notify_attempts = ?, next_check_at = ?,
 			   size_missing_since = ?, suspect_count = ?, suspect_variant_ids = NULL, jump_seen_at = ?, jump_seen_value = ?,
-			   pending_alert_json = ?, lost_alert_json = COALESCE(?, lost_alert_json)
+			   page_at = ?, pending_alert_json = ?, lost_alert_json = COALESCE(?, lost_alert_json)
 			 WHERE id = ?`,
 		)
 		.bind(
@@ -264,6 +275,7 @@ export async function saveCheckOkKeepingState(
 			check.suspectCount,
 			check.jumpSeenAt,
 			check.jumpSeenValue,
+			check.pageAt,
 			heldAlertJson(check.pendingAlert),
 			heldAlertJson(check.lostAlert),
 			sourceId,

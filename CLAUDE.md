@@ -23,7 +23,7 @@ O contexto completo, as decisões e o plano em etapas estão em `docs/PROJETO.md
 - Dinheiro sempre em centavos inteiros.
 - Datas gravadas em UTC, como milissegundos desde a época Unix (`INTEGER`, igual a `Date.now()`), e exibidas em `America/Sao_Paulo`.
 - Funções que dependem da hora recebem `now` como parâmetro, para os testes controlarem o tempo.
-- Toda requisição às lojas passa por `fetchPage` (`src/fetcher.ts`).
+- Toda requisição às lojas passa pelo `src/fetcher.ts`: `fetchPage` para a página, `photoExists` para saber se uma foto existe.
 - O parse de cada loja é uma função pura (corpo da página para snapshot), testada com fixtures. O corpo é o HTML ou, quando o módulo tem `dataUrl`, o JSON de dados da loja (Shopify).
 
 ## Comandos

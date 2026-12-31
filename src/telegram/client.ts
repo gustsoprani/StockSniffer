@@ -3,6 +3,7 @@
  * do webhook. Não passa pelo `fetchPage`, que é só para as lojas.
  */
 import { TELEGRAM_TIMEOUT_MS } from '../config';
+import { MENU, type MenuCommand } from './menu';
 
 /** `style: 'danger'` deixa o botão vermelho. Só para o toque que apaga algo e não tem volta. */
 export type InlineButton = { text: string; url: string } | { text: string; callbackData: string; style?: 'danger' };
@@ -170,6 +171,11 @@ export async function getWebhookInfo(config: TelegramConfig): Promise<WebhookInf
 	};
 }
 
+/** Troca o menu de comandos que o Telegram abre com a "/". Mandar a mesma lista de novo não muda nada. */
+export async function setMyCommands(config: TelegramConfig, commands: readonly MenuCommand[]): Promise<void> {
+	await callApi(config, 'setMyCommands', { commands });
+}
+
 /** O que o webhook usa do Bot API, sempre no chat do dono. */
 export interface TelegramBot {
 	send: Notifier;
@@ -207,7 +213,14 @@ export function telegramBot(config: TelegramConfig): TelegramBot {
 }
 
 type ApiMethod =
-	'sendMessage' | 'sendRichMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup' | 'editMessageText' | 'getWebhookInfo';
+	| 'sendMessage'
+	| 'sendRichMessage'
+	| 'sendPhoto'
+	| 'answerCallbackQuery'
+	| 'editMessageReplyMarkup'
+	| 'editMessageText'
+	| 'getWebhookInfo'
+	| 'setMyCommands';
 
 /** Chama um método do Bot API e devolve o `result` da resposta. */
 async function callApi<T = void>(
@@ -273,9 +286,17 @@ export function notifierFromEnv(env: TelegramEnv): Notifier {
 
 /** O webhook, consultado com os secrets do Worker. Sem eles, falha com um erro que diz o que falta. */
 export async function webhookInfoFromEnv(env: TelegramEnv): Promise<WebhookInfo> {
-	const { TELEGRAM_TOKEN: token, TELEGRAM_CHAT_ID: chatId } = env;
+	return getWebhookInfo(requireConfig(env));
+}
+
+/** Põe o MENU no Telegram, com os secrets do Worker. */
+export async function updateMenuFromEnv(env: TelegramEnv): Promise<void> {
+	await setMyCommands(requireConfig(env), MENU);
+}
+
+function requireConfig({ TELEGRAM_TOKEN: token, TELEGRAM_CHAT_ID: chatId }: TelegramEnv): TelegramConfig {
 	if (!token || !chatId) throw new TelegramError('TELEGRAM_TOKEN ou TELEGRAM_CHAT_ID não configurado');
-	return getWebhookInfo({ token, chatId });
+	return { token, chatId };
 }
 
 /** Bot com os secrets do Worker. Sem eles, cada chamada falha com um erro que diz o que falta. */

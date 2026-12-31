@@ -29,6 +29,15 @@ export function formatMoment(ms: number, now: number): string {
 	return formatDate(ms) === formatDate(now) ? dateTime.slice(dateTime.indexOf('às')) : `em ${dateTime}`;
 }
 
+/**
+ * De quando algo é, com o dia só quando não é o de `now`.
+ *
+ * formatOrigin(..., now) === 'das 18:39', ou 'de 07/12 às 18:39'
+ */
+export function formatOrigin(ms: number, now: number): string {
+	return formatMoment(ms, now).replace(/^às/, 'das').replace(/^em/, 'de');
+}
+
 const DATE_PARTS = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
 
 /**

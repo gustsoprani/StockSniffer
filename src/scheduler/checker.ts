@@ -6,13 +6,13 @@ import { type Preview, previewPage } from '../check/preview';
 import type { StoreBlock } from '../check/store-block';
 import { TELEGRAM_UPDATE_TTL_MS } from '../config';
 import { pruneUpdates } from '../db/telegram-updates';
-import { fetchPage } from '../fetcher';
+import { fetchPage, photoExists } from '../fetcher';
 import { errorMessage } from '../lib/error';
 import { isHeartbeatMinute, sendHeartbeat } from '../report/heartbeat';
 import { telegramBackMessage } from '../report/messages';
 import { type DailyReport, isSummaryDay, runDailyReport } from '../report/run';
 import { getAdapter } from '../stores/registry';
-import { type Notifier, botFromEnv, notifierFromEnv, webhookInfoFromEnv } from '../telegram/client';
+import { type Notifier, botFromEnv, notifierFromEnv, updateMenuFromEnv, webhookInfoFromEnv } from '../telegram/client';
 import { receiveUpdate } from '../telegram/receive';
 import type { BotUpdate } from '../telegram/update';
 import { InFlight } from './in-flight';
@@ -96,7 +96,8 @@ export class Checker extends DurableObject<Env> {
 	 * A tarefa diária: conferência de saúde e, no dia dele, o resumo semanal.
 	 * `weekly` diz se é para mandar o resumo. Sem ele, vai no dia certo ou quando
 	 * o último não saiu: uma segunda com problema não pode deixar a semana sem
-	 * resumo. Depois, apaga os updates do Telegram antigos.
+	 * resumo. Depois, apaga os updates do Telegram antigos e atualiza o menu de
+	 * comandos do bot.
 	 */
 	async runDaily(now: number, weekly?: boolean): Promise<DailyReport> {
 		const deps = { notify: this.notifier(now), webhookInfo: () => webhookInfoFromEnv(this.env) };
@@ -109,7 +110,17 @@ export class Checker extends DurableObject<Env> {
 		const line = { message: 'resumo', sent: report.sent, problems, error: report.error, updatesPruned };
 		if (report.error) console.error(line);
 		else console.log(line);
+		await this.updateMenu();
 		return report;
+	}
+
+	/** O menu desatualizado não atrapalha nada: o erro só vai para o log, e amanhã ele é mandado de novo. */
+	private async updateMenu(): Promise<void> {
+		try {
+			await updateMenuFromEnv(this.env);
+		} catch (e) {
+			console.error({ message: 'menu do Telegram não foi atualizado', error: errorMessage(e) });
+		}
 	}
 
 	/** Um update do Telegram, que o webhook já conferiu. */
@@ -149,11 +160,11 @@ export class Checker extends DurableObject<Env> {
 	async preview(url: string, adapterId?: string): Promise<Preview> {
 		const adapter = adapterId === undefined ? undefined : getAdapter(adapterId);
 		if (adapterId !== undefined && !adapter) throw new Error(`módulo de loja "${adapterId}" não registrado`);
-		return previewPage(url, adapter, fetchPage);
+		return previewPage(url, adapter, fetchPage, photoExists);
 	}
 
 	private deps(now: number): Partial<CheckDeps> {
-		return { notify: this.notifier(now) };
+		return { notify: this.notifier(now), photoExists };
 	}
 
 	/** O envio dos avisos do robô. As respostas aos comandos não passam por aqui: quem mandou o comando vê que não veio resposta. */

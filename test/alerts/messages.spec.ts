@@ -59,6 +59,17 @@ describe('sourceAlertMessage', () => {
 		expect(message.photoUrl).toBe('https://cdn.example/calca.jpg');
 	});
 
+	it('página antiga: a hora dela é a última linha, com o dia se não for de hoje', () => {
+		const last = (hoursAgo: number) => {
+			const stalePage = { pageAt: NOW - hoursAgo * 60 * 60 * 1000, now: NOW };
+			return sourceAlertMessage(CTX, STATE, [{ type: 'restock' }], { stalePage })
+				.html.split('\n')
+				.at(-1);
+		};
+		expect(last(3)).toBe('A loja entregou uma página das 06:00');
+		expect(last(12)).toBe('A loja entregou uma página de 29/11 às 21:00');
+	});
+
 	it('preço-alvo e queda com promoção, com o destaque do menor preço', () => {
 		const { html } = sourceAlertMessage(CTX, { ...STATE, stock: 5 }, [
 			{ type: 'target_price', targetCents: 25000, price: { kind: 'pix', cents: 16720 } },

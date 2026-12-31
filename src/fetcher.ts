@@ -3,7 +3,7 @@
  * que um visitante anônimo vê. Se uma loja bloquear os IPs da Cloudflare, ela
  * fica sem suporte: o robô não troca de IP para contornar bloqueio.
  */
-import { FETCH_TIMEOUT_MS, MAX_BODY_BYTES, MAX_REDIRECTS, USER_AGENT } from './config';
+import { FETCH_TIMEOUT_MS, MAX_BODY_BYTES, MAX_REDIRECTS, PHOTO_MAX_BYTES, PHOTO_TIMEOUT_MS, USER_AGENT } from './config';
 import { errorMessage } from './lib/error';
 import type { FetchedPage } from './stores/types';
 
@@ -23,6 +23,9 @@ export class FetchError extends Error {
 /** Assinatura de fetchPage, para quem precisa receber o buscador como parâmetro (testes, plano B). */
 export type PageFetcher = (url: string) => Promise<FetchedPage>;
 
+/** Assinatura de photoExists, também para os testes. */
+export type PhotoProbe = (url: string) => Promise<boolean>;
+
 const REQUEST_HEADERS: Record<string, string> = {
 	'User-Agent': USER_AGENT,
 	Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -31,6 +34,22 @@ const REQUEST_HEADERS: Record<string, string> = {
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
+/** Roda `run` com um tempo máximo. O `fail` dá o FetchError certo para um erro: o do tempo que acabou ou o da rede. */
+async function withTimeout<T>(timeoutMs: number, run: (signal: AbortSignal, fail: (e: unknown) => FetchError) => Promise<T>): Promise<T> {
+	// Sem AbortSignal.timeout: aquele timer não pode ser cancelado, e num Durable Object o
+	// evento só termina quando ele dispara (15 s a mais por checagem, visto em produção).
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	const { signal } = controller;
+	try {
+		return await run(signal, (e) =>
+			signal.aborted ? new FetchError('timeout', `sem resposta em ${timeoutMs} ms`) : new FetchError('network', errorMessage(e)),
+		);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 /**
  * Busca uma página como um visitante anônimo, sem cookies, identificado pelo USER_AGENT.
  *
@@ -38,16 +57,8 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
  * final e limitar os saltos. Lança FetchError em timeout, falha de conexão,
  * redirecionamentos demais, `Location` inválido ou corpo acima de MAX_BODY_BYTES.
  */
-export async function fetchPage(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<FetchedPage> {
-	// Sem AbortSignal.timeout: aquele timer não pode ser cancelado, e num Durable Object o
-	// evento só termina quando ele dispara (15 s a mais por checagem, visto em produção).
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), timeoutMs);
-	const { signal } = controller;
-	const fail = (e: unknown) =>
-		signal.aborted ? new FetchError('timeout', `sem resposta em ${timeoutMs} ms`) : new FetchError('network', errorMessage(e));
-
-	try {
+export function fetchPage(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<FetchedPage> {
+	return withTimeout(timeoutMs, async (signal, fail) => {
 		let current = url;
 		for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
 			let response: Response;
@@ -78,9 +89,28 @@ export async function fetchPage(url: string, timeoutMs = FETCH_TIMEOUT_MS): Prom
 			return { requestedUrl: url, finalUrl: current, status: response.status, headers: response.headers, html };
 		}
 		throw new FetchError('redirect', `mais de ${MAX_REDIRECTS} redirecionamentos a partir de ${url}`);
-	} finally {
-		clearTimeout(timer);
-	}
+	});
+}
+
+/**
+ * Diz se há uma foto neste endereço que o Telegram mostra: `.jpg` ou `.png` até
+ * PHOTO_MAX_BYTES. Pergunta com HEAD, sem baixar a foto. Um 4xx é não: a CDN da
+ * Nuvemshop, por exemplo, responde 403 ao formato que não tem. Lança FetchError
+ * se não dá para saber: sem resposta, 5xx ou limite de visitas (429).
+ */
+export function photoExists(url: string, timeoutMs = PHOTO_TIMEOUT_MS): Promise<boolean> {
+	return withTimeout(timeoutMs, async (signal, fail) => {
+		let response: Response;
+		try {
+			response = await fetch(url, { method: 'HEAD', redirect: 'manual', signal, headers: { ...REQUEST_HEADERS, Accept: 'image/*' } });
+		} catch (e) {
+			throw fail(e);
+		}
+		const { status, headers } = response;
+		if (status >= 500 || status === 429) throw new FetchError('network', `HTTP ${status}`);
+		const type = headers.get('Content-Type') ?? '';
+		return status === 200 && /^image\/(?:jpeg|png)\b/i.test(type) && Number(headers.get('Content-Length')) <= PHOTO_MAX_BYTES;
+	});
 }
 
 /**

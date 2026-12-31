@@ -63,24 +63,31 @@ export interface PriceHistory {
 
 export const NO_PRICE_HISTORY: PriceHistory = { lowestPixCents: null, lowestCardCents: null, recentPixCents: null, recentCardCents: null };
 
-export async function getPriceHistory(db: D1Database, sourceId: number, now: number): Promise<PriceHistory> {
+/**
+ * Os menores preços como foram gravados. `pricedBySize`: a loja cobra diferente
+ * por tamanho, e o preço de cada registro é o do tamanho vigiado na época. Quem
+ * usa o histórico passa pelo `check/price-history.ts`, que acerta esse caso.
+ */
+export async function getRecordedPrices(db: D1Database, sourceId: number, now: number): Promise<PriceHistory & { pricedBySize: boolean }> {
 	// O snapshot só sai quando algo muda (ou uma vez por dia), então o preço do começo do período está no último antes dele.
 	const row = await db
 		.prepare(
 			`WITH period AS (SELECT COALESCE(MAX(checked_at), 0) AS start FROM snapshots WHERE source_id = ?1 AND checked_at <= ?2)
 			 SELECT MIN(pix_price_cents) AS lowest_pix, MIN(price_cents) AS lowest_card,
 			   MIN(pix_price_cents) FILTER (WHERE checked_at >= start) AS recent_pix,
-			   MIN(price_cents) FILTER (WHERE checked_at >= start) AS recent_card
+			   MIN(price_cents) FILTER (WHERE checked_at >= start) AS recent_card,
+			   MAX(INSTR(sizes_json, '"priceCents"') > 0) AS priced_by_size
 			 FROM snapshots, period WHERE source_id = ?1`,
 		)
 		.bind(sourceId, now - PRICE_ANCHOR_WINDOW_MS)
-		.first<Record<'lowest_pix' | 'lowest_card' | 'recent_pix' | 'recent_card', number | null>>();
-	if (!row) return NO_PRICE_HISTORY;
+		.first<Record<'lowest_pix' | 'lowest_card' | 'recent_pix' | 'recent_card' | 'priced_by_size', number | null>>();
+	if (!row) return { ...NO_PRICE_HISTORY, pricedBySize: false };
 	return {
 		lowestPixCents: row.lowest_pix,
 		lowestCardCents: row.lowest_card,
 		recentPixCents: row.recent_pix,
 		recentCardCents: row.recent_card,
+		pricedBySize: row.priced_by_size === 1,
 	};
 }
 
@@ -92,8 +99,8 @@ export async function getLatestSnapshot(db: D1Database, sourceId: number): Promi
 	return row ? toSnapshot(row) : null;
 }
 
-/** Os últimos `limit` registros da fonte, do mais novo para o mais antigo. */
-export async function listRecentSnapshots(db: D1Database, sourceId: number, limit: number): Promise<Snapshot[]> {
+/** Os últimos `limit` registros da fonte, do mais novo para o mais antigo. Sem `limit`, todos (no SQLite, -1 é sem limite). */
+export async function listRecentSnapshots(db: D1Database, sourceId: number, limit = -1): Promise<Snapshot[]> {
 	const { results } = await db
 		.prepare('SELECT * FROM snapshots WHERE source_id = ? ORDER BY checked_at DESC, id DESC LIMIT ?')
 		.bind(sourceId, limit)

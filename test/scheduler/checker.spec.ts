@@ -6,9 +6,11 @@ import { getSource } from '../../src/db/sources';
 import type { Source } from '../../src/db/types';
 import worker from '../../src/index';
 import { Checker, getChecker } from '../../src/scheduler/checker';
+import { MENU } from '../../src/telegram/menu';
 import { NOW, brokenDb, createProduct, createSource, createStore } from '../db/helpers';
 import { HOUR, MINUTE } from '../report/helpers';
 import { messageUpdate } from '../telegram/helpers';
+import nuvemshop from '../fixtures/nuvemshop-produto.html?raw';
 import partial from '../fixtures/uoou-produto-parcial.html?raw';
 
 // Domínio reservado (RFC 2606): se o fetch falso falhar, a busca não chega a loja nenhuma.
@@ -108,6 +110,26 @@ describe('Checker (Durable Object)', () => {
 		expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM sources').first('n')).toBe(1);
 	});
 
+	it('na Nuvemshop, a prévia e a checagem trocam a .webp pela foto que o Telegram mostra', async () => {
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		const asked: string[] = [];
+		fetchSpy.mockImplementation(async (input, init) => {
+			if (init?.method !== 'HEAD') return new Response(nuvemshop);
+			asked.push(String(input));
+			return new Response(null, { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+		});
+		const url = 'https://loja-nova.example/produtos/peca';
+		const jpg = 'https://acdn-us.mitiendanube.com/stores/000/000/000/products/produto-teste-640-0.jpg';
+		expect(await getChecker(env).preview(url)).toMatchObject({ outcome: 'ok', snapshot: { imageUrl: jpg } });
+
+		const store = await createStore(env.DB, { domain: 'loja-nova.example', adapterId: 'nuvemshop', name: 'Loja nova' }, NOW);
+		const target = { productId: source.productId, storeId: store.id, url, sizeLabel: 'G' };
+		const { id } = await createSource(env.DB, target, NOW);
+		await getChecker(env).checkOne(id, NOW, 'dev');
+		expect((await getSource(env.DB, id))?.imageUrl).toBe(jpg);
+		expect(asked).toEqual([jpg, jpg]);
+	});
+
 	it('runDue dá o sinal de vida só nos minutos múltiplos de 10, e a falha espera a segunda conferência', async () => {
 		const watcher = 'https://vigia.example/uuid-de-teste';
 		const watchedEnv = { ...env, HEALTHCHECK_URL: watcher };
@@ -149,6 +171,7 @@ describe('Checker (Durable Object)', () => {
 				if (url.endsWith('/getWebhookInfo')) return Response.json({ ok: true, result: { url: 'https://example.com/hook' } });
 				if (!url.startsWith('https://api.telegram.org/')) return new Response(partial);
 				if (!telegramUp) return Response.json({ ok: false, description: 'Unauthorized' }, { status: 401 });
+				if (url.endsWith('/setMyCommands')) return Response.json({ ok: true, result: true });
 				messages.push(JSON.parse(String(init?.body)).text);
 				return Response.json({ ok: true, result: {} });
 			});
@@ -236,6 +259,7 @@ describe('Checker (Durable Object)', () => {
 				}
 				if (url.endsWith('/getWebhookInfo')) return Response.json({ ok: true, result: { url: 'https://example.com/hook' } });
 				if (!url.startsWith('https://api.telegram.org/')) return new Response(partial);
+				if (url.endsWith('/setMyCommands')) return Response.json({ ok: true, result: true });
 				messages.push(JSON.parse(String(init?.body)).text.split('\n')[0]);
 				return Response.json({ ok: true, result: {} });
 			});
@@ -433,6 +457,28 @@ describe('scheduled', () => {
 		expect(urls.some((u) => u.endsWith('/getWebhookInfo'))).toBe(true);
 		expect(urls).not.toContain(PRODUCT_URL);
 		expect(log.mock.calls.map(([line]) => line)).toContainEqual(expect.objectContaining({ message: 'resumo' }));
+		// O menu do bot vai junto, com a tabela inteira.
+		const menu = fetchSpy.mock.calls.filter(([input]) => String(input).endsWith('/setMyCommands'));
+		expect(menu.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ commands: MENU }]);
+	});
+
+	it('o menu recusado pelo Telegram não derruba a tarefa diária', async () => {
+		fetchSpy.mockImplementation(async (input) => {
+			const url = String(input);
+			if (url.endsWith('/setMyCommands')) return Response.json({ ok: false, description: 'BOT_COMMAND_INVALID' }, { status: 400 });
+			return Response.json({ ok: true, result: { url: 'https://example.com/hook', pending_update_count: 0 } });
+		});
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		await env.DB.prepare('UPDATE sources SET last_checked_at = ?, next_check_at = ?')
+			.bind(NOW, NOW + HOUR)
+			.run();
+
+		expect(await getChecker(env).runDaily(NOW)).toMatchObject({ sent: 'weekly' });
+		expect(error).toHaveBeenCalledExactlyOnceWith({
+			message: 'menu do Telegram não foi atualizado',
+			error: expect.stringContaining('BOT_COMMAND_INVALID'),
+		});
 	});
 
 	it('o Cron roda uma execução do agendador no Checker', async () => {

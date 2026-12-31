@@ -5,10 +5,13 @@ import {
 	botFromEnv,
 	getWebhookInfo,
 	notifierFromEnv,
+	setMyCommands,
 	telegramBot,
 	telegramNotifier,
+	updateMenuFromEnv,
 	webhookInfoFromEnv,
 } from '../../src/telegram/client';
+import { MENU } from '../../src/telegram/menu';
 
 /** Valor de teste, não é segredo de verdade. */
 const TOKEN = '123456:token-de-teste';
@@ -17,7 +20,14 @@ const PHOTO = 'https://cdn.example/calca.jpg';
 type Reply = () => Response | Promise<Response>;
 
 type ApiMethod =
-	'sendMessage' | 'sendRichMessage' | 'sendPhoto' | 'answerCallbackQuery' | 'editMessageReplyMarkup' | 'editMessageText' | 'getWebhookInfo';
+	| 'sendMessage'
+	| 'sendRichMessage'
+	| 'sendPhoto'
+	| 'answerCallbackQuery'
+	| 'editMessageReplyMarkup'
+	| 'editMessageText'
+	| 'getWebhookInfo'
+	| 'setMyCommands';
 
 /** fetch falso que responde por método da API (`sendMessage`, `sendPhoto`...) e guarda as chamadas. */
 function fakeFetch(replies: Partial<Record<ApiMethod, Reply>>) {
@@ -452,5 +462,28 @@ describe('getWebhookInfo', () => {
 
 	it('sem os secrets, falha dizendo o que falta', async () => {
 		await expect(webhookInfoFromEnv({})).rejects.toThrow('TELEGRAM_TOKEN ou TELEGRAM_CHAT_ID não configurado');
+	});
+});
+
+describe('menu de comandos', () => {
+	it('manda a tabela do bot, com o nome do comando sem a barra', async () => {
+		const { fetcher, calls } = fakeFetch({ setMyCommands: () => Response.json({ ok: true, result: true }) });
+		await setMyCommands({ token: TOKEN, chatId: '42', fetcher }, MENU);
+		expect(calls[0].url).toBe(`https://api.telegram.org/bot${TOKEN}/setMyCommands`);
+		expect(calls[0].body).toEqual({ commands: MENU });
+	});
+
+	it('os comandos seguem as regras do Telegram, que recusaria a lista inteira', () => {
+		expect(MENU.length).toBeLessThanOrEqual(100);
+		expect(new Set(MENU.map((c) => c.command)).size).toBe(MENU.length);
+		for (const { command, description } of MENU) {
+			expect(command).toMatch(/^[a-z0-9_]{1,32}$/);
+			expect(description.length).toBeGreaterThan(0);
+			expect(description.length).toBeLessThanOrEqual(256);
+		}
+	});
+
+	it('sem os secrets, falha dizendo o que falta', async () => {
+		await expect(updateMenuFromEnv({})).rejects.toThrow('TELEGRAM_TOKEN ou TELEGRAM_CHAT_ID não configurado');
 	});
 });

@@ -19,7 +19,8 @@ import { getAdapter } from '../stores/registry';
 import type { ProductSnapshot, StoreAdapter } from '../stores/types';
 import { type ClassifiedFailure, type PageFailureOutcome, showsStoreOpen } from './classify';
 import { checkCurrency, currencyFailure } from './currency';
-import { type CheckDeps, loggedHeaders, resolveDeps } from './deps';
+import { type CheckDeps, loggedHeaders, resolveDeps, stalePageAt } from './deps';
+import { findPhoto } from './photo';
 import { readProduct } from './read-product';
 import { type SuspectReading, type ValueJump, jumpValue, suspectReading, valueJump } from './reading-checks';
 import { recordSourceError } from './robot-error';
@@ -72,21 +73,12 @@ export interface CheckReport {
  */
 export async function checkSource(db: D1Database, sourceId: number, now: number, deps: Partial<CheckDeps> = {}): Promise<CheckReport> {
 	const resolved = resolveDeps(deps);
-	// Guarda os headers da resposta da loja no caminho, para o log, sem mexer no resto da checagem.
-	let headers: Record<string, string> | undefined;
-	const fetcher: CheckDeps['fetcher'] = async (url) => {
-		const page = await resolved.fetcher(url);
-		// Só os da primeira busca, que é a dos dados; a conferência da moeda busca outra página.
-		headers ??= loggedHeaders(page.headers);
-		return page;
-	};
 	const source = await getSource(db, sourceId);
 	if (!source) throw new Error(`fonte ${sourceId} não existe`);
 	const store = await getStore(db, source.storeId);
 	if (!store) throw new Error(`loja ${source.storeId} da fonte ${sourceId} não existe`);
 	try {
-		const report = await runCheck(db, { source, store, deps: { ...resolved, fetcher }, now });
-		return headers ? { ...report, headers } : report;
+		return await runCheck(db, { source, store, deps: resolved, now });
 	} catch (e) {
 		await recordSourceError(db, { source, store }, e, resolved, now);
 		throw e;
@@ -98,17 +90,26 @@ interface CheckContext {
 	store: Store;
 	adapter: StoreAdapter;
 	deps: CheckDeps;
+	/** A hora da página, se a loja entregou uma cópia antiga. */
+	pageAt: number | null;
 	now: number;
 }
 
-async function runCheck(db: D1Database, visit: Omit<CheckContext, 'adapter'>): Promise<CheckReport> {
+async function runCheck(db: D1Database, visit: Omit<CheckContext, 'adapter' | 'pageAt'>): Promise<CheckReport> {
 	const { source, store, deps, now } = visit;
 	const adapter = getAdapter(store.adapterId);
 	if (!adapter) throw new Error(`módulo de loja "${store.adapterId}" não registrado`);
-	const ctx: CheckContext = { ...visit, adapter };
+	// Os headers da resposta da loja, guardados no caminho: vão para o log e dizem a idade da página.
+	const seen: { headers?: Headers } = {};
+	const result = await readProduct(source.url, adapter, async (url) => {
+		const page = await deps.fetcher(url);
+		seen.headers = page.headers;
+		return page;
+	});
+	const headers = seen.headers && loggedHeaders(seen.headers);
+	const ctx: CheckContext = { ...visit, adapter, pageAt: seen.headers ? stalePageAt(seen.headers, now) : null };
 
-	const result = await readProduct(source.url, adapter, deps.fetcher);
-	if (result.outcome === 'blocked') return saveBlocked(db, ctx, result);
+	if (result.outcome === 'blocked') return { ...(await saveBlocked(db, ctx, result)), ...(headers && { headers }) };
 	// Qualquer outra resposta mostra que a loja atende o robô. O erro de rede não diz nada sobre isso.
 	const released = result.outcome !== 'network_error' && (await recordStoreRead(db, store, now));
 	const report =
@@ -120,6 +121,7 @@ async function runCheck(db: D1Database, visit: Omit<CheckContext, 'adapter'>): P
 		...report,
 		...(released && { storeReleased: true }),
 		...(reopened && { storeAlerts: { storeId: store.id, alerts: reopened } }),
+		...(headers && { headers }),
 	};
 }
 
@@ -186,7 +188,7 @@ async function saveReading(
 	latest: Snapshot | null,
 	baseline?: AcceptedReading,
 ): Promise<CheckReport> {
-	const { source, store, adapter, deps, now } = ctx;
+	const { source, store, adapter, deps, pageAt, now } = ctx;
 	const { random, notify } = deps;
 	const sourceId = source.id;
 	const state = toSourceState(snapshot, source.sizeLabel);
@@ -210,7 +212,7 @@ async function saveReading(
 		// passa a ser a que espera, no intervalo normal: página que muda a cada leitura não ganha visita a mais.
 		const recheckAt = source.jumpSeenAt === null ? jumpRecheckAt(now, random) : next;
 		const { notifyAttempts, pendingAlert, sizeMissingSince } = source;
-		const keep = { notifyAttempts, pendingAlert, sizeMissingSince, suspectCount: 0 };
+		const keep = { notifyAttempts, pendingAlert, sizeMissingSince, suspectCount: 0, pageAt };
 		const waiting = { jumpSeenAt: source.jumpSeenAt ?? now, jumpSeenValue: jumpSeen };
 		await saveCheckOkKeepingState(db, sourceId, { ...keep, ...waiting, nextCheckAt: recheckAt }, now);
 		return { ...report, nextCheckAt: recheckAt, snapshotRecorded: false, jump: { type, confirmed: false } };
@@ -236,8 +238,10 @@ async function saveReading(
 		// Os botões do aviso: os tamanhos da página que a fonte ainda não vigia.
 		onPage: snapshot.sizes.filter((s) => !watched.some((label) => sameSizeLabel(s.label, label))).map((s) => s.label),
 	};
+	const photo = snapshot.imageUrl === undefined ? undefined : await findPhoto(snapshot.imageUrl, adapter, deps.photoExists, source);
 	const page = {
-		imageUrl: snapshot.imageUrl,
+		imageUrl: photo?.url,
+		pageAt,
 		previousAvailableSizes: previousAvailable,
 		sizes,
 		currencyUnverified,
@@ -265,6 +269,7 @@ async function saveReading(
 				suspectCount: baseline?.suspectCount ?? 0,
 				jumpSeenAt: jumpType ? source.jumpSeenAt : null,
 				jumpSeenValue: jumpSeen,
+				pageAt,
 			},
 			now,
 		);
@@ -275,12 +280,7 @@ async function saveReading(
 	const record = baseline !== undefined || shouldRecordSnapshot(latest, state, now, previousSizes);
 	if (record) await insertSnapshot(db, { sourceId, checkedAt: now, ...state, sizes: snapshot.sizes });
 	// Sem quem avisar (rota /dev), a âncora fica como estava.
-	await saveCheckSuccess(
-		db,
-		sourceId,
-		{ state, nextCheckAt: next, imageUrl: snapshot.imageUrl, sizeMissingSince, anchor: alerts?.anchor, ...lost },
-		now,
-	);
+	await saveCheckSuccess(db, sourceId, { state, nextCheckAt: next, photo, pageAt, sizeMissingSince, anchor: alerts?.anchor, ...lost }, now);
 	if (alerts) await applyAlertChanges(db, { subjectType: 'source', subjectId: sourceId }, alerts.changes, now);
 	return { ...report, ...jump, ...lost, snapshotRecorded: record, ...(alerts?.report && { alerts: alerts.report }) };
 }

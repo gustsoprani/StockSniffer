@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { dayOfMonthInSaoPaulo, formatDate, formatDateTime, formatDuration, formatMoment, weekdayInSaoPaulo } from '../../src/lib/time';
+import {
+	dayOfMonthInSaoPaulo,
+	formatDate,
+	formatDateTime,
+	formatDuration,
+	formatMoment,
+	formatOrigin,
+	weekdayInSaoPaulo,
+} from '../../src/lib/time';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -35,6 +43,14 @@ describe('formatMoment', () => {
 	it('em outro dia, com a data', () => {
 		expect(formatMoment(Date.UTC(2026, 11, 9, 3, 0), now)).toBe('em 09/12 às 00:00');
 		expect(formatMoment(now - 24 * HOUR, now)).toBe('em 07/12 às 18:39');
+	});
+});
+
+describe('formatOrigin', () => {
+	it('de quando é: a hora, com o dia só quando não é hoje', () => {
+		const now = Date.UTC(2026, 11, 8, 21, 39);
+		expect(formatOrigin(now - HOUR, now)).toBe('das 17:39');
+		expect(formatOrigin(now - 24 * HOUR, now)).toBe('de 07/12 às 18:39');
 	});
 });
 

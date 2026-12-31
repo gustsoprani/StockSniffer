@@ -2,10 +2,11 @@
  * O que os comandos e o painel do /lista fazem com um produto: ler o estado,
  * o histórico e checar agora. Quem chama monta a resposta.
  */
+import { getPriceHistory } from '../check/price-history';
 import { RESERVATION_MS } from '../config';
 import { listActiveAlertTypes } from '../db/alerts';
 import { listProducts } from '../db/products';
-import { getPriceHistory, listRecentSnapshots } from '../db/snapshots';
+import { listRecentSnapshots } from '../db/snapshots';
 import { type SourceWithStore, listSourcesWithStore, postponeSources } from '../db/sources';
 import type { AlertType, Product } from '../db/types';
 import { errorMessage } from '../lib/error';
@@ -39,7 +40,7 @@ export async function loadHistories(db: D1Database, product: Product, now: numbe
 		sources.map(async (source) => {
 			const [snapshots, lowest] = await Promise.all([
 				listRecentSnapshots(db, source.id, HISTORY_READ_LIMIT + 1),
-				getPriceHistory(db, source.id, now),
+				getPriceHistory(db, source, now),
 			]);
 			return { source, snapshots: snapshots.slice(0, HISTORY_READ_LIMIT), truncated: snapshots.length > HISTORY_READ_LIMIT, lowest };
 		}),

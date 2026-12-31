@@ -1,12 +1,13 @@
-import type { PageFetcher } from '../fetcher';
+import type { PageFetcher, PhotoProbe } from '../fetcher';
 import { normalizeDomain } from '../lib/domain';
 import { metaContent } from '../lib/html';
 import { cleanProductUrl } from '../lib/url';
-import { detectAdapter } from '../stores/registry';
+import { detectAdapter, getAdapter } from '../stores/registry';
 import type { ProductSnapshot, StoreAdapter } from '../stores/types';
 import { type ClassifiedFailure, classify } from './classify';
 import { type CurrencyCheck, checkCurrency, currencyFailure, pageCurrency } from './currency';
 import { fetchResult } from './deps';
+import { findPhoto } from './photo';
 import { readProduct } from './read-product';
 
 /** A página de uma peça lida antes do cadastro. */
@@ -41,8 +42,22 @@ const NO_ADAPTER: StoreAdapter = {
  * ela nem entra no banco. Sem `adapter` (loja de domínio desconhecido), o
  * módulo é escolhido pela própria página (`detect`), a não ser que o link leve a
  * outro domínio: a loja é a de lá, e quem chama recomeça com o endereço final.
+ * Com `photoExists`, a foto já vem no formato que o Telegram mostra no cartão.
  */
-export async function previewPage(url: string, adapter: StoreAdapter | undefined, fetcher: PageFetcher): Promise<Preview> {
+export async function previewPage(
+	url: string,
+	adapter: StoreAdapter | undefined,
+	fetcher: PageFetcher,
+	photoExists?: PhotoProbe,
+): Promise<Preview> {
+	const preview = await readPreview(url, adapter, fetcher);
+	const chosen = preview.outcome === 'ok' ? getAdapter(preview.adapterId) : undefined;
+	if (preview.outcome !== 'ok' || !chosen || preview.snapshot.imageUrl === undefined) return preview;
+	const photo = await findPhoto(preview.snapshot.imageUrl, chosen, photoExists);
+	return { ...preview, snapshot: { ...preview.snapshot, imageUrl: photo.url } };
+}
+
+async function readPreview(url: string, adapter: StoreAdapter | undefined, fetcher: PageFetcher): Promise<Preview> {
 	// Loja conhecida com endereço de dados: os dados primeiro, e o HTML só para conferir a moeda.
 	if (adapter?.dataUrl) {
 		const preview = await readData(url, adapter, fetcher, null);
