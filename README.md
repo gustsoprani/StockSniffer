@@ -13,11 +13,12 @@ It has one user and one chat, and it runs for free on Cloudflare: a Worker, a Du
 The bot speaks Portuguese, because the stores are Brazilian. The code is in English, with comments in Portuguese.
 
 <p>
-  <img src="docs/images/alert-restock.png" alt="Telegram alert: sample pants back in stock, last unit" width="32%">
-  <img src="docs/images/alert-price.png" alt="Telegram alert: price down 12%, target price reached" width="48%">
+  <img src="docs/images/demo.gif" alt="Telegram chat: a pasted link, the size picked, and the alerts that follow" width="32%" align="top">
+  <img src="docs/images/alert-restock.png" alt="Telegram alert: sample pants back in stock, last unit" width="32%" align="top">
+  <img src="docs/images/alert-price.png" alt="Telegram alert: price down 10%, target price reached" width="32%" align="top">
 </p>
 
-Sample alerts: size 42 back in stock with one unit left, and a price that fell 12% and reached my target. Pix is Brazil's instant payment system, and many stores charge less for it.
+A made-up product in a made-up store: size M comes back with one unit left, then the price falls 10% and reaches my target. Pix is Brazil's instant payment system, and many stores charge less for it.
 
 ## What it does
 
@@ -61,6 +62,10 @@ There is one module per store platform: Uoou, Nuvemshop, Shopify and Loja Integr
 ## Limits
 
 Three links a minute is at most 4,320 checks a day, enough for about 90 links every half hour. On the free plan, D1 allows 5 million rows read and 100,000 written a day. Reads grow with the price history, so they are the first limit to watch.
+
+## Publish your own copy
+
+The bot answers a single chat, so each person runs their own. The steps are in [docs/PUBLICAR.md](docs/PUBLICAR.md), in Portuguese.
 
 ## Running locally
 

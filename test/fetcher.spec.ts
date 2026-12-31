@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MAX_BODY_BYTES, MAX_REDIRECTS, PHOTO_MAX_BYTES } from '../src/config';
+import { MAX_BODY_BYTES, MAX_REDIRECTS, PHOTO_MAX_BYTES, USER_AGENT } from '../src/config';
 import { FetchError, fetchPage, photoExists } from '../src/fetcher';
 
 const PRODUCT_URL = 'https://www.loja-exemplo.com.br/produto/calca';
@@ -36,12 +36,14 @@ describe('fetchPage', () => {
 		expect(page.headers.get('content-type')).toBe('text/html');
 	});
 
-	it('se identifica como o StockSniffer e não deixa o fetch seguir redirecionamentos sozinho', async () => {
+	it('se identifica com nome e link e não deixa o fetch seguir redirecionamentos sozinho', async () => {
 		const spy = mockFetch(() => new Response('ok'));
 		await fetchPage(PRODUCT_URL);
 		const init = spy.mock.calls[0][1] ?? {};
 		const headers = new Headers(init.headers);
-		expect(headers.get('User-Agent')).toBe('StockSniffer/1.0 (+https://github.com/gustsoprani/StockSniffer)');
+		expect(headers.get('User-Agent')).toBe(USER_AGENT);
+		// O link muda em cada cópia do robô; o formato fica, porque é por ele que a loja sabe quem visita.
+		expect(USER_AGENT).toMatch(/^\S+\/[\d.]+ \(\+https:\/\/\S+\)$/);
 		expect(headers.get('Accept-Language')).toMatch(/^pt-BR/);
 		expect(init.redirect).toBe('manual');
 	});
